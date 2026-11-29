@@ -118,10 +118,17 @@ jobs:
           $ccacheArgs = @()
           $ccacheCmd = Get-Command ccache.exe -ErrorAction SilentlyContinue
           $archSub = if ('${{ matrix.platform }}' -eq 'ARM64') { 'arm64' } else { 'x64' }
-          $realCl = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "cl.exe" -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match "Hostx64\\$archSub\\cl\.exe$" } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1
+          $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+          $realCl = $null
+          if (Test-Path $msvcRoot) {
+            $realCl = Get-ChildItem -Path $msvcRoot -Directory |
+              Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+              Sort-Object { [version]$_.Name } -Descending |
+              ForEach-Object { Join-Path $_.FullName "bin\Hostx64\$archSub\cl.exe" } |
+              Where-Object { Test-Path $_ } |
+              Select-Object -First 1 |
+              ForEach-Object { Get-Item $_ }
+          }
           if ($ccacheCmd -and $realCl) {
             $ccacheClDir = Join-Path $env:RUNNER_TEMP "ccache-cl-${{ matrix.platform }}"
             New-Item -ItemType Directory -Path $ccacheClDir -Force | Out-Null
