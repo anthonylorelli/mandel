@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "JuliaSolver.h"
 #include "FractalFormulas.h"
 #include "RenderPass.h"

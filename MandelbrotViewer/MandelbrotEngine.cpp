@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "MandelbrotEngine.h"
 #include "ColorTheme.h"
 #include "DeepZoomSolver.h"

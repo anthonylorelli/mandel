@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "GpuMandelbrotBla.h"
 #include <algorithm>
 #include <cmath>

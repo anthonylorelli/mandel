@@ -55,6 +55,12 @@ jobs:
         if: steps.nuget-cache.outputs.cache-hit != 'true'
         run: nuget restore MandelbrotViewer.sln -PackagesDirectory packages
 
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ runner.os }}-${{ matrix.platform }}-${{ matrix.configuration }}
+          max-size: 500M
+
       - name: Ensure C++ ${{ matrix.platform }} build tools are installed
         if: matrix.platform == 'ARM64'
         shell: pwsh
@@ -108,6 +114,34 @@ jobs:
             }
           }
 
+          # Prepare ccache masquerade directory (not in PATH) pointing to the real target-arch cl.exe.
+          $ccacheArgs = @()
+          $ccacheCmd = Get-Command ccache.exe -ErrorAction SilentlyContinue
+          $archSub = if ('${{ matrix.platform }}' -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $realCl = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "cl.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "Hostx64\\$archSub\\cl\.exe$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if ($ccacheCmd -and $realCl) {
+            $ccacheClDir = Join-Path $env:RUNNER_TEMP "ccache-cl-${{ matrix.platform }}"
+            New-Item -ItemType Directory -Path $ccacheClDir -Force | Out-Null
+            Copy-Item $ccacheCmd.Source (Join-Path $ccacheClDir "cl.exe") -Force
+            $realClDir = $realCl.DirectoryName
+            $hostX64Dir = Join-Path (Split-Path $realClDir -Parent) "x64"
+            $env:CCACHE_PATH = $realClDir
+            if (Test-Path $hostX64Dir) {
+              $env:PATH = "$realClDir;$hostX64Dir;$env:PATH"
+            } else {
+              $env:PATH = "$realClDir;$env:PATH"
+            }
+            $env:CCACHE_SLOPPINESS = "time_macros,include_file_mtime,include_file_ctime"
+            $ccacheArgs += "/p:UseCompilerCache=true"
+            $ccacheArgs += "/p:CcacheClDir=$ccacheClDir"
+            Write-Host "Compiler cache enabled: $($ccacheCmd.Source) -> $($realCl.FullName)"
+          } else {
+            Write-Host "Compiler cache unavailable; building directly with MSVC."
+          }
+
           # Skip building MandelbrotViewer.Tests on ARM64 where tests are not executed.
           $targetArgs = @()
           if ('${{ matrix.run_tests }}' -ne 'true') {
@@ -118,6 +152,7 @@ jobs:
           msbuild MandelbrotViewer.sln `
             /m `
             @targetArgs `
+            @ccacheArgs `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
             $toolsetArg `
@@ -127,6 +162,11 @@ jobs:
             /p:WholeProgramOptimization=false `
             /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($ccacheCmd) {
+            Write-Host "=== ccache statistics ==="
+            & $ccacheCmd.Source --show-stats
+          }
 
       - name: Run unit tests (${{ matrix.platform }})
         if: matrix.run_tests

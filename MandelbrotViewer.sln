@@ -2,6 +2,8 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 18
 VisualStudioVersion = 18.11.12328.437
 MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MandelbrotCore", "MandelbrotCore\MandelbrotCore.vcxproj", "{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MandelbrotViewer", "MandelbrotViewer\MandelbrotViewer.vcxproj", "{4B9C2C32-84F7-4D23-93DE-9FE342371295}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MandelbrotViewer.Cli", "MandelbrotViewer.Cli\MandelbrotViewer.Cli.vcxproj", "{7A4D8B91-3F6C-4E2A-9B15-5E8C2D4F6A01}"
@@ -16,6 +18,14 @@ Global
 		Release|x64 = Release|x64
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Debug|ARM64.Build.0 = Debug|ARM64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Debug|x64.ActiveCfg = Debug|x64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Debug|x64.Build.0 = Debug|x64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Release|ARM64.ActiveCfg = Release|ARM64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Release|ARM64.Build.0 = Release|ARM64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Release|x64.ActiveCfg = Release|x64
+		{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}.Release|x64.Build.0 = Release|x64
 		{4B9C2C32-84F7-4D23-93DE-9FE342371295}.Debug|ARM64.ActiveCfg = Debug|ARM64
 		{4B9C2C32-84F7-4D23-93DE-9FE342371295}.Debug|ARM64.Build.0 = Debug|ARM64
 		{4B9C2C32-84F7-4D23-93DE-9FE342371295}.Debug|x64.ActiveCfg = Debug|x64

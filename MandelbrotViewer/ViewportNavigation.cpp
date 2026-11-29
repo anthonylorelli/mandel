@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "ViewportNavigation.h"
 #include <algorithm>
 #include <cmath>
