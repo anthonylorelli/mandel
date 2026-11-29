@@ -801,13 +801,19 @@ TEST_CASE(Gpu, BenchmarkMultiPassSubpixelsDeepZoom)
         const auto warmSingle = RenderMovieFrame(plan, 0.0, cancel, {}, plan.height, &gpu);
         gpu.SetGpuMultiPassSubpixelsEnabled(true);
         const auto warmMulti = RenderMovieFrame(plan, 0.0, cancel, {}, plan.height, &gpu);
+        const size_t totalPixels = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
+        ASSERT_EQ(totalPixels, warmSingle.size());
+        ASSERT_EQ(totalPixels, warmMulti.size());
         ASSERT_LT(FilteredPixelError(warmSingle, warmMulti, cfg.width, cfg.height), 0.5);
+        if (!fullBench)
+        {
+            return;
+        }
 
         // Measure boundary subpixel count and primary-only baseline.
         std::vector<float> iters;
         std::vector<SubpixelSamples> subs;
         gpu.Compute(cfg, iters, nullptr, &subs);
-        const size_t totalPixels = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
         size_t interiorSubRays = 0;
         for (const auto& s : subs)
         {
@@ -1302,6 +1308,12 @@ TEST_CASE(Gpu, BenchmarkKeyframeOptimizationsDeepZoom)
         ResampleKeyframeFrame(optKf, outerKf, nullptr, nullptr, 0.0f, cam0, nullptr, opt1x, cancel);
         const double err1x = FilteredPixelError(base1x, opt1x, p.width, p.height);
         ASSERT_LT(err1x, 2.5);
+        if (!fullBench)
+        {
+            gpu.SetGpuSinglePassSkipRectEnabled(true);
+            gpu.SetGpuKeyframeSubpixelBudgetEnabled(true);
+            return;
+        }
 
         std::vector<double> baseTimes, spOnlyTimes, optTimes;
         for (int t = 0; t < trials; ++t)
@@ -1441,6 +1453,11 @@ TEST_CASE(Gpu, BenchmarkFullFrameAccum4KKeyframe)
         stripPx.shrink_to_fit();
         fullPx.clear();
         fullPx.shrink_to_fit();
+        if (!fullBench)
+        {
+            gpu.SetGpuFullFrameAccumMaxPixels(0);
+            return;
+        }
 
         std::vector<double> stripTimes, fullTimes;
         stripTimes.reserve(static_cast<size_t>(trials));
