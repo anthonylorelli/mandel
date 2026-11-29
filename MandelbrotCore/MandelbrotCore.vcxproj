@@ -69,6 +69,7 @@
   <PropertyGroup Condition="'$(UseCompilerCache)' == 'true'">
     <TrackFileAccess>false</TrackFileAccess>
     <UseMultiToolTask>true</UseMultiToolTask>
+    <MultiProcMaxCount>0</MultiProcMaxCount>
     <CLToolExe>cl.exe</CLToolExe>
     <CLToolPath>$(CcacheClDir)</CLToolPath>
   </PropertyGroup>
@@ -99,7 +100,6 @@
     <ClCompile>
       <DebugInformationFormat>OldStyle</DebugInformationFormat>
       <MultiProcessorCompilation>false</MultiProcessorCompilation>
-      <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
