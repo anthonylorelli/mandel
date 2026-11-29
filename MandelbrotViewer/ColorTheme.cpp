@@ -391,7 +391,7 @@ namespace Mandelbrot
         for (size_t i = 0; i < HistogramCdf::kBins; ++i)
         {
             running += weights[i];
-            result.cdf[i + 1] = static_cast<float>(running * invTotal);
+            result.cdf[i + 1] = std::clamp(static_cast<float>(running * invTotal), result.cdf[i], 1.0f);
         }
         result.cdf[HistogramCdf::kBins] = 1.0f;
         result.valid = true;
