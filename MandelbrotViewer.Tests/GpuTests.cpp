@@ -773,7 +773,7 @@ TEST_CASE(Gpu, BenchmarkMultiPassSubpixelsDeepZoom)
         std::free(envVal);
     }
 #endif
-    const int trials = fullBench ? 3 : 1;
+    constexpr int trials = 3;
 
     auto medianOf = [](std::vector<double> vals) -> double
     {
@@ -1242,7 +1242,7 @@ TEST_CASE(Gpu, BenchmarkKeyframeOptimizationsDeepZoom)
         std::free(envVal);
     }
 #endif
-    const int trials = fullBench ? 3 : 1;
+    constexpr int trials = 3;
 
     auto medianOf = [](std::vector<double> vals) -> double
     {
@@ -1387,7 +1387,7 @@ TEST_CASE(Gpu, BenchmarkFullFrameAccum4KKeyframe)
         std::free(envVal);
     }
 #endif
-    const int trials = fullBench ? 5 : 3;
+    constexpr int trials = 5;
 
     auto medianOf = [](std::vector<double> vals) -> double
     {
