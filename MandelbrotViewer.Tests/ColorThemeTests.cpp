@@ -515,6 +515,47 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
     {
         ASSERT_EQ(0xFFu, (px >> 24) & 0xFFu);
     }
+
+    // 4. Skewed fractal distribution (85% low-iteration background + 15% sparse high-iteration
+    //    fine-detail tail): contrast-limited sublinear CDF must preserve generous dynamic range
+    //    in the fine tail instead of letting the background monopolize >85% of the palette.
+    {
+        std::vector<float> skewed;
+        skewed.reserve(1000);
+        for (int i = 0; i < 850; ++i)
+        {
+            skewed.push_back(2.0f + 10.0f * (static_cast<float>(i) / 849.0f)); // iter in [2, 12]
+        }
+        for (int i = 0; i < 150; ++i)
+        {
+            skewed.push_back(20.0f + 980.0f * (static_cast<float>(i) / 149.0f)); // iter in [20, 1000]
+        }
+
+        const HistogramCdf skewedCdf = ColorTheme::BuildHistogramCdf(skewed, skewed.size(), FractalType::Mandelbrot);
+        ASSERT_TRUE(skewedCdf.valid);
+        const float tailStart = skewedCdf.Lookup(ColorTheme::MapIterationToPhase(20.0f, 1.0f));
+        const float tailShare = 1.0f - tailStart;
+        // Raw pixel-count CDF would crush this 15% tail to <= 0.15; sublinear CDF gives it > 0.45.
+        ASSERT_GT(tailShare, 0.45f);
+
+        // Multi-cycle mapping must produce strong, distinct color separation inside the fine tail.
+        ColorTheme electric(PresetTheme::ElectricBlue);
+        std::vector<uint32_t> tailPixels(skewed.size());
+        electric.Recolor(skewed, tailPixels.data(), skewed.size(), 1.0f, 0.0f, false, 0xFF000000u,
+            FractalType::Mandelbrot, 0, nullptr, false, nullptr, true, &skewedCdf);
+
+        double totalTailDiff = 0.0;
+        for (size_t i = 851; i < skewed.size(); ++i)
+        {
+            const uint32_t a = tailPixels[i - 1];
+            const uint32_t b = tailPixels[i];
+            const double dr = static_cast<double>((a >> 16) & 0xFFu) - static_cast<double>((b >> 16) & 0xFFu);
+            const double dg = static_cast<double>((a >> 8) & 0xFFu) - static_cast<double>((b >> 8) & 0xFFu);
+            const double db = static_cast<double>(a & 0xFFu) - static_cast<double>(b & 0xFFu);
+            totalTailDiff += std::sqrt(dr * dr + dg * dg + db * db);
+        }
+        ASSERT_GT(totalTailDiff / 149.0, 5.0);
+    }
 }
 
 

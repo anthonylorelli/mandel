@@ -26,7 +26,8 @@ cbuffer PostParams : register(b0)
     uint skipX0, skipY0, skipX1, skipY1;
     float lightDirX, lightDirY, lightDirZ, lightStrength;
     float histMin, histInvSpan;
-    uint histEnabled, histPad;
+    uint histEnabled;
+    float histCycles;
 };
 
 struct GpuPixelSubInfo
@@ -204,7 +205,8 @@ cbuffer PostParams : register(b0)
     uint skipX0, skipY0, skipX1, skipY1;
     float lightDirX, lightDirY, lightDirZ, lightStrength;
     float histMin, histInvSpan;
-    uint histEnabled, histPad;
+    uint histEnabled;
+    float histCycles;
 };
 
 struct GpuPixelSubInfo
@@ -235,7 +237,7 @@ float MapIterToPhase(float iterVal)
     float raw = (iterVal <= 0.0f) ? 0.0f : (1.6f * log(1.0f + iterVal * 0.1f));
     if (histEnabled != 0u)
     {
-        return LookupHistCdf(raw) * frequency;
+        return LookupHistCdf(raw) * histCycles * frequency;
     }
     return raw * frequency;
 }

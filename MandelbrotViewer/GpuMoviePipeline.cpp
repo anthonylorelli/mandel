@@ -1,4 +1,5 @@
 #include "GpuFractalSolverImpl.h"
+#include "ColorTheme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -232,6 +233,7 @@ namespace Mandelbrot
             postCb.histMin = colorParams.histMin;
             postCb.histInvSpan = colorParams.histInvSpan;
             postCb.histEnabled = 1u;
+            postCb.histCycles = HistogramCdf::kAutoContrastCycles;
         }
 
         bool subCanceled = false;
