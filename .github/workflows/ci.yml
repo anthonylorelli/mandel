@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     name: Build & Test (${{ matrix.platform }} ${{ matrix.configuration }})
@@ -34,10 +38,8 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
 
-      - name: Setup NuGet
-        uses: NuGet/setup-nuget@v4
-
       - name: Cache NuGet packages
+        id: nuget-cache
         uses: actions/cache@v6
         with:
           path: packages
@@ -45,7 +47,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
+      - name: Setup NuGet
+        if: steps.nuget-cache.outputs.cache-hit != 'true'
+        uses: NuGet/setup-nuget@v4
+
       - name: Restore NuGet packages
+        if: steps.nuget-cache.outputs.cache-hit != 'true'
         run: nuget restore MandelbrotViewer.sln -PackagesDirectory packages
 
       - name: Ensure C++ ${{ matrix.platform }} build tools are installed
@@ -101,14 +108,23 @@ jobs:
             }
           }
 
-          Write-Host "Building with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
+          # Skip building MandelbrotViewer.Tests on ARM64 where tests are not executed.
+          $targetArgs = @()
+          if ('${{ matrix.run_tests }}' -ne 'true') {
+            $targetArgs += '/t:MandelbrotViewer;MandelbrotViewer_Cli'
+          }
+
+          Write-Host "Building with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk (targets: $($targetArgs -join ' '))"
           msbuild MandelbrotViewer.sln `
+            /m `
+            @targetArgs `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
             $toolsetArg `
             /p:WindowsTargetPlatformVersion=$targetSdk `
             /p:TargetPlatformVersion=$targetSdk `
             /p:MultiProcessorCompilation=true `
+            /p:WholeProgramOptimization=false `
             /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
