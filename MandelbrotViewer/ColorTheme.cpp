@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "ColorTheme.h"
 #include "FractalConfig.h"
 #include <cmath>

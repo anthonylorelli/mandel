@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "Mp4Muxer.h"
 #include "VideoBitstream.h"
 

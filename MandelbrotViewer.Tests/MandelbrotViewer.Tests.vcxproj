@@ -25,6 +25,8 @@
     <RootNamespace>MandelbrotViewerTests</RootNamespace>
     <ProjectName>MandelbrotViewer.Tests</ProjectName>
     <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <UseMultiToolTask Condition="'$(UseCompilerCache)' == 'true'">true</UseMultiToolTask>
+    <EnforceProcessCountAcrossBuilds Condition="'$(UseCompilerCache)' == 'true'">true</EnforceProcessCountAcrossBuilds>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
@@ -66,6 +68,12 @@
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(UseCompilerCache)' == 'true'">
+    <TrackFileAccess>false</TrackFileAccess>
+    <MultiProcMaxCount>0</MultiProcMaxCount>
+    <CLToolExe>cl.exe</CLToolExe>
+    <CLToolPath>$(CcacheClDir)</CLToolPath>
+  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -98,50 +106,26 @@
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(UseCompilerCache)' == 'true'">
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+      <MultiProcessorCompilation>false</MultiProcessorCompilation>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MandelbrotCore\MandelbrotCore.vcxproj">
+      <Project>{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}</Project>
+    </ProjectReference>
+  </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="TestHarness.h" />
-    <ClInclude Include="..\MandelbrotViewer\HighPrecision.h" />
-    <ClInclude Include="..\MandelbrotViewer\FractalCatalog.h" />
-    <ClInclude Include="..\MandelbrotViewer\FractalConfig.h" />
-    <ClInclude Include="..\MandelbrotViewer\FractalFormulas.h" />
-    <ClInclude Include="..\MandelbrotViewer\ViewportNavigation.h" />
-    <ClInclude Include="..\MandelbrotViewer\RenderPass.h" />
-    <ClInclude Include="..\MandelbrotViewer\AutoExplore.h" />
-    <ClInclude Include="..\MandelbrotViewer\JuliaSolver.h" />
-    <ClInclude Include="..\MandelbrotViewer\DeepReferenceCache.h" />
-    <ClInclude Include="..\MandelbrotViewer\DeepZoomSolver.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuSolverTypes.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuMandelbrotBla.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalShaders.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalSolver.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalSolverImpl.h" />
-    <ClInclude Include="..\MandelbrotViewer\MandelbrotSimd.h" />
-    <ClInclude Include="..\MandelbrotViewer\MandelbrotEngine.h" />
-    <ClInclude Include="..\MandelbrotViewer\MandelbrotBla.h" />
-    <ClInclude Include="..\MandelbrotViewer\ColorTheme.h" />
-    <ClInclude Include="..\MandelbrotViewer\ViewState.h" />
-    <ClInclude Include="..\MandelbrotViewer\FrameTiming.h" />
-    <ClInclude Include="..\MandelbrotViewer\BackgroundRenderer.h" />
-    <ClInclude Include="..\MandelbrotViewer\FramePresentation.h" />
-    <ClInclude Include="..\MandelbrotViewer\PixelSampling.h" />
-    <ClInclude Include="..\MandelbrotViewer\JuliaView.h" />
-    <ClInclude Include="..\MandelbrotViewer\JuliaTour.h" />
-    <ClInclude Include="..\MandelbrotViewer\MoviePlan.h" />
-    <ClInclude Include="..\MandelbrotViewer\VideoBitstream.h" />
-    <ClInclude Include="..\MandelbrotViewer\Mp4Muxer.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieWriter.h" />
     <ClInclude Include="MoviePlayback.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieFrameRenderer.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieExport.h" />
-    <ClInclude Include="..\MandelbrotViewer\ConsoleAscii.h" />
-    <ClInclude Include="..\MandelbrotViewer\ViewStateJson.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieCli.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieZoomPyramid.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp">
-      <PrecompiledHeader>Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(UseCompilerCache)' != 'true'">Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="TestMain.cpp" />
     <ClCompile Include="HighPrecisionTests.cpp" />
@@ -161,36 +145,6 @@
     <ClCompile Include="MovieTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="MovieCliTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="ConsoleAsciiTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\VideoBitstream.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\Mp4Muxer.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MoviePlan.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieWriter.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieFrameRenderer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieExport.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\ConsoleAscii.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\ViewStateJson.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieCliParser.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieCli.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieZoomPyramid.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MovieZoomResampler.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\BackgroundRenderer.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\FractalCatalog.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ViewportNavigation.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\AutoExplore.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\JuliaSolver.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\DeepReferenceCache.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\DeepZoomSolver.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuMandelbrotBla.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuShallowShader.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuPerturbLdsShaders.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuDeepExpShader.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuMovieShaders.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuComputeContext.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\GpuSolverPrep.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\GpuFractalSolver.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\GpuMoviePipeline.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="..\MandelbrotViewer\MandelbrotEngine.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ColorTheme.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

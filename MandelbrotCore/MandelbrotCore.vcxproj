@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}</ProjectGuid>
+    <RootNamespace>MandelbrotCore</RootNamespace>
+    <ProjectName>MandelbrotCore</ProjectName>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <UseMultiToolTask Condition="'$(UseCompilerCache)' == 'true'">true</UseMultiToolTask>
+    <EnforceProcessCountAcrossBuilds Condition="'$(UseCompilerCache)' == 'true'">true</EnforceProcessCountAcrossBuilds>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(UseCompilerCache)' == 'true'">
+    <TrackFileAccess>false</TrackFileAccess>
+    <MultiProcMaxCount>0</MultiProcMaxCount>
+    <CLToolExe>cl.exe</CLToolExe>
+    <CLToolPath>$(CcacheClDir)</CLToolPath>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>Level4</WarningLevel>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <OpenMPSupport>true</OpenMPSupport>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\MandelbrotViewer;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(UseCompilerCache)' == 'true'">
+    <ClCompile>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+      <MultiProcessorCompilation>false</MultiProcessorCompilation>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="..\MandelbrotViewer\HighPrecision.h" />
+    <ClInclude Include="..\MandelbrotViewer\FractalCatalog.h" />
+    <ClInclude Include="..\MandelbrotViewer\FractalConfig.h" />
+    <ClInclude Include="..\MandelbrotViewer\FractalFormulas.h" />
+    <ClInclude Include="..\MandelbrotViewer\ViewportNavigation.h" />
+    <ClInclude Include="..\MandelbrotViewer\RenderPass.h" />
+    <ClInclude Include="..\MandelbrotViewer\AutoExplore.h" />
+    <ClInclude Include="..\MandelbrotViewer\JuliaSolver.h" />
+    <ClInclude Include="..\MandelbrotViewer\DeepReferenceCache.h" />
+    <ClInclude Include="..\MandelbrotViewer\DeepZoomSolver.h" />
+    <ClInclude Include="..\MandelbrotViewer\GpuSolverTypes.h" />
+    <ClInclude Include="..\MandelbrotViewer\GpuMandelbrotBla.h" />
+    <ClInclude Include="..\MandelbrotViewer\GpuFractalShaders.h" />
+    <ClInclude Include="..\MandelbrotViewer\GpuFractalSolver.h" />
+    <ClInclude Include="..\MandelbrotViewer\GpuFractalSolverImpl.h" />
+    <ClInclude Include="..\MandelbrotViewer\MandelbrotSimd.h" />
+    <ClInclude Include="..\MandelbrotViewer\MandelbrotEngine.h" />
+    <ClInclude Include="..\MandelbrotViewer\MandelbrotBla.h" />
+    <ClInclude Include="..\MandelbrotViewer\ColorTheme.h" />
+    <ClInclude Include="..\MandelbrotViewer\ViewState.h" />
+    <ClInclude Include="..\MandelbrotViewer\FrameTiming.h" />
+    <ClInclude Include="..\MandelbrotViewer\BackgroundRenderer.h" />
+    <ClInclude Include="..\MandelbrotViewer\FramePresentation.h" />
+    <ClInclude Include="..\MandelbrotViewer\PixelSampling.h" />
+    <ClInclude Include="..\MandelbrotViewer\JuliaView.h" />
+    <ClInclude Include="..\MandelbrotViewer\JuliaTour.h" />
+    <ClInclude Include="..\MandelbrotViewer\MoviePlan.h" />
+    <ClInclude Include="..\MandelbrotViewer\VideoBitstream.h" />
+    <ClInclude Include="..\MandelbrotViewer\Mp4Muxer.h" />
+    <ClInclude Include="..\MandelbrotViewer\MovieWriter.h" />
+    <ClInclude Include="..\MandelbrotViewer\MovieFrameRenderer.h" />
+    <ClInclude Include="..\MandelbrotViewer\MovieExport.h" />
+    <ClInclude Include="..\MandelbrotViewer\ConsoleAscii.h" />
+    <ClInclude Include="..\MandelbrotViewer\ViewStateJson.h" />
+    <ClInclude Include="..\MandelbrotViewer\MovieCli.h" />
+    <ClInclude Include="..\MandelbrotViewer\MovieZoomPyramid.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\MandelbrotViewer\VideoBitstream.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\Mp4Muxer.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MoviePlan.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieWriter.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieFrameRenderer.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieExport.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\ConsoleAscii.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\ViewStateJson.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieCliParser.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieCli.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieZoomPyramid.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MovieZoomResampler.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\BackgroundRenderer.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\FractalCatalog.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\ViewportNavigation.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\AutoExplore.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\JuliaSolver.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\DeepReferenceCache.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\DeepZoomSolver.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuMandelbrotBla.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuShallowShader.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuPerturbLdsShaders.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuDeepExpShader.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuMovieShaders.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuComputeContext.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuSolverPrep.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuFractalSolver.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\GpuMoviePipeline.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\MandelbrotEngine.cpp" />
+    <ClCompile Include="..\MandelbrotViewer\ColorTheme.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

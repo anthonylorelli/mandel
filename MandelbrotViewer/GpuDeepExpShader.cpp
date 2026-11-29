@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "GpuFractalShaders.h"
 
 namespace Mandelbrot::detail
