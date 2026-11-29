@@ -361,15 +361,37 @@ namespace Mandelbrot
             ++counts[bin];
         }
 
+        // Smooth sparse-tail bin counts slightly and apply sublinear power compression so
+        // large low-iteration background regions cannot monopolize the palette at the expense
+        // of fine high-iteration fractal filaments.
+        std::array<double, HistogramCdf::kBins> weights{};
+        double totalWeight = 0.0;
+        for (size_t i = 0; i < HistogramCdf::kBins; ++i)
+        {
+            const double cPrev = static_cast<double>(counts[i > 0 ? i - 1 : 0]);
+            const double cCurr = static_cast<double>(counts[i]);
+            const double cNext = static_cast<double>(counts[i + 1 < HistogramCdf::kBins ? i + 1 : HistogramCdf::kBins - 1]);
+            const double smoothed = 0.25 * cPrev + 0.50 * cCurr + 0.25 * cNext;
+            if (smoothed > 0.0)
+            {
+                weights[i] = std::pow(smoothed, HistogramCdf::kPowerExponent);
+                totalWeight += weights[i];
+            }
+        }
+        if (!(totalWeight > 0.0) || !std::isfinite(totalWeight))
+        {
+            return result;
+        }
+
         result.minVal = minVal;
         result.invSpan = invSpan;
         result.cdf[0] = 0.0f;
-        uint64_t running = 0;
-        const double invTotal = 1.0 / static_cast<double>(escapedCount);
+        double running = 0.0;
+        const double invTotal = 1.0 / totalWeight;
         for (size_t i = 0; i < HistogramCdf::kBins; ++i)
         {
-            running += counts[i];
-            result.cdf[i + 1] = static_cast<float>(static_cast<double>(running) * invTotal);
+            running += weights[i];
+            result.cdf[i + 1] = static_cast<float>(running * invTotal);
         }
         result.cdf[HistogramCdf::kBins] = 1.0f;
         result.valid = true;
@@ -410,7 +432,7 @@ namespace Mandelbrot
         }
 
         const float basePhase = (hist && hist->valid)
-            ? (hist->Lookup(MapIterationToPhase(value, 1.0f)) * frequency)
+            ? (hist->Lookup(MapIterationToPhase(value, 1.0f)) * HistogramCdf::kAutoContrastCycles * frequency)
             : MapIterationToPhase(value, frequency);
         return ColorAtPhase(basePhase, phaseOffset, invert, 0.0f);
     }
@@ -488,7 +510,7 @@ namespace Mandelbrot
         {
             if (activeHist)
             {
-                return activeHist->Lookup(MapIterationToPhase(iter, 1.0f)) * frequency;
+                return activeHist->Lookup(MapIterationToPhase(iter, 1.0f)) * HistogramCdf::kAutoContrastCycles * frequency;
             }
             return MapIterationToPhase(iter, frequency);
         };

@@ -235,7 +235,8 @@ float MapIterToPhase(float iterVal)
     float raw = (iterVal <= 0.0f) ? 0.0f : (1.6f * log(1.0f + iterVal * 0.1f));
     if (histEnabled != 0u)
     {
-        return LookupHistCdf(raw) * frequency;
+        // Keep in sync with HistogramCdf::kAutoContrastCycles in ColorTheme.h.
+        return LookupHistCdf(raw) * 3.5f * frequency;
     }
     return raw * frequency;
 }

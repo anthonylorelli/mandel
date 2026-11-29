@@ -102,6 +102,12 @@ namespace Mandelbrot
     {
         static constexpr size_t kBins = 1024;
         static constexpr size_t kTableSize = kBins + 1;
+        // Sublinear bin-count exponent (CLAHE-style contrast limiting) so large smooth
+        // exterior regions do not starve sparse high-iteration fractal filaments of contrast.
+        static constexpr double kPowerExponent = 0.35;
+        // Multi-cycle palette span at frequency=1.0 so auto-contrast preserves crisp adjacent
+        // contour separation instead of compressing the entire image into a single sweep.
+        static constexpr float kAutoContrastCycles = 3.5f;
 
         bool valid{ false };
         float minVal{ 0.0f };
