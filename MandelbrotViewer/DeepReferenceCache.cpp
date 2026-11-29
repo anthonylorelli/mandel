@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "DeepReferenceCache.h"
 #include "FractalFormulas.h"
 #include <algorithm>

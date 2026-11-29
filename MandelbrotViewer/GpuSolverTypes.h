@@ -139,7 +139,8 @@ namespace Mandelbrot::detail
         uint32_t skipX0, skipY0, skipX1, skipY1;
         float lightDirX, lightDirY, lightDirZ, lightStrength;
         float histMin, histInvSpan;
-        uint32_t histEnabled, histPad;
+        uint32_t histEnabled;
+        float histCycles;
     };
     static_assert(sizeof(PostProcessCb) == 112 && sizeof(PostProcessCb) <= kGpuConstantBufferBytes);
 
