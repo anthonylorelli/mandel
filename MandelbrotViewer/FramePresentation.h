@@ -15,7 +15,8 @@ namespace Mandelbrot
         double y{};
     };
 
-    constexpr double MaxPresentationScale = 1.12;
+    constexpr double MaxPresentationScale = 1.45;
+    constexpr double AnimationGuardBandRatio = 0.10;
 
     inline MandelbrotConfig AnimationRenderConfig(const MandelbrotConfig& viewport)
     {
@@ -25,9 +26,9 @@ namespace Mandelbrot
         frame.renderStride = 2;
         frame.edgeRefine = true;
         if (viewport.width <= 0 || viewport.height <= 0) return frame;
-        // Preserve complex-plane pixel spacing while adding an 8% guard band on each edge.
-        frame.width += 2 * static_cast<int>(std::ceil(viewport.width * 0.08));
-        frame.height += 2 * static_cast<int>(std::ceil(viewport.height * 0.08));
+        // Preserve complex-plane pixel spacing while adding a guard band on each edge.
+        frame.width += 2 * static_cast<int>(std::ceil(viewport.width * AnimationGuardBandRatio));
+        frame.height += 2 * static_cast<int>(std::ceil(viewport.height * AnimationGuardBandRatio));
         frame.zoom *= static_cast<double>(viewport.width) / frame.width;
         return frame;
     }
@@ -124,9 +125,180 @@ namespace Mandelbrot
 
     inline double PresentationZoomSpeed(double requested, double renderMs)
     {
-        // Keep roughly 6% of scale change per 1.5 render times, leaving room for jitter.
-        return std::min(requested, std::log2(1.06) / std::max(0.016, renderMs * 0.0015));
+        if (!(requested > 0.0) || !std::isfinite(requested)) return 0.0;
+        const double safeRenderMs = std::isfinite(renderMs) ? std::max(0.0, renderMs) : 0.0;
+        // Target ~16% scale change per 1.25 render intervals so steady-state stays sharp
+        // while leaving generous headroom inside MaxPresentationScale and the guard band.
+        return std::min(requested, std::log2(1.16) / std::max(0.016, safeRenderMs * 0.00125));
     }
+
+    // Softly cushions camera velocity only as motion actively approaches a coverage or
+    // stretch boundary of `frame`, avoiding abrupt brick-wall stops during render spikes.
+    inline double DirectionalFrameBrake(
+        const MandelbrotConfig& frame, const MandelbrotConfig& from, const MandelbrotConfig& requested)
+    {
+        if (requested.fractalType != from.fractalType ||
+            requested.juliaSet != from.juliaSet ||
+            (from.juliaSet && (requested.juliaX != from.juliaX || requested.juliaY != from.juliaY)) ||
+            requested.width != from.width || requested.height != from.height)
+            return 0.0;
+        if (!FrameCoversViewport(frame, from)) return 0.0;
+        const auto a = FrameToViewport(frame, from);
+        const auto b = FrameToViewport(frame, requested);
+        if (!std::isfinite(b.scale) || !std::isfinite(b.x) || !std::isfinite(b.y)) return 0.0;
+
+        constexpr double kCushionFraction = 0.35;
+        constexpr double kMinBrakeFloor = 0.06;
+        const double scaleSpan = std::max(0.05, MaxPresentationScale - 1.0);
+        const double edgeSpanX = std::max(1.0, from.width * AnimationGuardBandRatio);
+        const double edgeSpanY = std::max(1.0, from.height * AnimationGuardBandRatio);
+
+        double minMargin = 1.0;
+        auto observe = [&](double start, double end, double span)
+        {
+            if (end < start)
+            {
+                minMargin = std::min(minMargin, std::clamp(start / span, 0.0, 1.0));
+            }
+        };
+        observe(MaxPresentationScale - a.scale, MaxPresentationScale - b.scale, scaleSpan);
+        observe(-a.x, -b.x, edgeSpanX);
+        observe(-a.y, -b.y, edgeSpanY);
+        observe(a.x + a.scale * frame.width - from.width, b.x + b.scale * frame.width - requested.width, edgeSpanX);
+        observe(a.y + a.scale * frame.height - from.height, b.y + b.scale * frame.height - requested.height, edgeSpanY);
+
+        if (minMargin >= kCushionFraction) return 1.0;
+        const double u = std::clamp(minMargin / kCushionFraction, 0.0, 1.0);
+        const double smooth = u * u * (3.0 - 2.0 * u);
+        return kMinBrakeFloor + (1.0 - kMinBrakeFloor) * smooth;
+    }
+
+    // Predicts a guard-band render frame slightly ahead along the active zoom trajectory
+    // so completed frames arrive centered near scale 1.0 with full headroom, while
+    // guaranteeing coverage of the current camera even if rendering finishes immediately.
+    inline MandelbrotConfig PredictAnimationRenderConfig(
+        const MandelbrotConfig& camera,
+        const BigFloat& targetX,
+        const BigFloat& targetY,
+        bool zoomIn,
+        double speed,
+        double panBlend,
+        double leadSeconds)
+    {
+        if (camera.width <= 0 || camera.height <= 0 || !(camera.zoom > 0.0) ||
+            !(speed > 0.0) || !std::isfinite(speed) ||
+            !(leadSeconds > 0.0) || !std::isfinite(leadSeconds))
+        {
+            return AnimationRenderConfig(camera);
+        }
+
+        const double clampedLead = std::clamp(leadSeconds, 0.0, 0.25);
+        const double rawExponent = (zoomIn ? 1.0 : -1.0) * speed * clampedLead;
+        // Keep predicted zoom comfortably inside guard-band and presentation-scale margins.
+        constexpr double kMaxInLeadFactor = 1.09;
+        constexpr double kMinOutLeadFactor = 1.0 / 1.15;
+        const double clampedFactor = std::clamp(std::exp2(rawExponent), kMinOutLeadFactor, kMaxInLeadFactor);
+        const double clampedLogFactor = std::log2(clampedFactor);
+
+        const double marginX = camera.width * 0.02;
+        const double marginY = camera.height * 0.02;
+        constexpr double kMaxImmediateScale = 1.25;
+
+        for (double scale = 1.0; scale >= 0.25; scale *= 0.5)
+        {
+            const double factor = std::exp2(clampedLogFactor * scale);
+            if (std::abs(factor - 1.0) < 1e-6) break;
+
+            auto predicted = camera;
+            MandelbrotEngine::StepZoomAnimation(predicted, targetX, targetY, factor, panBlend);
+            const auto candidate = AnimationRenderConfig(predicted);
+            const auto t = FrameToViewport(candidate, camera);
+            if (std::isfinite(t.scale) && std::isfinite(t.x) && std::isfinite(t.y) &&
+                t.scale > 0.0 && t.scale <= kMaxImmediateScale &&
+                t.x <= -marginX && t.y <= -marginY &&
+                t.x + t.scale * candidate.width >= camera.width + marginX &&
+                t.y + t.scale * candidate.height >= camera.height + marginY)
+            {
+                return candidate;
+            }
+        }
+        return AnimationRenderConfig(camera);
+    }
+
+    // Smoothly paces live zoom velocity from end-to-end frame turnaround times and any
+    // currently in-flight render duration so motion glides through render-time variations.
+    struct ZoomMotionPacer
+    {
+        double smoothedRenderMs{ 16.0 };
+        double currentSpeed{ 0.0 };
+        bool hasRenderEstimate{ false };
+        bool hasSpeed{ false };
+
+        void Reset(double initialRenderMs = 16.0, double initialSpeed = 0.0) noexcept
+        {
+            const bool validRender = std::isfinite(initialRenderMs) && initialRenderMs > 0.0;
+            smoothedRenderMs = validRender ? std::clamp(initialRenderMs, 4.0, 5000.0) : 16.0;
+            hasRenderEstimate = validRender;
+            const bool validSpeed = std::isfinite(initialSpeed) && initialSpeed > 0.0;
+            currentSpeed = validSpeed ? initialSpeed : 0.0;
+            hasSpeed = validSpeed;
+        }
+
+        void RecordFrameTurnaround(double turnaroundMs) noexcept
+        {
+            if (!std::isfinite(turnaroundMs) || turnaroundMs <= 0.0) return;
+            const double clamped = std::clamp(turnaroundMs, 2.0, 5000.0);
+            if (!hasRenderEstimate)
+            {
+                smoothedRenderMs = clamped;
+                hasRenderEstimate = true;
+                return;
+            }
+            const double alpha = (clamped > smoothedRenderMs) ? 0.35 : 0.12;
+            smoothedRenderMs += alpha * (clamped - smoothedRenderMs);
+        }
+
+        double AdvanceSpeed(double requestedSpeed, double dtSeconds, double inFlightMs, double boundaryBrake = 1.0) noexcept
+        {
+            const double req = (std::isfinite(requestedSpeed) && requestedSpeed > 0.0) ? requestedSpeed : 0.0;
+            const double dt = (std::isfinite(dtSeconds) && dtSeconds > 0.0) ? std::clamp(dtSeconds, 0.0005, 0.1) : 0.016;
+            const double inFlight = (std::isfinite(inFlightMs) && inFlightMs > 0.0) ? inFlightMs : 0.0;
+            const double brake = std::clamp(std::isfinite(boundaryBrake) ? boundaryBrake : 1.0, 0.0, 1.0);
+            const double effectiveRenderMs = std::max(smoothedRenderMs, inFlight);
+            const double rawTargetSpeed = PresentationZoomSpeed(req, effectiveRenderMs);
+            const double brakedTarget = rawTargetSpeed * brake;
+
+            if (!hasSpeed)
+            {
+                currentSpeed = brakedTarget;
+                hasSpeed = true;
+            }
+            else if (brakedTarget < currentSpeed)
+            {
+                // Follow the smooth C1 boundary brake curve downward promptly so inertia
+                // cannot overshoot into the hard coverage clamp, while still smoothing
+                // render-time decelerations.
+                const double tauDown = 0.08;
+                const double slewDown = currentSpeed + (rawTargetSpeed - currentSpeed) * (1.0 - std::exp(-dt / tauDown));
+                currentSpeed = std::min(slewDown, brakedTarget);
+            }
+            else
+            {
+                // Ramp smoothly back up when a new frame restores headroom or renders speed up
+                // so frame swaps never cause an abrupt velocity lunge.
+                const double tauUp = 0.25;
+                const double blend = 1.0 - std::exp(-dt / tauUp);
+                currentSpeed += (brakedTarget - currentSpeed) * blend;
+            }
+
+            return std::max(0.0, currentSpeed);
+        }
+
+        double PredictiveLeadSeconds() const noexcept
+        {
+            return std::clamp(smoothedRenderMs * 0.00075, 0.0, 0.20);
+        }
+    };
 
     // Export the viewport, rather than the larger guard-band bitmap, using the same affine
     // mapping as presentation. Bilinear sampling matches the temporarily transformed image.

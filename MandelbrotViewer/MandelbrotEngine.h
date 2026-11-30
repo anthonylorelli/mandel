@@ -77,7 +77,22 @@ namespace Mandelbrot
 
         // Fused GPU movie frame rendering helpers (boundary detection, DispatchIndirect 4x
         // subpixels, supersampled palette coloring, and optional radial shutter blur on GPU).
+        static void PrecompileGpuShaders(const std::atomic<bool>* cancelToken = nullptr);
         bool CanUseGpu(const FractalConfig& config);
+        bool TryRenderInteractiveGpuFrame(
+            const FractalConfig& config,
+            const ColorTheme& theme,
+            float frequency,
+            float phaseOffset,
+            bool invert,
+            uint32_t interiorColor,
+            const DirectionalLightingParams* lighting,
+            bool histogramEqualize,
+            bool fastLiveSubpixels,
+            std::vector<uint32_t>& outPixels,
+            std::vector<float>* outIterations,
+            const std::atomic<bool>* cancelToken,
+            double& outElapsedMs);
         bool BeginGpuMovieFrame(int width, int height, bool enableShutterBlur = false);
         bool RenderGpuMovieBand(
             const FractalConfig& bandConfig,

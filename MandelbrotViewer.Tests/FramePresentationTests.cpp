@@ -361,3 +361,149 @@ TEST_CASE(FramePresentation, ResolveHpCenterZeroGuardsAndJuliaLimitChecks)
     ASSERT_NEAR(juliaFrom.zoom, limited.zoom, 1e-12);
 }
 
+TEST_CASE(FramePresentation, DirectionalFrameBrakeCushionsApproachingEdgesWithoutBlockingRecovery)
+{
+    MandelbrotConfig base;
+    base.width = 800;
+    base.height = 600;
+    base.zoom = 1000.0;
+    base.SetCenter(-0.75, 0.125);
+    const auto frame = AnimationRenderConfig(base);
+
+    // Well inside margins: full speed (brake == 1.0)
+    auto stepIn = base;
+    stepIn.zoom *= 1.01;
+    ASSERT_NEAR(1.0, DirectionalFrameBrake(frame, base, stepIn), 1e-12);
+
+    // Approaching MaxPresentationScale while still zooming in: smoothly reduced below 1.0 but > 0
+    auto nearLimit = base;
+    nearLimit.zoom = base.zoom * (MaxPresentationScale - 0.04);
+    auto furtherIn = nearLimit;
+    furtherIn.zoom *= 1.01;
+    const double inwardBrake = DirectionalFrameBrake(frame, nearLimit, furtherIn);
+    ASSERT_LT(inwardBrake, 0.8);
+    ASSERT_GT(inwardBrake, 0.05);
+
+    // Reversing direction (zooming out from near MaxPresentationScale): not braked
+    auto zoomOut = nearLimit;
+    zoomOut.zoom *= 0.99;
+    ASSERT_NEAR(1.0, DirectionalFrameBrake(frame, nearLimit, zoomOut), 1e-12);
+
+    // Closer to limit brakes more gently than further from limit (monotonic cushion)
+    auto veryNearLimit = base;
+    veryNearLimit.zoom = base.zoom * (MaxPresentationScale - 0.005);
+    auto veryFurtherIn = veryNearLimit;
+    veryFurtherIn.zoom *= 1.01;
+    const double tighterBrake = DirectionalFrameBrake(frame, veryNearLimit, veryFurtherIn);
+    ASSERT_LT(tighterBrake, inwardBrake);
+    ASSERT_GE(tighterBrake, 0.06 - 1e-9);
+}
+
+TEST_CASE(FramePresentation, PredictAnimationRenderConfigLeadsTrajectoryWhileCoveringCurrentCamera)
+{
+    MandelbrotConfig camera;
+    camera.width = 1024;
+    camera.height = 768;
+    camera.zoom = 1e40;
+    camera.SetCenter(BigFloat("-0.743643887037158704752191506114774"), BigFloat("0.131825904205311970493132056385139"));
+    const BigFloat targetX = camera.hpCenterX + BigFloat(3e-40 * 0.10);
+    const BigFloat targetY = camera.hpCenterY - BigFloat(3e-40 * 0.08);
+
+    // Zooming in: predicted frame leads forward in zoom while still covering the current camera
+    const auto predIn = PredictAnimationRenderConfig(camera, targetX, targetY, true, 1.5, 0.7, 0.08);
+    ASSERT_TRUE(FrameCoversViewport(predIn, camera));
+    const auto viewIn = FrameViewport(predIn, camera.width, camera.height);
+    ASSERT_GT(viewIn.zoom, camera.zoom);
+    ASSERT_LT(FrameToViewport(predIn, camera).scale, 1.0);
+
+    // Zooming out: predicted frame leads outward in zoom while still covering the current camera
+    const auto predOut = PredictAnimationRenderConfig(camera, targetX, targetY, false, 1.5, 0.7, 0.08);
+    ASSERT_TRUE(FrameCoversViewport(predOut, camera));
+    const auto viewOut = FrameViewport(predOut, camera.width, camera.height);
+    ASSERT_LT(viewOut.zoom, camera.zoom);
+    ASSERT_LE(FrameToViewport(predOut, camera).scale, MaxPresentationScale);
+
+    // Zero lead or invalid speed cleanly falls back to AnimationRenderConfig(camera)
+    const auto fallback = PredictAnimationRenderConfig(camera, targetX, targetY, true, 0.0, 1.0, 0.08);
+    ASSERT_NEAR(AnimationRenderConfig(camera).zoom, fallback.zoom, 1e-12 * camera.zoom);
+}
+
+TEST_CASE(FramePresentation, ZoomMotionPacerSmoothsSpeedAndAbsorbsRenderSpikesWithoutPauses)
+{
+    for (double dt : { 1.0 / 60.0, 1.0 / 120.0 })
+    {
+        MandelbrotConfig camera;
+        camera.width = 1280;
+        camera.height = 800;
+        camera.zoom = 1e20;
+        camera.SetCenter(BigFloat("-0.743643887037158704752191506114774"), BigFloat("0.131825904205311970493132056385139"));
+        const BigFloat targetX = camera.hpCenterX + BigFloat(3e-20 * 0.08);
+        const BigFloat targetY = camera.hpCenterY + BigFloat(3e-20 * 0.05);
+
+        auto shown = AnimationRenderConfig(camera);
+        auto inFlight = shown;
+        double inFlightElapsedMs = 0.0;
+        double currentRenderTargetMs = 30.0;
+
+        ZoomMotionPacer pacer;
+        pacer.Reset(30.0, PresentationZoomSpeed(1.5, 30.0));
+
+        const int totalTicks = static_cast<int>(std::round(6.0 / dt)); // 6 seconds of live zoom
+        int pausedTicks = 0;
+        int acceptedFrames = 0;
+        double prevEffectiveSpeed = 0.0;
+        double maxSpeedJump = 0.0;
+
+        for (int tick = 0; tick < totalTicks; ++tick)
+        {
+            const double tSec = tick * dt;
+            // Inject sudden 10x render-time spikes (30ms -> 320ms -> 30ms) to verify zero dead stops.
+            const bool inSpike = (tSec >= 1.5 && tSec < 2.5) || (tSec >= 4.0 && tSec < 4.6);
+            const double nextRenderMs = inSpike ? 320.0 : 30.0;
+
+            inFlightElapsedMs += dt * 1000.0;
+            if (inFlightElapsedMs >= currentRenderTargetMs)
+            {
+                pacer.RecordFrameTurnaround(currentRenderTargetMs + 2.0);
+                if (FrameCoversViewport(inFlight, camera))
+                {
+                    shown = inFlight;
+                    ++acceptedFrames;
+                }
+                inFlightElapsedMs = 0.0;
+                currentRenderTargetMs = nextRenderMs;
+                inFlight = PredictAnimationRenderConfig(
+                    camera, targetX, targetY, true,
+                    std::max(0.1, pacer.currentSpeed), 0.7, pacer.PredictiveLeadSeconds());
+            }
+
+            const double probeSpeed = std::max(0.05, pacer.hasSpeed ? pacer.currentSpeed : 1.5);
+            auto probe = camera;
+            MandelbrotEngine::StepZoomAnimation(probe, targetX, targetY, std::exp2(probeSpeed * dt), 0.7);
+            const double brake = DirectionalFrameBrake(shown, camera, probe);
+            const double speed = pacer.AdvanceSpeed(1.5, dt, inFlightElapsedMs, brake);
+
+            auto next = camera;
+            MandelbrotEngine::StepZoomAnimation(next, targetX, targetY, std::exp2(speed * dt), 0.7);
+            const double prevZoom = camera.zoom;
+            camera = LimitCameraToFrame(shown, camera, next);
+            ASSERT_TRUE(FrameCoversViewport(shown, camera));
+
+            const double actualLogRate = std::log2(camera.zoom / prevZoom) / dt;
+            if (actualLogRate < 0.02) ++pausedTicks;
+            if (tick > 0)
+            {
+                maxSpeedJump = std::max(maxSpeedJump, std::abs(actualLogRate - prevEffectiveSpeed));
+            }
+            prevEffectiveSpeed = actualLogRate;
+        }
+
+        ASSERT_EQ(0, pausedTicks);
+        ASSERT_GT(acceptedFrames, 40);
+        ASSERT_GT(camera.zoom, 1e20 * 20.0);
+        // Smooth motion: no single VSync jumps velocity abruptly even across 10x render spikes.
+        ASSERT_LT(maxSpeedJump, 0.25);
+    }
+}
+
+

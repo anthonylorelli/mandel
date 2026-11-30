@@ -66,9 +66,9 @@ namespace Mandelbrot
                 uploadedHasBlaF32 = false;
                 uploadedHasBlaExp = false;
 
-                // Add cMax headroom at deep zooms so zoom-out trajectories and small pans reuse
-                // the same BLA table across many frames instead of rebuilding every frame.
-                const double headroomCMax = (cMax < 1e-6) ? (cMax * 1.5) : cMax;
+                // Add cMax headroom so zoom-out trajectories and small pans reuse the
+                // same BLA table across many frames instead of rebuilding every frame.
+                const double headroomCMax = (cMax < 1e-6) ? (cMax * 1.5) : (cMax * 1.25);
                 double builtCMax = headroomCMax;
                 blaBuilder.Build(refState.orbit, refState.refLen, headroomCMax, cancelToken, zoomDeepExp);
                 if (cancelToken && cancelToken->load(std::memory_order_relaxed))

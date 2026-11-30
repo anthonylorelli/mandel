@@ -4,11 +4,14 @@
 #include <d3dcompiler.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -592,5 +595,64 @@ namespace Mandelbrot
         context->CSSetUnorderedAccessViews(0, 5, nullUavs, nullptr);
         ID3D11ShaderResourceView* nullSrvs[9]{};
         context->CSSetShaderResources(0, 9, nullSrvs);
+    }
+
+    void GpuFractalSolver::PrecompileShaders(const std::atomic<bool>* cancelToken)
+    {
+        // Compile interactive compute shader bytecode in zoom-progression order so crossing
+        // zoom = 16, BLA activation, maxIter > 2048, or zoom = 1e30 never stalls live motion.
+        static constexpr std::array<GpuShaderId, 20> kInteractiveOrder{ {
+            GpuShaderId::PostDetect,
+            GpuShaderId::PostBuildIndirect,
+            GpuShaderId::PostBuildActiveIndirect,
+            GpuShaderId::PostResolve,
+            GpuShaderId::ShallowPrim,
+            GpuShaderId::ShallowSub,
+            GpuShaderId::LdsPrim,
+            GpuShaderId::LdsSub,
+            GpuShaderId::LdsBlaPrim,
+            GpuShaderId::LdsBlaSub,
+            GpuShaderId::LdsBlaStage0,
+            GpuShaderId::LdsBlaResume,
+            GpuShaderId::LdsBlaSubStage0,
+            GpuShaderId::LdsBlaSubResume,
+            GpuShaderId::DeepExpPrim,
+            GpuShaderId::DeepExpSub,
+            GpuShaderId::DeepExpStage0,
+            GpuShaderId::DeepExpResume,
+            GpuShaderId::DeepExpSubStage0,
+            GpuShaderId::DeepExpSubResume
+        } };
+
+        if (cancelToken && cancelToken->load(std::memory_order_relaxed)) return;
+
+        std::atomic<size_t> nextIdx{ 0 };
+        auto worker = [&]()
+        {
+#ifdef _WIN32
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#endif
+            for (;;)
+            {
+                if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
+                const size_t idx = nextIdx.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= kInteractiveOrder.size()) break;
+                (void)GetCompiledShaderBlob(kInteractiveOrder[idx]);
+            }
+        };
+
+        const unsigned hw = std::thread::hardware_concurrency();
+        const unsigned totalThreads = std::clamp(hw / 4u, 1u, 2u);
+        std::vector<std::thread> helpers;
+        helpers.reserve(totalThreads > 1u ? totalThreads - 1u : 0u);
+        for (unsigned t = 1u; t < totalThreads; ++t)
+        {
+            helpers.emplace_back(worker);
+        }
+        worker();
+        for (auto& th : helpers)
+        {
+            if (th.joinable()) th.join();
+        }
     }
 }

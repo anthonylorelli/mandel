@@ -1879,4 +1879,92 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
     }
 }
 
+TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram)
+{
+    MandelbrotEngine cpu(ExecutionMode::Automatic);
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    // Verify pre-canceled shader precompilation returns immediately without error.
+    std::atomic<bool> preCanceled{ true };
+    MandelbrotEngine::PrecompileGpuShaders(&preCanceled);
+
+    ColorTheme theme(PresetTheme::Cyberpunk);
+    DirectionalLightingParams noLight{};
+    DirectionalLightingParams withLight{};
+    withLight.enabled = true;
+    withLight.azimuthDeg = 135.0f;
+    withLight.elevationDeg = 45.0f;
+    withLight.strength = 1.0f;
+
+    auto verifyFused = [&](const FractalConfig& cfg, bool lighting, bool histogram, bool fastSub, double maxErr)
+    {
+        std::vector<float> cpuIters;
+        std::vector<SubpixelSamples> cpuSubs;
+        cpu.Compute(cfg, cpuIters, nullptr, &cpuSubs);
+
+        const size_t total = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
+        std::vector<uint32_t> cpuPixels(total);
+        theme.Recolor(
+            cpuIters, cpuPixels.data(), total,
+            1.1f, 0.2f, false, 0xFF000000,
+            cfg.fractalType, cfg.width, &cpuSubs,
+            false, lighting ? &withLight : &noLight, histogram);
+
+        std::vector<uint32_t> gpuPixels;
+        std::vector<float> gpuIters;
+        double elapsedMs = 0.0;
+        const bool ok = gpu.TryRenderInteractiveGpuFrame(
+            cfg, theme, 1.1f, 0.2f, false, 0xFF000000,
+            lighting ? &withLight : &noLight, histogram, fastSub,
+            gpuPixels, &gpuIters, nullptr, elapsedMs);
+        ASSERT_TRUE(ok);
+        ASSERT_EQ(total, gpuPixels.size());
+        ASSERT_EQ(total, gpuIters.size());
+        ASSERT_GT(elapsedMs, 0.0);
+
+        const double err = FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height);
+        ASSERT_LT(err, maxErr);
+    };
+
+    // 1. Shallow Mandelbrot (standard + fastLiveSubpixels)
+    {
+        FractalConfig cfg;
+        cfg.width = 96;
+        cfg.height = 72;
+        cfg.SetCenter(-0.75, 0.0);
+        cfg.zoom = 1.5;
+        cfg.maxIterations = 256;
+        verifyFused(cfg, false, false, false, 4.5);
+        verifyFused(cfg, false, false, true, 5.5);
+    }
+
+    // 2. Deep perturbation Mandelbrot with 3D lighting and histogram equalization
+    {
+        FractalConfig cfg;
+        cfg.width = 96;
+        cfg.height = 72;
+        cfg.SetCenter(
+            BigFloat("-0.743643887037158704752191506114774"),
+            BigFloat("0.131825904205311970493132056385139"));
+        cfg.zoom = 1e16;
+        cfg.maxIterations = 1200;
+        verifyFused(cfg, true, false, true, 6.0);
+        verifyFused(cfg, false, true, false, 6.0);
+    }
+
+    // 3. Shallow Newton with fused GPU resolve
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Newton;
+        cfg.width = 80;
+        cfg.height = 60;
+        cfg.SetCenter(0.0, 0.0);
+        cfg.zoom = 1.5;
+        cfg.maxIterations = 100;
+        verifyFused(cfg, false, false, true, 5.5);
+    }
+}
+
+
 

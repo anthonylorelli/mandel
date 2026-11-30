@@ -313,9 +313,67 @@ namespace Mandelbrot
         m_deepCache.Invalidate();
     }
 
+    void MandelbrotEngine::PrecompileGpuShaders(const std::atomic<bool>* cancelToken)
+    {
+        GpuFractalSolver::PrecompileShaders(cancelToken);
+    }
+
     bool MandelbrotEngine::CanUseGpu(const FractalConfig& config)
     {
         return m_executionMode == ExecutionMode::Gpu && EnsureGpuSolver().CanSupportConfig(config);
+    }
+
+    bool MandelbrotEngine::TryRenderInteractiveGpuFrame(
+        const FractalConfig& config,
+        const ColorTheme& theme,
+        float frequency,
+        float phaseOffset,
+        bool invert,
+        uint32_t interiorColor,
+        const DirectionalLightingParams* lighting,
+        bool histogramEqualize,
+        bool fastLiveSubpixels,
+        std::vector<uint32_t>& outPixels,
+        std::vector<float>* outIterations,
+        const std::atomic<bool>* cancelToken,
+        double& outElapsedMs)
+    {
+        outElapsedMs = 0.0;
+        if (m_executionMode != ExecutionMode::Gpu || theme.Lut().size() != ColorTheme::LUT_SIZE)
+        {
+            return false;
+        }
+        detail::EnsureOpenMpAllCores();
+
+        BigFloat hpX;
+        BigFloat hpY;
+        config.ResolveHpCenter(hpX, hpY);
+
+        GpuMovieColorParams colorParams{};
+        colorParams.lutData = theme.Lut().data();
+        colorParams.avgRgb = theme.AverageRgb();
+        colorParams.frequency = frequency;
+        colorParams.phaseOffset = phaseOffset;
+        colorParams.invert = invert;
+        colorParams.interiorColor = interiorColor;
+        colorParams.keyframeOversampled = fastLiveSubpixels;
+        if (lighting && lighting->IsActive())
+        {
+            lighting->ComputeLightDirection(colorParams.lightDirX, colorParams.lightDirY, colorParams.lightDirZ);
+            colorParams.lightStrength = std::clamp(lighting->strength, 0.0f, DirectionalLightingParams::MaxStrength);
+        }
+
+        return EnsureGpuSolver().TryRenderInteractiveFrame(
+            config,
+            hpX,
+            hpY,
+            m_deepCache,
+            colorParams,
+            histogramEqualize,
+            outPixels,
+            outIterations,
+            cancelToken,
+            outElapsedMs);
     }
 
     bool MandelbrotEngine::BeginGpuMovieFrame(int width, int height, bool enableShutterBlur)

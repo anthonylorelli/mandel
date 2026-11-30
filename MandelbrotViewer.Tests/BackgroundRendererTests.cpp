@@ -373,3 +373,109 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     renderer.Stop();
 }
 
+TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAndCpuFallback)
+{
+    Notifications notifications;
+    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu);
+
+    auto colorReq = std::make_shared<RenderColorRequest>();
+    colorReq->theme.SetPreset(PresetTheme::Inferno);
+    colorReq->frequency = 1.25f;
+    colorReq->phaseOffset = 0.15f;
+    colorReq->invert = false;
+    colorReq->interiorColor = 0xFF000000;
+    colorReq->fastLiveSubpixels = true;
+    colorReq->paletteVersion = 42;
+
+    // 1. GPU-accelerated Mandelbrot live zoom frame (fused GPU coloring path + anchor hint)
+    MandelbrotConfig gpuCfg;
+    gpuCfg.width = 64;
+    gpuCfg.height = 48;
+    gpuCfg.SetCenter(
+        BigFloat("-0.743643887037158704752191506114774"),
+        BigFloat("0.131825904205311970493132056385139"));
+    gpuCfg.zoom = 200.0;
+    gpuCfg.maxIterations = 400;
+    gpuCfg.renderStride = 2;
+    gpuCfg.edgeRefine = true;
+
+    renderer.SetReferenceAnchor(gpuCfg.hpCenterX, gpuCfg.hpCenterY);
+    renderer.Submit(gpuCfg, true, colorReq);
+    ASSERT_TRUE(notifications.Wait(1, 30s));
+
+    std::vector<float> displayedIters;
+    std::vector<SubpixelSamples> displayedSamples;
+    std::vector<uint32_t> displayedPixels;
+    auto gpuRes = renderer.TakeCompleted(displayedIters, {}, &displayedSamples, &displayedPixels);
+    ASSERT_TRUE(gpuRes.has_value());
+    ASSERT_FALSE(gpuRes->error != nullptr);
+    ASSERT_TRUE(gpuRes->hasColoredPixels);
+    ASSERT_EQ(uint64_t{ 42 }, gpuRes->paletteVersion);
+    const size_t gpuCount = static_cast<size_t>(gpuCfg.width) * gpuCfg.height;
+    ASSERT_EQ(gpuCount, displayedIters.size());
+    ASSERT_EQ(gpuCount, displayedPixels.size());
+
+    // Verify rendered pixels are non-trivial opaque BGRA colors
+    uint32_t firstPixel = displayedPixels.front();
+    bool hasDistinctColor = false;
+    for (uint32_t px : displayedPixels)
+    {
+        ASSERT_EQ(uint32_t{ 0xFF000000u }, px & 0xFF000000u);
+        if (px != firstPixel) hasDistinctColor = true;
+    }
+    ASSERT_TRUE(hasDistinctColor);
+
+    // 2. CPU-fallback fractal (Newton at zoom >= 16) still pre-colors off the UI thread
+    MandelbrotConfig cpuFallbackCfg;
+    cpuFallbackCfg.fractalType = FractalType::Newton;
+    cpuFallbackCfg.width = 48;
+    cpuFallbackCfg.height = 36;
+    cpuFallbackCfg.SetCenter(0.0, 0.0);
+    cpuFallbackCfg.zoom = 32.0;
+    cpuFallbackCfg.maxIterations = 120;
+    cpuFallbackCfg.renderStride = 2;
+    cpuFallbackCfg.edgeRefine = true;
+
+    renderer.ClearReferenceAnchor();
+    renderer.Submit(cpuFallbackCfg, true, colorReq);
+    ASSERT_TRUE(notifications.Wait(2, 30s));
+
+    auto cpuRes = renderer.TakeCompleted(displayedIters, {}, &displayedSamples, &displayedPixels);
+    ASSERT_TRUE(cpuRes.has_value());
+    ASSERT_FALSE(cpuRes->error != nullptr);
+    ASSERT_TRUE(cpuRes->hasColoredPixels);
+    ASSERT_EQ(uint64_t{ 42 }, cpuRes->paletteVersion);
+    const size_t cpuCount = static_cast<size_t>(cpuFallbackCfg.width) * cpuFallbackCfg.height;
+    ASSERT_EQ(cpuCount, displayedIters.size());
+    ASSERT_EQ(cpuCount, displayedPixels.size());
+
+    // Verify worker CPU pre-coloring matches direct ColorTheme::Recolor bit-for-bit
+    std::vector<uint32_t> expectedPixels(cpuCount);
+    colorReq->theme.Recolor(
+        displayedIters, expectedPixels.data(), cpuCount,
+        colorReq->frequency, colorReq->phaseOffset, colorReq->invert, colorReq->interiorColor,
+        cpuFallbackCfg.fractalType, cpuFallbackCfg.width, &displayedSamples,
+        true, &colorReq->lighting, colorReq->histogramEqualize);
+    ASSERT_TRUE(expectedPixels == displayedPixels);
+
+    // 3. ActiveRenderElapsedMs reports 0 when idle and positive while blocked in flight
+    ASSERT_EQ(0.0, renderer.ActiveRenderElapsedMs());
+    renderer.Stop();
+
+    Notifications n2;
+    ControlledCompute controlled;
+    BackgroundRenderer tracked([&] { n2.Ready(); },
+        [&](const auto& cfg, auto& out, auto cancel) { return controlled.Run(cfg, out, cancel); });
+    MandelbrotConfig trackCfg;
+    trackCfg.width = 8;
+    trackCfg.height = 8;
+    tracked.Submit(trackCfg);
+    ASSERT_TRUE(controlled.WaitStarted());
+    std::this_thread::sleep_for(5ms);
+    ASSERT_GT(tracked.ActiveRenderElapsedMs(), 0.0);
+    controlled.Release();
+    ASSERT_TRUE(n2.Wait(1));
+    tracked.Stop();
+}
+
+

@@ -31,7 +31,6 @@ using namespace Microsoft::UI::Xaml::Controls;
 using namespace Microsoft::UI::Xaml::Media::Imaging;
 using namespace winrt::Windows::Storage::Streams;
 using namespace winrt::Windows::Foundation::Numerics;
-using namespace winrt::Microsoft::UI::Composition;
 
 namespace winrt::MandelbrotViewer::implementation
 {
@@ -345,17 +344,46 @@ namespace winrt::MandelbrotViewer::implementation
             self->m_isClosed = true;
             self->m_colorValuesChangedRevoker.revoke();
             self->m_highContrastChangedRevoker.revoke();
+            self->m_renderingRevoker.revoke();
             if (self->m_movieProgressTimer) self->m_movieProgressTimer.Stop();
             if (self->m_movieExporter) self->m_movieExporter->Stop();
             self->StopJuliaTravel(false);
             self->m_isZoomAnimating = false;
             self->m_isDragging = false;
-            self->FreezePresentation();
+            self->m_stagedFrame.hasFrame = false;
             if (self->m_animateTimer) self->m_animateTimer.Stop();
-            if (self->m_zoomTimer) self->m_zoomTimer.Stop();
             if (self->m_renderer) self->m_renderer->Stop();
             if (self->m_juliaRenderer) self->m_juliaRenderer->Stop();
+            self->StopShaderWarmup();
         });
+    }
+
+    MainWindow::~MainWindow()
+    {
+        m_renderingRevoker.revoke();
+        if (m_renderer) m_renderer->Stop();
+        if (m_juliaRenderer) m_juliaRenderer->Stop();
+        StopShaderWarmup();
+    }
+
+    void MainWindow::StartShaderWarmup()
+    {
+        if (m_shaderWarmupStarted || m_isClosed) return;
+        m_shaderWarmupStarted = true;
+        m_shaderWarmupCancel.store(false, std::memory_order_relaxed);
+        m_shaderWarmupThread = std::thread([cancel = &m_shaderWarmupCancel]()
+        {
+            Mandelbrot::MandelbrotEngine::PrecompileGpuShaders(cancel);
+        });
+    }
+
+    void MainWindow::StopShaderWarmup()
+    {
+        m_shaderWarmupCancel.store(true, std::memory_order_relaxed);
+        if (m_shaderWarmupThread.joinable())
+        {
+            m_shaderWarmupThread.join();
+        }
     }
 
     void MainWindow::InitializeControls()
@@ -418,88 +446,6 @@ namespace winrt::MandelbrotViewer::implementation
                 self->RecolorBuffer();
             });
 
-            // Setup smooth continuous zoom timer
-            m_zoomTimer = DispatcherTimer();
-            m_zoomTimer.Interval(Mandelbrot::ZoomFrameDelay(std::chrono::steady_clock::duration::zero()));
-            m_zoomTimer.Tick([weak](auto&&, auto&&)
-            {
-                auto self = weak.get();
-                if (!self || self->m_isClosed) return;
-                if (!self->m_isZoomAnimating)
-                {
-                    self->m_zoomTimer.Stop();
-                    return;
-                }
-
-                // Calculation runs on the worker; this callback only advances the requested camera.
-                self->m_zoomTimer.Stop();
-
-                const auto now = std::chrono::steady_clock::now();
-                double dt = std::chrono::duration<double>(now - self->m_lastZoomFrameTime).count();
-                self->m_lastZoomFrameTime = now;
-                dt = std::clamp(dt, 0.008, 0.10);
-
-                // A resize or manual jump needs its first valid frame before motion can resume.
-                if (!self->m_hasCurrentFrame || !self->m_hasPresentation)
-                {
-                    self->m_zoomTimer.Interval(std::chrono::milliseconds(16));
-                    self->m_zoomTimer.Start();
-                    return;
-                }
-
-                const double speed = Mandelbrot::PresentationZoomSpeed(self->m_zoomSpeed, self->m_lastFractalTimeMs);
-                const double exponent = (self->m_zoomInDirection ? 1.0 : -1.0) * speed * dt;
-                const double factor = std::pow(2.0, exponent);
-
-                self->m_retargetPanProgress = std::min(1.0, self->m_retargetPanProgress + dt / 0.40);
-                const double s = self->m_retargetPanProgress;
-                const double panBlend = std::clamp(s * s * (3.0 - 2.0 * s), 0.08, 1.0);
-
-                auto nextCamera = self->m_config;
-                Mandelbrot::MandelbrotEngine::StepZoomAnimation(
-                    nextCamera, self->m_zoomTargetX, self->m_zoomTargetY, factor, panBlend);
-                const double span = 3.0 / self->m_config.zoom;
-                const bool jump = std::abs((nextCamera.hpCenterX - self->m_config.hpCenterX).ToDouble()) > span * 2.0 ||
-                    std::abs((nextCamera.hpCenterY - self->m_config.hpCenterY).ToDouble()) > span * 2.0;
-                self->m_config = jump ? nextCamera : Mandelbrot::LimitCameraToFrame(self->m_displayedConfig, self->m_config, nextCamera);
-                const bool canContinue = self->m_zoomInDirection
-                    ? self->m_config.zoom < Mandelbrot::MandelbrotEngine::MaxZoom
-                    : self->m_config.zoom > Mandelbrot::MandelbrotEngine::MinZoom;
-
-                if (self->m_autoScaleIterations)
-                {
-                    const int rawRecommended = Mandelbrot::MandelbrotEngine::RecommendMaxIterations(
-                        self->m_config.zoom, self->m_config.fractalType, self->m_baseIterations);
-                    if (rawRecommended != self->m_config.maxIterations)
-                    {
-                        self->m_config.maxIterations = rawRecommended;
-                        // Throttle XAML Slider layout updates to steps of >= 10 while keeping maxIterations smooth
-                        self->SyncMaxIterationsUi(rawRecommended, 10);
-                    }
-                }
-
-                // Keep spatial sampling stable; PresentationZoomSpeed adapts the camera pace.
-                self->m_config.edgeRefine = true;
-                self->m_config.renderStride = 2;
-
-                if (jump) self->RenderFractal();
-                else
-                {
-                    self->AnimateCamera(self->m_config, std::chrono::milliseconds(32));
-                    self->RenderFractal(true);
-                }
-
-                if (!canContinue)
-                {
-                    self->StopZoomAnimation();
-                }
-                else if (self->m_isZoomAnimating)
-                {
-                    self->m_zoomTimer.Interval(Mandelbrot::ZoomFrameDelay(std::chrono::steady_clock::now() - now));
-                    self->m_zoomTimer.Start();
-                }
-            });
-
             // Populate custom gradient stops UI
             PopulateStopSelector();
             SyncTargetInputsFromCenter();
@@ -538,15 +484,17 @@ namespace winrt::MandelbrotViewer::implementation
             return;
         }
 
-        FreezePresentation();
+        m_stagedFrame.hasFrame = false;
         m_hasPresentation = false;
         JuliaPointMarker().Visibility(Visibility::Collapsed);
-        if (m_scaleExpression) FractalImage().StopAnimation(m_scaleExpression);
-        if (m_offsetExpression) FractalImage().StopAnimation(m_offsetExpression);
+        FractalImage().CenterPoint(float3{ 0.0f, 0.0f, 0.0f });
+        m_centerPointInitialized = true;
         FractalImage().Scale(float3{ 1.0f, 1.0f, 1.0f });
         FractalImage().Translation(float3{ 0.0f, 0.0f, 0.0f });
         FractalImage().Width(w);
         FractalImage().Height(h);
+        m_imageElementWidth = w;
+        m_imageElementHeight = h;
         m_currentPixelWidth = w;
         m_currentPixelHeight = h;
         m_config.width = w;
@@ -555,39 +503,85 @@ namespace winrt::MandelbrotViewer::implementation
         RenderFractal();
     }
 
+    std::shared_ptr<const Mandelbrot::RenderColorRequest> MainWindow::GetLiveColorRequest()
+    {
+        if (!m_cachedLiveColorRequest || m_cachedLiveColorVersion != m_paletteVersion)
+        {
+            auto req = std::make_shared<Mandelbrot::RenderColorRequest>();
+            req->theme = m_theme;
+            req->frequency = m_frequency;
+            req->phaseOffset = m_phaseOffset;
+            req->invert = m_invertColors;
+            req->interiorColor = m_interiorColor;
+            req->lighting = m_lighting;
+            req->histogramEqualize = m_histogramEqualize;
+            req->fastLiveSubpixels = true;
+            req->paletteVersion = m_paletteVersion;
+            m_cachedLiveColorRequest = std::move(req);
+            m_cachedLiveColorVersion = m_paletteVersion;
+        }
+        return m_cachedLiveColorRequest;
+    }
+
     void MainWindow::RenderFractal(bool continueAnimation)
     {
         if (m_isClosed || m_movieExporter || !m_renderer || m_currentPixelWidth <= 0 || m_currentPixelHeight <= 0) return;
         if (!continueAnimation)
         {
-            FreezePresentation();
+            m_stagedFrame.hasFrame = false;
             m_hasCurrentFrame = false;
+            if (!m_isZoomAnimating)
+            {
+                m_renderer->ClearReferenceAnchor();
+            }
             HudTimingText().Text(L"Rendering...");
             RefreshJuliaSettings();
         }
-        const auto renderConfig = m_isZoomAnimating ? Mandelbrot::AnimationRenderConfig(m_config) : m_config;
-        m_renderer->Submit(renderConfig, !continueAnimation);
+        if (m_isZoomAnimating)
+        {
+            const auto renderConfig = Mandelbrot::AnimationRenderConfig(m_config);
+            m_renderer->Submit(renderConfig, !continueAnimation, GetLiveColorRequest());
+        }
+        else
+        {
+            m_renderer->Submit(m_config, !continueAnimation);
+        }
     }
 
     void MainWindow::OnRenderCompleted()
     {
         if (m_isClosed || !m_renderer) return;
         const bool preserveMotion = m_isZoomAnimating && m_hasCurrentFrame && m_hasPresentation;
-        bool rejected = false;
-        auto result = m_renderer->TakeCompleted(m_iterations, [&](const Mandelbrot::RenderResult& ready)
+
+        if (preserveMotion)
         {
-            // Check the entire in-flight motion segment before swapping images, so even a
-            // delayed compositor frame remains covered by the new guard-band bitmap.
-            rejected = preserveMotion && (!Mandelbrot::FrameCoversViewport(ready.config, m_motionFrom) ||
-                !Mandelbrot::FrameCoversViewport(ready.config, m_motionTo) ||
-                !Mandelbrot::FrameCoversViewport(ready.config, m_config));
-            return !rejected;
-        }, &m_subpixelSamples);
-        if (rejected)
-        {
-            RenderFractal(true);
+            // Immediately drain completed work so the worker starts the next frame without
+            // waiting for VSync, then swap bitmap + transform atomically inside OnZoomRendering.
+            auto result = m_renderer->TakeCompleted(
+                m_stagedFrame.iterations,
+                {},
+                &m_stagedFrame.samples,
+                &m_stagedFrame.pixels);
+            if (!result) return;
+            if (result->error)
+            {
+                m_stagedFrame.hasFrame = false;
+                StopZoomAnimation(false);
+                m_renderer->Cancel();
+                HudTimingText().Text(L"Fractal rendering failed. Try another view or a lower iteration count.");
+                return;
+            }
+            m_zoomPacer.RecordFrameTurnaround(result->elapsedMs + result->colorElapsedMs + 2.0);
+            m_stagedFrame.result = std::move(*result);
+            m_stagedFrame.hasFrame = true;
             return;
         }
+
+        auto result = m_renderer->TakeCompleted(
+            m_iterations,
+            {},
+            &m_subpixelSamples,
+            &m_displayedPixels);
         if (!result) return;
         if (result->error)
         {
@@ -607,174 +601,241 @@ namespace winrt::MandelbrotViewer::implementation
         }
 
         const auto colorStart = std::chrono::high_resolution_clock::now();
-        RecolorBuffer(false);
-        SetPresentationFrame(preserveMotion);
-        const auto colorEnd = std::chrono::high_resolution_clock::now();
-        const std::chrono::duration<double, std::milli> colorElapsed = colorEnd - colorStart;
-
-        UpdateHud(result->elapsedMs, colorElapsed.count());
-        if (m_isZoomAnimating)
+        if (result->hasColoredPixels && result->paletteVersion == m_paletteVersion)
         {
-            // Retarget hysteresis counts completed frames, not timer ticks.
-            ++m_framesSinceRetarget;
-            if (m_autoPickInterestingTarget && m_zoomInDirection &&
-                (!m_hasActiveRandomTarget ||
-                 (m_framesSinceRetarget >= 15 &&
-                  Mandelbrot::MandelbrotEngine::ShouldRetargetZoom(m_displayedConfig, m_iterations, m_zoomTargetX, m_zoomTargetY))))
+            UploadPixelsToBitmap(m_bitmap, m_displayedPixels);
+            const auto colorEnd = std::chrono::high_resolution_clock::now();
+            m_lastColorTimeMs = result->colorElapsedMs +
+                std::chrono::duration<double, std::milli>(colorEnd - colorStart).count();
+        }
+        else
+        {
+            RecolorBitmap(m_bitmap, m_displayedConfig, m_iterations, m_subpixelSamples);
+            const auto colorEnd = std::chrono::high_resolution_clock::now();
+            m_lastColorTimeMs = std::chrono::duration<double, std::milli>(colorEnd - colorStart).count();
+        }
+
+        ApplyPresentationTransform();
+        m_lastHudUpdateTime = std::chrono::steady_clock::now();
+        UpdateHud(m_lastFractalTimeMs, m_lastColorTimeMs);
+        StartShaderWarmup();
+    }
+
+    void MainWindow::OnZoomRendering()
+    {
+        if (m_isClosed || !m_isZoomAnimating)
+        {
+            m_renderingRevoker.revoke();
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - m_lastZoomFrameTime).count();
+        m_lastZoomFrameTime = now;
+        dt = std::clamp(dt, 0.001, 0.050);
+
+        // A resize or manual jump needs its first valid frame before motion can resume.
+        if (!m_hasCurrentFrame || !m_hasPresentation)
+        {
+            return;
+        }
+
+        // 1. Atomically swap any staged completed frame into the bitmap right before
+        //    updating the visual transform on this VSync commit.
+        if (m_stagedFrame.hasFrame)
+        {
+            m_stagedFrame.hasFrame = false;
+            if (Mandelbrot::FrameCoversViewport(m_stagedFrame.result.config, m_config))
             {
-                PickAndApplyRandomTarget();
+                m_iterations.swap(m_stagedFrame.iterations);
+                m_subpixelSamples.swap(m_stagedFrame.samples);
+                m_displayedPixels.swap(m_stagedFrame.pixels);
+                m_displayedConfig = m_stagedFrame.result.config;
+                m_lastFractalTimeMs = m_stagedFrame.result.elapsedMs;
+
+                if (!m_bitmap ||
+                    m_bitmap.PixelWidth() != m_displayedConfig.width ||
+                    m_bitmap.PixelHeight() != m_displayedConfig.height)
+                {
+                    m_bitmap = WriteableBitmap(m_displayedConfig.width, m_displayedConfig.height);
+                    FractalImage().Source(m_bitmap);
+                }
+
+                const auto copyStart = std::chrono::high_resolution_clock::now();
+                if (m_stagedFrame.result.hasColoredPixels &&
+                    m_stagedFrame.result.paletteVersion == m_paletteVersion)
+                {
+                    UploadPixelsToBitmap(m_bitmap, m_displayedPixels);
+                    const auto copyEnd = std::chrono::high_resolution_clock::now();
+                    m_lastColorTimeMs = m_stagedFrame.result.colorElapsedMs +
+                        std::chrono::duration<double, std::milli>(copyEnd - copyStart).count();
+                }
+                else
+                {
+                    RecolorBitmap(m_bitmap, m_displayedConfig, m_iterations, m_subpixelSamples);
+                    const auto copyEnd = std::chrono::high_resolution_clock::now();
+                    m_lastColorTimeMs = std::chrono::duration<double, std::milli>(copyEnd - copyStart).count();
+                }
+
+                // Retarget hysteresis counts completed frames, not display VSyncs.
+                ++m_framesSinceRetarget;
+                if (m_autoPickInterestingTarget && m_zoomInDirection &&
+                    (!m_hasActiveRandomTarget ||
+                     (m_framesSinceRetarget >= 15 &&
+                      Mandelbrot::MandelbrotEngine::ShouldRetargetZoom(
+                          m_displayedConfig, m_iterations, m_zoomTargetX, m_zoomTargetY))))
+                {
+                    PickAndApplyRandomTarget();
+                }
             }
+        }
+
+        // 2. Smoothly advance the camera with in-flight render awareness and soft edge braking.
+        m_retargetPanProgress = std::min(1.0, m_retargetPanProgress + dt / 0.40);
+        const double s = m_retargetPanProgress;
+        const double panBlend = std::clamp(s * s * (3.0 - 2.0 * s), 0.08, 1.0);
+
+        const double probeSpeed = std::max(0.05, m_zoomPacer.hasSpeed ? m_zoomPacer.currentSpeed : m_zoomSpeed);
+        auto probeCamera = m_config;
+        Mandelbrot::MandelbrotEngine::StepZoomAnimation(
+            probeCamera,
+            m_zoomTargetX,
+            m_zoomTargetY,
+            std::exp2((m_zoomInDirection ? 1.0 : -1.0) * probeSpeed * dt),
+            panBlend);
+        const double span = 3.0 / m_config.zoom;
+        const bool jump = std::abs((probeCamera.hpCenterX - m_config.hpCenterX).ToDouble()) > span * 2.0 ||
+            std::abs((probeCamera.hpCenterY - m_config.hpCenterY).ToDouble()) > span * 2.0;
+
+        const double brake = jump ? 1.0 : Mandelbrot::DirectionalFrameBrake(m_displayedConfig, m_config, probeCamera);
+        const double inFlightMs = m_renderer ? m_renderer->ActiveRenderElapsedMs() : 0.0;
+        const double speed = m_zoomPacer.AdvanceSpeed(m_zoomSpeed, dt, inFlightMs, brake);
+        const double exponent = (m_zoomInDirection ? 1.0 : -1.0) * speed * dt;
+        const double factor = std::exp2(exponent);
+
+        auto nextCamera = m_config;
+        Mandelbrot::MandelbrotEngine::StepZoomAnimation(
+            nextCamera, m_zoomTargetX, m_zoomTargetY, factor, panBlend);
+        m_config = jump ? nextCamera : Mandelbrot::LimitCameraToFrame(m_displayedConfig, m_config, nextCamera);
+
+        const bool canContinue = m_zoomInDirection
+            ? m_config.zoom < Mandelbrot::MandelbrotEngine::MaxZoom
+            : m_config.zoom > Mandelbrot::MandelbrotEngine::MinZoom;
+
+        if (m_autoScaleIterations)
+        {
+            const int rawRecommended = Mandelbrot::MandelbrotEngine::RecommendMaxIterations(
+                m_config.zoom, m_config.fractalType, m_baseIterations);
+            if (rawRecommended != m_config.maxIterations)
+            {
+                m_config.maxIterations = rawRecommended;
+            }
+        }
+
+        m_config.edgeRefine = true;
+        m_config.renderStride = 2;
+
+        // 3. Apply transform on this VSync and queue the next predictive background render.
+        if (jump)
+        {
+            RenderFractal(false);
+        }
+        else
+        {
+            ApplyPresentationTransform();
+            if (m_renderer)
+            {
+                auto predicted = Mandelbrot::PredictAnimationRenderConfig(
+                    m_config,
+                    m_zoomTargetX,
+                    m_zoomTargetY,
+                    m_zoomInDirection,
+                    speed,
+                    panBlend,
+                    m_zoomPacer.PredictiveLeadSeconds());
+                if (m_autoScaleIterations)
+                {
+                    const auto predictedView = Mandelbrot::FrameViewport(
+                        predicted, m_currentPixelWidth, m_currentPixelHeight);
+                    predicted.maxIterations = Mandelbrot::MandelbrotEngine::RecommendMaxIterations(
+                        predictedView.zoom, predicted.fractalType, m_baseIterations);
+                }
+                m_renderer->Submit(predicted, false, GetLiveColorRequest());
+            }
+        }
+
+        // 4. Throttle HUD text and slider updates to ~10 Hz so XAML layout never stutters VSync.
+        if (now - m_lastHudUpdateTime >= std::chrono::milliseconds(100))
+        {
+            m_lastHudUpdateTime = now;
+            UpdateHud(m_lastFractalTimeMs, m_lastColorTimeMs);
+            if (m_autoScaleIterations)
+            {
+                SyncMaxIterationsUi(m_config.maxIterations, 10);
+            }
+        }
+
+        if (!canContinue)
+        {
+            StopZoomAnimation();
         }
     }
 
     Mandelbrot::MandelbrotConfig MainWindow::PresentationCamera() const
     {
         if (!m_hasPresentation) return m_config;
-        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_motionStart).count();
-        const double duration = std::chrono::duration<double>(m_motionDuration).count();
-        return Mandelbrot::InterpolateCamera(m_motionFrom, m_motionTo, duration > 0.0 ? elapsed / duration : 1.0);
+        if (m_isZoomAnimating) return m_config;
+        return Mandelbrot::FrameViewport(m_displayedConfig, m_currentPixelWidth, m_currentPixelHeight);
     }
 
-    void MainWindow::FreezePresentation()
+    void MainWindow::ApplyPresentationTransform()
     {
-        if (!m_hasPresentation) return;
-        const auto current = PresentationCamera();
-        m_cameraProperties.StopAnimation(L"Scale");
-        m_cameraProperties.StopAnimation(L"Offset");
-        m_motionFrom = m_motionTo = current;
-        m_motionStart = std::chrono::steady_clock::now();
-    }
-
-    void MainWindow::AnimateCamera(const Mandelbrot::MandelbrotConfig& view, std::chrono::milliseconds duration)
-    {
-        if (!m_hasPresentation) return;
-        m_motionFrom = PresentationCamera();
-        m_motionTo = view;
-        m_motionStart = std::chrono::steady_clock::now();
-        m_motionDuration = duration;
-        const auto transform = Mandelbrot::FrameToViewport(m_cameraAnchor, view);
-        auto scale = m_compositor.CreateScalarKeyFrameAnimation();
-        scale.Target(L"Scale");
-        scale.Duration(duration);
-        scale.StopBehavior(AnimationStopBehavior::LeaveCurrentValue);
-        scale.InsertExpressionKeyFrame(0.0f, L"this.StartingValue");
-        scale.InsertKeyFrame(1.0f, static_cast<float>(transform.scale), m_compositor.CreateLinearEasingFunction());
-        auto offset = m_compositor.CreateVector3KeyFrameAnimation();
-        offset.Target(L"Offset");
-        offset.Duration(duration);
-        offset.StopBehavior(AnimationStopBehavior::LeaveCurrentValue);
-        offset.InsertExpressionKeyFrame(0.0f, L"this.StartingValue");
-        offset.InsertKeyFrame(1.0f, float3{ static_cast<float>(transform.x), static_cast<float>(transform.y), 0.0f },
-            m_compositor.CreateLinearEasingFunction());
-        auto group = m_compositor.CreateAnimationGroup();
-        group.Add(scale);
-        group.Add(offset);
-        m_cameraProperties.StartAnimationGroup(group);
-    }
-
-    void MainWindow::BindPresentationExpressions()
-    {
-        // A single compositor camera survives bitmap swaps. Fresh images change only their
-        // source-to-anchor mapping, so frame delivery never restarts the visible motion.
-        m_scaleExpression = m_compositor.CreateExpressionAnimation(
-            L"Vector3(frame.Scale * camera.Scale, frame.Scale * camera.Scale, 1.0)");
-        m_scaleExpression.Target(L"Scale");
-        m_scaleExpression.SetReferenceParameter(L"frame", m_frameProperties);
-        m_scaleExpression.SetReferenceParameter(L"camera", m_cameraProperties);
-        m_offsetExpression = m_compositor.CreateExpressionAnimation(L"frame.Offset * camera.Scale + camera.Offset");
-        m_offsetExpression.Target(L"Translation");
-        m_offsetExpression.SetReferenceParameter(L"frame", m_frameProperties);
-        m_offsetExpression.SetReferenceParameter(L"camera", m_cameraProperties);
-        FractalImage().StartAnimation(m_scaleExpression);
-        FractalImage().StartAnimation(m_offsetExpression);
-        m_juliaMarkerAnimation = nullptr;
-    }
-
-    void MainWindow::SetPresentationFrame(bool preserveMotion)
-    {
-        if (!m_compositor)
+        if (!m_hasCurrentFrame || m_displayedConfig.width <= 0 || m_displayedConfig.height <= 0) return;
+        if (!m_centerPointInitialized)
         {
-            // GetElementVisual opts this image out of the UIElement transform APIs used below.
-            m_compositor = Media::CompositionTarget::GetCompositorForCurrentThread();
-            m_frameProperties = m_compositor.CreatePropertySet();
-            m_frameProperties.InsertScalar(L"Scale", 1.0f);
-            m_frameProperties.InsertVector3(L"Offset", float3{ 0.0f, 0.0f, 0.0f });
             FractalImage().CenterPoint(float3{ 0.0f, 0.0f, 0.0f });
+            m_centerPointInitialized = true;
         }
-        const auto view = Mandelbrot::FrameViewport(m_displayedConfig, m_currentPixelWidth, m_currentPixelHeight);
-        bool bind = !preserveMotion;
-        if (!preserveMotion)
+        if (m_imageElementWidth != m_displayedConfig.width || m_imageElementHeight != m_displayedConfig.height)
         {
-            if (m_cameraProperties)
-            {
-                m_cameraProperties.StopAnimation(L"Scale");
-                m_cameraProperties.StopAnimation(L"Offset");
-            }
-            m_cameraAnchor = view;
-            m_cameraProperties = m_compositor.CreatePropertySet();
-            m_cameraProperties.InsertScalar(L"Scale", 1.0f);
-            m_cameraProperties.InsertVector3(L"Offset", float3{ 0.0f, 0.0f, 0.0f });
-            m_motionFrom = m_motionTo = view;
-            m_motionStart = std::chrono::steady_clock::now();
+            m_imageElementWidth = m_displayedConfig.width;
+            m_imageElementHeight = m_displayedConfig.height;
+            FractalImage().Width(m_displayedConfig.width);
+            FractalImage().Height(m_displayedConfig.height);
         }
-        else
-        {
-            const auto bridge = Mandelbrot::FrameToViewport(m_cameraAnchor, view);
-            if (bridge.scale > 1.5 || bridge.scale < 1.0 / 1.5 ||
-                std::abs(bridge.x) > view.width || std::abs(bridge.y) > view.height)
-            {
-                // Rebase before float compositor coordinates grow large. Sample the old
-                // camera on the compositor itself to keep the handoff continuous at deep zoom.
-                const auto current = PresentationCamera();
-                auto previous = m_cameraProperties;
-                previous.StopAnimation(L"Scale");
-                previous.StopAnimation(L"Offset");
-                m_cameraAnchor = view;
-                m_cameraProperties = m_compositor.CreatePropertySet();
-                const auto initial = Mandelbrot::FrameToViewport(view, current);
-                const auto target = Mandelbrot::FrameToViewport(view, m_motionTo);
-                m_cameraProperties.InsertScalar(L"Scale", static_cast<float>(initial.scale));
-                m_cameraProperties.InsertVector3(L"Offset", float3{ static_cast<float>(initial.x), static_cast<float>(initial.y), 0.0f });
-                auto scale = m_compositor.CreateScalarKeyFrameAnimation();
-                scale.Target(L"Scale");
-                scale.Duration(std::chrono::milliseconds(32));
-                scale.StopBehavior(AnimationStopBehavior::LeaveCurrentValue);
-                scale.SetReferenceParameter(L"previous", previous);
-                scale.SetScalarParameter(L"basisScale", static_cast<float>(bridge.scale));
-                scale.InsertExpressionKeyFrame(0.0f, L"previous.Scale / basisScale");
-                scale.InsertKeyFrame(1.0f, static_cast<float>(target.scale), m_compositor.CreateLinearEasingFunction());
-                auto offset = m_compositor.CreateVector3KeyFrameAnimation();
-                offset.Target(L"Offset");
-                offset.Duration(std::chrono::milliseconds(32));
-                offset.StopBehavior(AnimationStopBehavior::LeaveCurrentValue);
-                offset.SetReferenceParameter(L"previous", previous);
-                offset.SetScalarParameter(L"basisScale", static_cast<float>(bridge.scale));
-                offset.SetVector3Parameter(L"basisOffset", float3{ static_cast<float>(bridge.x), static_cast<float>(bridge.y), 0.0f });
-                offset.InsertExpressionKeyFrame(0.0f, L"previous.Offset - basisOffset * (previous.Scale / basisScale)");
-                offset.InsertKeyFrame(1.0f, float3{ static_cast<float>(target.x), static_cast<float>(target.y), 0.0f },
-                    m_compositor.CreateLinearEasingFunction());
-                auto group = m_compositor.CreateAnimationGroup();
-                group.Add(scale);
-                group.Add(offset);
-                m_cameraProperties.StartAnimationGroup(group);
-                m_motionFrom = current;
-                m_motionStart = std::chrono::steady_clock::now();
-                m_motionDuration = std::chrono::milliseconds(32);
-                bind = true;
-            }
-        }
-        FractalImage().Width(m_displayedConfig.width);
-        FractalImage().Height(m_displayedConfig.height);
-        const auto source = Mandelbrot::FrameToViewport(m_displayedConfig, m_cameraAnchor);
-        m_frameProperties.InsertScalar(L"Scale", static_cast<float>(source.scale));
-        m_frameProperties.InsertVector3(L"Offset", float3{ static_cast<float>(source.x), static_cast<float>(source.y), 0.0f });
-        if (bind) BindPresentationExpressions();
+        const auto targetView = m_isZoomAnimating
+            ? m_config
+            : Mandelbrot::FrameViewport(m_displayedConfig, m_currentPixelWidth, m_currentPixelHeight);
+        const auto t = Mandelbrot::FrameToViewport(m_displayedConfig, targetView);
+        const float scale = (std::isfinite(t.scale) && t.scale > 0.0) ? static_cast<float>(t.scale) : 1.0f;
+        const float tx = std::isfinite(t.x) ? static_cast<float>(t.x) : 0.0f;
+        const float ty = std::isfinite(t.y) ? static_cast<float>(t.y) : 0.0f;
+        FractalImage().Scale(float3{ scale, scale, 1.0f });
+        FractalImage().Translation(float3{ tx, ty, 0.0f });
         m_hasPresentation = true;
-        UpdateJuliaMarker();
+        if (m_juliaVisible) UpdateJuliaMarker();
+    }
+
+    void MainWindow::UploadPixelsToBitmap(WriteableBitmap const& bitmap, const std::vector<uint32_t>& pixels)
+    {
+        if (!bitmap || pixels.empty()) return;
+        const size_t totalPixels = static_cast<size_t>(bitmap.PixelWidth()) * static_cast<size_t>(bitmap.PixelHeight());
+        if (pixels.size() < totalPixels) return;
+
+        auto buffer = bitmap.PixelBuffer();
+        auto byteAccess = buffer.as<::Windows::Storage::Streams::IBufferByteAccess>();
+
+        uint8_t* pRawBytes = nullptr;
+        if (FAILED(byteAccess->Buffer(&pRawBytes)) || !pRawBytes) return;
+
+        std::memcpy(pRawBytes, pixels.data(), totalPixels * sizeof(uint32_t));
+        bitmap.Invalidate();
     }
 
     void MainWindow::RecolorBuffer(bool includeJulia)
     {
+        ++m_paletteVersion;
+        m_cachedLiveColorRequest.reset();
         RecolorBitmap(m_bitmap, m_displayedConfig, m_iterations, m_subpixelSamples);
         if (includeJulia && m_juliaVisible)
             RecolorBitmap(m_juliaBitmap, m_juliaDisplayedConfig, m_juliaIterations, m_juliaSamples);
