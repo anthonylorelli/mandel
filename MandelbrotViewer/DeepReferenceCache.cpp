@@ -280,7 +280,7 @@ namespace Mandelbrot
                 {
                     refPosX = centerPosX + diffX / stepX;
                     refPosY = centerPosY - diffY / stepY;
-                    bestRefLen = (!m_cachedEscaped && m_cachedRefLen >= maxIter && m_cachedRefLen <= maxIter * 2 + 512)
+                    bestRefLen = (!m_cachedEscaped && m_cachedRefLen >= maxIter && m_cachedRefLen <= maxIter * 4 + 1024)
                         ? m_cachedRefLen
                         : maxIter;
                     reusedUnescapedCache = true;
@@ -310,11 +310,15 @@ namespace Mandelbrot
             BigFloat bestEndZx(0.0);
             BigFloat bestEndZy(0.0);
             bool bestEscaped = false;
-            const int initTargetMaxIter = (m_minActiveLimbs > 0 && maxIter >= 64)
+            const bool hasZoomHint = (m_minActiveLimbs > 0 || m_hasPreferredAnchor);
+            const int initTargetMaxIter = (hasZoomHint && maxIter >= 64)
                 ? extendTarget(maxIter)
                 : maxIter;
+            const int freshLimbs = (m_hasPreferredAnchor && m_minActiveLimbs == 0)
+                ? std::clamp(activeLimbs + 2, 4, BigFloat::N)
+                : activeLimbs;
             int bestComputedMaxIter = initTargetMaxIter;
-            int bestActiveLimbs = activeLimbs;
+            int bestActiveLimbs = freshLimbs;
 
             const double cachedDiffX = m_hasCachedOrbit ? (m_cachedRefX - centerX).ToDouble() : 1e300;
             const double cachedDiffY = m_hasCachedOrbit ? (m_cachedRefY - centerY).ToDouble() : 1e300;
@@ -353,7 +357,7 @@ namespace Mandelbrot
                 bestRefCy = m_cachedRefY;
                 refPosX = centerPosX + cachedDiffX / stepX;
                 refPosY = centerPosY - cachedDiffY / stepY;
-                bestRefLen = (!m_cachedEscaped && m_cachedRefLen >= maxIter && m_cachedRefLen <= maxIter * 2 + 512)
+                bestRefLen = (!m_cachedEscaped && m_cachedRefLen >= maxIter && m_cachedRefLen <= maxIter * 4 + 1024)
                     ? m_cachedRefLen
                     : std::min(m_cachedRefLen, maxIter);
                 bestEndZx = m_cachedEndZx;
@@ -393,10 +397,10 @@ namespace Mandelbrot
                     bestEndZy,
                     m_cachedOrbit,
                     bestEscaped,
-                    activeLimbs);
+                    freshLimbs);
                 ++m_cachedOrbitVersion;
                 bestComputedMaxIter = initTargetMaxIter;
-                bestActiveLimbs = activeLimbs;
+                bestActiveLimbs = freshLimbs;
             }
 
             if (cancelToken && cancelToken->load(std::memory_order_relaxed))
@@ -571,7 +575,7 @@ namespace Mandelbrot
                         candEndZy,
                         candidateOrbit,
                         candEscaped,
-                        activeLimbs);
+                        freshLimbs);
 
                     if (cancelToken && cancelToken->load(std::memory_order_relaxed))
                     {
@@ -593,7 +597,7 @@ namespace Mandelbrot
                         bestEndZy = candEndZy;
                         bestEscaped = candEscaped;
                         bestComputedMaxIter = initTargetMaxIter;
-                        bestActiveLimbs = activeLimbs;
+                        bestActiveLimbs = freshLimbs;
                     }
                     else
                     {

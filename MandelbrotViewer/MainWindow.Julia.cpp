@@ -30,8 +30,6 @@ namespace winrt::MandelbrotViewer::implementation
             if (m_juliaRenderer) m_juliaRenderer->Cancel();
             m_juliaHasFrame = false;
             JuliaPointMarker().Visibility(Visibility::Collapsed);
-            if (m_juliaMarkerAnimation) JuliaPointMarker().StopAnimation(m_juliaMarkerAnimation);
-            m_juliaMarkerAnimation = nullptr;
             return;
         }
         if (!m_juliaRenderer)
@@ -264,26 +262,16 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::UpdateJuliaMarker()
     {
-        if (!m_juliaVisible || !m_hasPresentation || !m_compositor) return;
+        if (!m_juliaVisible || !m_hasPresentation) return;
         const bool useDisplayed = m_juliaTraveling && m_juliaHasFrame && m_juliaDisplayedConfig.fractalType == m_config.fractalType;
         const auto& shown = useDisplayed ? m_juliaDisplayedConfig : m_juliaConfig;
-        const auto [x, y] = Mandelbrot::ProjectPoint(m_cameraAnchor, shown.juliaX, shown.juliaY);
+        const auto [x, y] = Mandelbrot::ProjectPoint(PresentationCamera(), shown.juliaX, shown.juliaY);
         if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 1e6 || std::abs(y) > 1e6)
         {
             JuliaPointMarker().Visibility(Visibility::Collapsed);
             return;
         }
-        if (!m_juliaMarkerProperties) m_juliaMarkerProperties = m_compositor.CreatePropertySet();
-        m_juliaMarkerProperties.InsertVector3(L"Position", float3{ static_cast<float>(x), static_cast<float>(y), 0.0f });
-        if (!m_juliaMarkerAnimation)
-        {
-            m_juliaMarkerAnimation = m_compositor.CreateExpressionAnimation(
-                L"point.Position * camera.Scale + camera.Offset - Vector3(7.0, 7.0, 0.0)");
-            m_juliaMarkerAnimation.Target(L"Translation");
-            m_juliaMarkerAnimation.SetReferenceParameter(L"point", m_juliaMarkerProperties);
-            m_juliaMarkerAnimation.SetReferenceParameter(L"camera", m_cameraProperties);
-            JuliaPointMarker().StartAnimation(m_juliaMarkerAnimation);
-        }
+        JuliaPointMarker().Translation(float3{ static_cast<float>(x - 7.0), static_cast<float>(y - 7.0), 0.0f });
         JuliaPointMarker().Visibility(Visibility::Visible);
     }
 

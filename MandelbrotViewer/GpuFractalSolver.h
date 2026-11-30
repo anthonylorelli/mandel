@@ -74,6 +74,7 @@ namespace Mandelbrot
         bool IsAvailable() const noexcept;
         bool IsUsingSoftwareAdapter() const noexcept;
         bool CanSupportConfig(const FractalConfig& config) const noexcept;
+        static void PrecompileShaders(const std::atomic<bool>* cancelToken = nullptr);
         void SetMultiPassSubpixelsEnabled(bool enabled) noexcept;
         void SetMultiPassSubpixelBatchLimit(size_t maxRays) noexcept;
         void SetFullFrameAccumMaxPixels(size_t maxPixels) noexcept;
@@ -97,6 +98,22 @@ namespace Mandelbrot
             std::vector<float>& outIterations,
             const std::atomic<bool>* cancelToken,
             std::vector<SubpixelSamples>* subpixelSamples,
+            double& outElapsedMs);
+
+        // Fused interactive GPU render: runs primary evaluation, GPU boundary 4x subpixels,
+        // and palette/lighting/histogram coloring in VRAM, returning BGRA pixels (and
+        // optionally primary iterations for auto-retarget or live recoloring) with a single
+        // end-of-frame GPU wait. Returns false if the caller should fall back to TryCompute.
+        bool TryRenderInteractiveFrame(
+            const FractalConfig& config,
+            const BigFloat& centerX,
+            const BigFloat& centerY,
+            DeepReferenceCache& referenceCache,
+            const GpuMovieColorParams& colorParams,
+            bool buildHistogram,
+            std::vector<uint32_t>& outPixels,
+            std::vector<float>* outIterations,
+            const std::atomic<bool>* cancelToken,
             double& outElapsedMs);
 
         // Fused GPU-resident movie frame pipeline: keeps iteration, boundary detection,

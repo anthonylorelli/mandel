@@ -5,18 +5,21 @@
 #include "ColorTheme.h"
 #include "ViewState.h"
 #include "BackgroundRenderer.h"
+#include "FramePresentation.h"
 #include "JuliaTour.h"
 #include "MovieExport.h"
-#include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Windows.UI.ViewManagement.h>
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <thread>
 
 namespace winrt::MandelbrotViewer::implementation
 {
     struct MainWindow : MainWindowT<MainWindow>
     {
         MainWindow();
+        ~MainWindow();
 
         // Optional Mandelbrot Julia companion.
         void OnJuliaViewToggled(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -148,11 +151,14 @@ namespace winrt::MandelbrotViewer::implementation
         void PopulateBookmarks();
         void RenderFractal(bool continueAnimation = false);
         void OnRenderCompleted();
+        void OnZoomRendering();
         Mandelbrot::MandelbrotConfig PresentationCamera() const;
-        void AnimateCamera(const Mandelbrot::MandelbrotConfig& view, std::chrono::milliseconds duration);
-        void SetPresentationFrame(bool preserveMotion);
-        void BindPresentationExpressions();
-        void FreezePresentation();
+        void ApplyPresentationTransform();
+        void UploadPixelsToBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
+            const std::vector<uint32_t>& pixels);
+        std::shared_ptr<const Mandelbrot::RenderColorRequest> GetLiveColorRequest();
+        void StartShaderWarmup();
+        void StopShaderWarmup(bool join = true);
         void RecolorBuffer(bool includeJulia = true);
         void RecolorBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
             const Mandelbrot::MandelbrotConfig& config, const std::vector<float>& iterations,
@@ -192,8 +198,6 @@ namespace winrt::MandelbrotViewer::implementation
         std::vector<float> m_juliaIterations;
         std::vector<Mandelbrot::SubpixelSamples> m_juliaSamples;
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_juliaBitmap{ nullptr };
-        winrt::Microsoft::UI::Composition::CompositionPropertySet m_juliaMarkerProperties{ nullptr };
-        winrt::Microsoft::UI::Composition::ExpressionAnimation m_juliaMarkerAnimation{ nullptr };
         bool m_juliaVisible{ false };
         bool m_juliaInitialized{ false };
         bool m_juliaSized{ false };
@@ -211,26 +215,36 @@ namespace winrt::MandelbrotViewer::implementation
         Mandelbrot::BigFloat m_juliaDragCenterY;
         Mandelbrot::ColorTheme m_theme;
         Mandelbrot::MandelbrotConfig m_config;
+        struct StagedZoomFrame
+        {
+            bool hasFrame{ false };
+            Mandelbrot::RenderResult result{};
+            std::vector<float> iterations;
+            std::vector<Mandelbrot::SubpixelSamples> samples;
+            std::vector<uint32_t> pixels;
+        };
+
         std::vector<float> m_iterations;
         std::vector<Mandelbrot::SubpixelSamples> m_subpixelSamples;
+        std::vector<uint32_t> m_displayedPixels;
         Mandelbrot::MandelbrotConfig m_displayedConfig;
+        Mandelbrot::MandelbrotConfig m_presentedCamera;
+        StagedZoomFrame m_stagedFrame;
         bool m_hasCurrentFrame{ false };
         bool m_hasPresentation{ false };
-        Mandelbrot::MandelbrotConfig m_cameraAnchor;
-        Mandelbrot::MandelbrotConfig m_motionFrom;
-        Mandelbrot::MandelbrotConfig m_motionTo;
-        std::chrono::steady_clock::time_point m_motionStart{};
-        std::chrono::milliseconds m_motionDuration{ 32 };
-        winrt::Microsoft::UI::Composition::Compositor m_compositor{ nullptr };
-        winrt::Microsoft::UI::Composition::CompositionPropertySet m_cameraProperties{ nullptr };
-        winrt::Microsoft::UI::Composition::CompositionPropertySet m_frameProperties{ nullptr };
-        winrt::Microsoft::UI::Composition::ExpressionAnimation m_scaleExpression{ nullptr };
-        winrt::Microsoft::UI::Composition::ExpressionAnimation m_offsetExpression{ nullptr };
+        bool m_centerPointInitialized{ false };
+        int m_imageElementWidth{ 0 };
+        int m_imageElementHeight{ 0 };
 
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_bitmap{ nullptr };
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_previewBitmap{ nullptr };
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_animateTimer{ nullptr };
-        winrt::Microsoft::UI::Xaml::DispatcherTimer m_zoomTimer{ nullptr };
+        winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering_revoker m_renderingRevoker{};
+
+        Mandelbrot::ZoomMotionPacer m_zoomPacer{};
+        uint64_t m_paletteVersion{ 1 };
+        std::shared_ptr<const Mandelbrot::RenderColorRequest> m_cachedLiveColorRequest;
+        uint64_t m_cachedLiveColorVersion{ 0 };
 
         bool m_isZoomAnimating{ false };
         bool m_zoomInDirection{ true };
@@ -240,9 +254,15 @@ namespace winrt::MandelbrotViewer::implementation
         double m_retargetPanProgress{ 1.0 };
         int m_framesSinceRetarget{ 0 };
         double m_lastFractalTimeMs{ 0.0 };
+        double m_lastColorTimeMs{ 0.0 };
         Mandelbrot::BigFloat m_zoomTargetX{ -0.75 };
         Mandelbrot::BigFloat m_zoomTargetY{ 0.0 };
         std::chrono::steady_clock::time_point m_lastZoomFrameTime{};
+        std::chrono::steady_clock::time_point m_lastHudUpdateTime{};
+
+        bool m_shaderWarmupStarted{ false };
+        std::atomic<bool> m_shaderWarmupCancel{ false };
+        std::thread m_shaderWarmupThread;
 
         bool m_isDragging{ false };
         bool m_dragHasMoved{ false };

@@ -64,12 +64,21 @@ namespace winrt::MandelbrotViewer::implementation
             m_displayedConfig, m_iterations, m_zoomTargetX, m_zoomTargetY);
         m_retargetPanProgress = 0.0;
         m_framesSinceRetarget = 0;
+        if (m_isZoomAnimating && m_zoomInDirection && m_renderer)
+        {
+            m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
+        }
         UpdateTargetTextBoxes();
     }
 
     void MainWindow::SetZoomDirection(bool zoomIn)
     {
         m_zoomInDirection = zoomIn;
+        if (m_isZoomAnimating && m_renderer)
+        {
+            if (zoomIn) m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
+            else m_renderer->ClearReferenceAnchor();
+        }
         if (!ZoomDirectionInToggle() || !ZoomDirectionOutToggle()) return;
 
         ScopedEventSuppress suppress(m_suppressEventDepth);
@@ -81,6 +90,7 @@ namespace winrt::MandelbrotViewer::implementation
     {
         if (m_movieExporter || m_movieSetup) return;
         StopJuliaTravel(false);
+        StartShaderWarmup();
         if (m_autoPickInterestingTarget && m_zoomInDirection)
         {
             if (!m_hasCurrentFrame || !m_hasActiveRandomTarget ||
@@ -122,8 +132,17 @@ namespace winrt::MandelbrotViewer::implementation
             return;
         }
 
+        const double seedRenderMs = (m_lastFractalTimeMs > 0.0) ? (m_lastFractalTimeMs + 2.0) : 16.0;
+        m_zoomPacer.Reset(seedRenderMs, Mandelbrot::PresentationZoomSpeed(m_zoomSpeed, seedRenderMs));
+        m_stagedFrame.hasFrame = false;
         m_isZoomAnimating = true;
         m_lastZoomFrameTime = std::chrono::steady_clock::now();
+        m_lastHudUpdateTime = m_lastZoomFrameTime;
+        if (m_renderer)
+        {
+            if (m_zoomInDirection) m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
+            else m_renderer->ClearReferenceAnchor();
+        }
         RenderFractal(true);
 
         if (StartZoomButton()) StartZoomButton().IsEnabled(false);
@@ -132,29 +151,32 @@ namespace winrt::MandelbrotViewer::implementation
             OverlayPlayZoomIcon(), OverlayPlayZoomButton(), true,
             L"Start Animated Zoom", L"Stop Animated Zoom");
 
-        if (m_zoomTimer)
-        {
-            m_zoomTimer.Interval(Mandelbrot::ZoomFrameDelay(std::chrono::steady_clock::duration::zero()));
-            m_zoomTimer.Start();
-        }
+        auto weak = get_weak();
+        m_renderingRevoker = Media::CompositionTarget::Rendering(
+            winrt::auto_revoke,
+            [weak](auto&&, auto&&)
+            {
+                if (auto self = weak.get()) self->OnZoomRendering();
+            });
     }
 
     void MainWindow::StopZoomAnimation(bool renderFinalFrame)
     {
+        m_renderingRevoker.revoke();
+        m_stagedFrame.hasFrame = false;
         if (m_isZoomAnimating && m_hasPresentation)
         {
             const auto view = PresentationCamera();
             m_config.SetCenter(view.hpCenterX, view.hpCenterY);
             m_config.zoom = view.zoom;
         }
-        FreezePresentation();
         m_isZoomAnimating = false;
+        if (m_renderer)
+        {
+            m_renderer->ClearReferenceAnchor();
+        }
         m_config.renderStride = 1;
         m_config.edgeRefine = true;
-        if (m_zoomTimer)
-        {
-            m_zoomTimer.Stop();
-        }
 
         if (StartZoomButton()) StartZoomButton().IsEnabled(true);
         if (StopZoomButton()) StopZoomButton().IsEnabled(false);
@@ -178,7 +200,14 @@ namespace winrt::MandelbrotViewer::implementation
         {
             UpdateTargetTextBoxes();
         }
+        if (m_animateTimer && m_animateTimer.IsEnabled())
+        {
+            ScopedEventSuppress suppress(m_suppressEventDepth);
+            if (PhaseSlider()) PhaseSlider().Value(m_phaseOffset);
+            if (PhaseValueText()) PhaseValueText().Text(FormatFloat(m_phaseOffset, 2));
+        }
         if (renderFinalFrame) RenderFractal();
+        else UpdateHud(m_lastFractalTimeMs, m_lastColorTimeMs);
     }
 
     void MainWindow::OnOverlayZoomToggleClick(IInspectable const&, RoutedEventArgs const&)
