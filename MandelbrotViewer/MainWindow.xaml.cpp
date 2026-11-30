@@ -354,7 +354,9 @@ namespace winrt::MandelbrotViewer::implementation
             if (self->m_animateTimer) self->m_animateTimer.Stop();
             if (self->m_renderer) self->m_renderer->Stop();
             if (self->m_juliaRenderer) self->m_juliaRenderer->Stop();
-            self->StopShaderWarmup();
+            // Signal warmup threads to stop and boost priority without blocking window teardown;
+            // ~MainWindow() joins cleanly before process static destructors run.
+            self->StopShaderWarmup(false);
         });
     }
 
@@ -363,12 +365,12 @@ namespace winrt::MandelbrotViewer::implementation
         m_renderingRevoker.revoke();
         if (m_renderer) m_renderer->Stop();
         if (m_juliaRenderer) m_juliaRenderer->Stop();
-        StopShaderWarmup();
+        StopShaderWarmup(true);
     }
 
     void MainWindow::StartShaderWarmup()
     {
-        if (m_shaderWarmupStarted || m_isClosed) return;
+        if (m_shaderWarmupStarted || m_isClosed || !m_renderer || !m_renderer->IsGpuAvailable()) return;
         m_shaderWarmupStarted = true;
         m_shaderWarmupCancel.store(false, std::memory_order_relaxed);
         m_shaderWarmupThread = std::thread([cancel = &m_shaderWarmupCancel]()
@@ -377,12 +379,16 @@ namespace winrt::MandelbrotViewer::implementation
         });
     }
 
-    void MainWindow::StopShaderWarmup()
+    void MainWindow::StopShaderWarmup(bool join)
     {
         m_shaderWarmupCancel.store(true, std::memory_order_relaxed);
         if (m_shaderWarmupThread.joinable())
         {
-            m_shaderWarmupThread.join();
+            SetThreadPriority(m_shaderWarmupThread.native_handle(), THREAD_PRIORITY_NORMAL);
+            if (join)
+            {
+                m_shaderWarmupThread.join();
+            }
         }
     }
 
@@ -436,6 +442,22 @@ namespace winrt::MandelbrotViewer::implementation
                 auto self = weak.get();
                 if (!self || self->m_isClosed) return;
                 self->m_phaseOffset = std::fmod(self->m_phaseOffset + 0.005f, 1.0f);
+
+                if (self->m_isZoomAnimating)
+                {
+                    // Let off-thread GPU/worker live zoom renders carry continuous phase updates
+                    // with full 4x AA instead of invalidating m_paletteVersion and stalling VSync.
+                    self->m_cachedLiveColorRequest.reset();
+                    if (self->m_juliaVisible)
+                    {
+                        self->RecolorBitmap(
+                            self->m_juliaBitmap,
+                            self->m_juliaDisplayedConfig,
+                            self->m_juliaIterations,
+                            self->m_juliaSamples);
+                    }
+                    return;
+                }
 
                 {
                     ScopedEventSuppress innerSuppress(self->m_suppressEventDepth);
@@ -773,6 +795,12 @@ namespace winrt::MandelbrotViewer::implementation
             {
                 SyncMaxIterationsUi(m_config.maxIterations, 10);
             }
+            if (m_animateTimer && m_animateTimer.IsEnabled())
+            {
+                ScopedEventSuppress suppress(m_suppressEventDepth);
+                if (PhaseSlider()) PhaseSlider().Value(m_phaseOffset);
+                if (PhaseValueText()) PhaseValueText().Text(FormatFloat(m_phaseOffset, 2));
+            }
         }
 
         if (!canContinue)
@@ -783,9 +811,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     Mandelbrot::MandelbrotConfig MainWindow::PresentationCamera() const
     {
-        if (!m_hasPresentation) return m_config;
-        if (m_isZoomAnimating) return m_config;
-        return Mandelbrot::FrameViewport(m_displayedConfig, m_currentPixelWidth, m_currentPixelHeight);
+        return m_hasPresentation ? m_presentedCamera : m_config;
     }
 
     void MainWindow::ApplyPresentationTransform()
@@ -812,6 +838,7 @@ namespace winrt::MandelbrotViewer::implementation
         const float ty = std::isfinite(t.y) ? static_cast<float>(t.y) : 0.0f;
         FractalImage().Scale(float3{ scale, scale, 1.0f });
         FractalImage().Translation(float3{ tx, ty, 0.0f });
+        m_presentedCamera = targetView;
         m_hasPresentation = true;
         if (m_juliaVisible) UpdateJuliaMarker();
     }

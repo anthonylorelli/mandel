@@ -504,6 +504,25 @@ TEST_CASE(FramePresentation, ZoomMotionPacerSmoothsSpeedAndAbsorbsRenderSpikesWi
         // Smooth motion: no single VSync jumps velocity abruptly even across 10x render spikes.
         ASSERT_LT(maxSpeedJump, 0.25);
     }
+
+    // Verify downward deceleration slews smoothly over tauDown when boundaryBrake == 1.0
+    // (does not snap instantaneously), while still following boundaryBrake downward promptly.
+    {
+        ZoomMotionPacer decel;
+        decel.Reset(16.0, 3.0);
+        const double afterOneTick = decel.AdvanceSpeed(0.5, 1.0 / 60.0, 0.0, 1.0);
+        ASSERT_LT(afterOneTick, 3.0);
+        ASSERT_GT(afterOneTick, 2.0); // Smooth ~80ms slew, not an instant drop to 0.5
+        const double afterTwoTicks = decel.AdvanceSpeed(0.5, 1.0 / 60.0, 0.0, 1.0);
+        ASSERT_LT(afterTwoTicks, afterOneTick);
+        ASSERT_GT(afterTwoTicks, 0.5);
+
+        // Approaching a coverage boundary still brakes immediately so inertia cannot hit the wall.
+        ZoomMotionPacer braked;
+        braked.Reset(16.0, 2.0);
+        const double brakedSpeed = braked.AdvanceSpeed(2.0, 1.0 / 60.0, 0.0, 0.30);
+        ASSERT_NEAR(0.60, brakedSpeed, 1e-6);
+    }
 }
 
 

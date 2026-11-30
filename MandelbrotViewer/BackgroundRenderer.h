@@ -69,6 +69,7 @@ namespace Mandelbrot
         void SetReferenceAnchor(const BigFloat& targetX, const BigFloat& targetY);
         void ClearReferenceAnchor();
         double ActiveRenderElapsedMs() const;
+        bool IsGpuAvailable() const noexcept;
         void Cancel();
         void Stop();
 
@@ -101,6 +102,7 @@ namespace Mandelbrot
         std::vector<SubpixelSamples> m_workSamples;
         std::vector<uint32_t> m_workPixels;
         std::atomic<bool> m_cancel{ false };
+        std::atomic<bool> m_gpuAvailable{ false };
         uint64_t m_generation{};
         uint64_t m_nextId{};
         bool m_active{ false };

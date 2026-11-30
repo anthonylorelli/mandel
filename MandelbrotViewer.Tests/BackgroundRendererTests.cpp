@@ -458,7 +458,8 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
         true, &colorReq->lighting, colorReq->histogramEqualize);
     ASSERT_TRUE(expectedPixels == displayedPixels);
 
-    // 3. ActiveRenderElapsedMs reports 0 when idle and positive while blocked in flight
+    // 3. IsGpuAvailable reflects the worker's GPU state and ActiveRenderElapsedMs tracks in-flight work
+    ASSERT_EQ(MandelbrotEngine(ExecutionMode::Gpu).IsGpuAvailable(), renderer.IsGpuAvailable());
     ASSERT_EQ(0.0, renderer.ActiveRenderElapsedMs());
     renderer.Stop();
 
@@ -466,6 +467,7 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     ControlledCompute controlled;
     BackgroundRenderer tracked([&] { n2.Ready(); },
         [&](const auto& cfg, auto& out, auto cancel) { return controlled.Run(cfg, out, cancel); });
+    ASSERT_FALSE(tracked.IsGpuAvailable());
     MandelbrotConfig trackCfg;
     trackCfg.width = 8;
     trackCfg.height = 8;

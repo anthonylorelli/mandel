@@ -64,7 +64,7 @@ namespace winrt::MandelbrotViewer::implementation
             m_displayedConfig, m_iterations, m_zoomTargetX, m_zoomTargetY);
         m_retargetPanProgress = 0.0;
         m_framesSinceRetarget = 0;
-        if (m_isZoomAnimating && m_renderer)
+        if (m_isZoomAnimating && m_zoomInDirection && m_renderer)
         {
             m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
         }
@@ -74,6 +74,11 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::SetZoomDirection(bool zoomIn)
     {
         m_zoomInDirection = zoomIn;
+        if (m_isZoomAnimating && m_renderer)
+        {
+            if (zoomIn) m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
+            else m_renderer->ClearReferenceAnchor();
+        }
         if (!ZoomDirectionInToggle() || !ZoomDirectionOutToggle()) return;
 
         ScopedEventSuppress suppress(m_suppressEventDepth);
@@ -135,7 +140,8 @@ namespace winrt::MandelbrotViewer::implementation
         m_lastHudUpdateTime = m_lastZoomFrameTime;
         if (m_renderer)
         {
-            m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
+            if (m_zoomInDirection) m_renderer->SetReferenceAnchor(m_zoomTargetX, m_zoomTargetY);
+            else m_renderer->ClearReferenceAnchor();
         }
         RenderFractal(true);
 
@@ -193,6 +199,12 @@ namespace winrt::MandelbrotViewer::implementation
         else
         {
             UpdateTargetTextBoxes();
+        }
+        if (m_animateTimer && m_animateTimer.IsEnabled())
+        {
+            ScopedEventSuppress suppress(m_suppressEventDepth);
+            if (PhaseSlider()) PhaseSlider().Value(m_phaseOffset);
+            if (PhaseValueText()) PhaseValueText().Text(FormatFloat(m_phaseOffset, 2));
         }
         if (renderFinalFrame) RenderFractal();
         else UpdateHud(m_lastFractalTimeMs, m_lastColorTimeMs);

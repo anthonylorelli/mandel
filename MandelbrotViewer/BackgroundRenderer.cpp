@@ -110,6 +110,11 @@ namespace Mandelbrot
             std::chrono::steady_clock::now() - m_activeStart).count();
     }
 
+    bool BackgroundRenderer::IsGpuAvailable() const noexcept
+    {
+        return m_gpuAvailable.load(std::memory_order_relaxed);
+    }
+
     void BackgroundRenderer::Stop()
     {
         {
@@ -237,6 +242,10 @@ namespace Mandelbrot
                 else
                 {
                     result.elapsedMs = m_engine.Compute(request.config, m_workBuffer, &m_cancel, &m_workSamples);
+                }
+                if (!m_compute && m_engine.GetExecutionMode() == ExecutionMode::Gpu)
+                {
+                    m_gpuAvailable.store(m_engine.IsGpuAvailable(), std::memory_order_relaxed);
                 }
             }
             catch (...)

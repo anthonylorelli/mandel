@@ -8,6 +8,7 @@
 #include "MoviePlan.h"
 #include "MovieZoomPyramid.h"
 #include <cstdlib>
+#include <thread>
 
 using namespace Mandelbrot;
 
@@ -1963,6 +1964,20 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
         cfg.zoom = 1.5;
         cfg.maxIterations = 100;
         verifyFused(cfg, false, false, true, 5.5);
+    }
+
+    // 4. Verify PrecompileGpuShaders restores the calling thread's OS priority on exit.
+    {
+        const int priorityBefore = GetThreadPriority(GetCurrentThread());
+        std::atomic<bool> cancelWarmup{ false };
+        std::thread canceler([&]()
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            cancelWarmup.store(true, std::memory_order_relaxed);
+        });
+        MandelbrotEngine::PrecompileGpuShaders(&cancelWarmup);
+        canceler.join();
+        ASSERT_EQ(priorityBefore, GetThreadPriority(GetCurrentThread()));
     }
 }
 

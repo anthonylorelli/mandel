@@ -627,10 +627,26 @@ namespace Mandelbrot
         if (cancelToken && cancelToken->load(std::memory_order_relaxed)) return;
 
         std::atomic<size_t> nextIdx{ 0 };
-        auto worker = [&]()
+        auto runWorker = [&](bool restorePriority)
         {
 #ifdef _WIN32
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+            const HANDLE self = GetCurrentThread();
+            const int prevPriority = restorePriority ? GetThreadPriority(self) : THREAD_PRIORITY_ERROR_RETURN;
+            SetThreadPriority(self, THREAD_PRIORITY_LOWEST);
+            struct PriorityRestorer
+            {
+                HANDLE thread;
+                int priority;
+                ~PriorityRestorer()
+                {
+                    if (priority != THREAD_PRIORITY_ERROR_RETURN)
+                    {
+                        SetThreadPriority(thread, priority);
+                    }
+                }
+            } priorityRestorer{ self, prevPriority };
+#else
+            (void)restorePriority;
 #endif
             for (;;)
             {
@@ -647,9 +663,9 @@ namespace Mandelbrot
         helpers.reserve(totalThreads > 1u ? totalThreads - 1u : 0u);
         for (unsigned t = 1u; t < totalThreads; ++t)
         {
-            helpers.emplace_back(worker);
+            helpers.emplace_back([&]() { runWorker(false); });
         }
-        worker();
+        runWorker(true);
         for (auto& th : helpers)
         {
             if (th.joinable()) th.join();

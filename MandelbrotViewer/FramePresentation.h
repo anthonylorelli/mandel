@@ -275,12 +275,14 @@ namespace Mandelbrot
             }
             else if (brakedTarget < currentSpeed)
             {
-                // Follow the smooth C1 boundary brake curve downward promptly so inertia
-                // cannot overshoot into the hard coverage clamp, while still smoothing
-                // render-time decelerations.
+                // Slew render-time and slider decelerations smoothly over tauDown, while still
+                // following the smooth C1 boundary brake curve downward promptly so inertia
+                // cannot overshoot into the hard coverage clamp.
                 const double tauDown = 0.08;
-                const double slewDown = currentSpeed + (rawTargetSpeed - currentSpeed) * (1.0 - std::exp(-dt / tauDown));
-                currentSpeed = std::min(slewDown, brakedTarget);
+                const double slewedBase = (rawTargetSpeed < currentSpeed)
+                    ? (currentSpeed + (rawTargetSpeed - currentSpeed) * (1.0 - std::exp(-dt / tauDown)))
+                    : rawTargetSpeed;
+                currentSpeed = std::min(currentSpeed, slewedBase * brake);
             }
             else
             {

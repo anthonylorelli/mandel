@@ -158,7 +158,7 @@ namespace winrt::MandelbrotViewer::implementation
             const std::vector<uint32_t>& pixels);
         std::shared_ptr<const Mandelbrot::RenderColorRequest> GetLiveColorRequest();
         void StartShaderWarmup();
-        void StopShaderWarmup();
+        void StopShaderWarmup(bool join = true);
         void RecolorBuffer(bool includeJulia = true);
         void RecolorBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
             const Mandelbrot::MandelbrotConfig& config, const std::vector<float>& iterations,
@@ -228,6 +228,7 @@ namespace winrt::MandelbrotViewer::implementation
         std::vector<Mandelbrot::SubpixelSamples> m_subpixelSamples;
         std::vector<uint32_t> m_displayedPixels;
         Mandelbrot::MandelbrotConfig m_displayedConfig;
+        Mandelbrot::MandelbrotConfig m_presentedCamera;
         StagedZoomFrame m_stagedFrame;
         bool m_hasCurrentFrame{ false };
         bool m_hasPresentation{ false };
