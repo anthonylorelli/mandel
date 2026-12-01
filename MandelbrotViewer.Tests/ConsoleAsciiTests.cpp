@@ -767,7 +767,9 @@ TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHys
     }
 
     // 3. Reprojected glyph hysteresis must read the motion-compensated previous cell, not static cellIdx.
-    //    Pan right by 2 cells so a newly revealed border column at the right edge has no prior cell.
+    //    Use a two-tone Frame 1 (dark left half, mid-gray right half) and pan right by 2 cells so:
+    //    - interior column 3 reprojects from prevCx=5 (ramp[5]) while static cellIdx=3 was dark (ramp[2]),
+    //    - newly revealed border column 7 has prevCx=9 (out-of-bounds) while static cellIdx=7 was ramp[5].
     {
         const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard); // 10 chars, indices 0..9
         const int cols = 8;
@@ -780,24 +782,38 @@ TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHys
         cfg1.SetCenter(0.0, 0.0);
         cfg1.zoom = 1.0; // spanX = 3.0 -> 1 cell = 0.375
 
-        // Frame 1: uniform luminance v = 128 -> rampPos ~ 5.02 (rampIdx = 5, '*').
+        // Frame 1: left half (cx < 4) dark (0x20 -> ramp[2]), right half (cx >= 4) mid-gray (0x80 -> ramp[5]).
         const std::vector<float> iters(n, 10.0f);
-        const uint32_t bgraPrev = 0xFF808080u;
-        const std::vector<uint32_t> pixels1(n, bgraPrev);
+        const uint32_t bgraDark = 0xFF202020u;
+        const uint32_t bgraMid = 0xFF808080u;
+        std::vector<uint32_t> pixels1(n, bgraMid);
+        for (int ry = 0; ry < rows; ++ry)
+        {
+            for (int cx = 0; cx < cols / 2; ++cx)
+            {
+                pixels1[static_cast<size_t>(ry) * static_cast<size_t>(cols) + static_cast<size_t>(cx)] = bgraDark;
+            }
+        }
         AsciiTemporalState state;
         const std::string frame1 = RenderAsciiFrameStabilized(iters, pixels1, cfg1, cols, rows, ramp, AsciiColorMode::None, &state);
         ASSERT_FALSE(frame1.empty());
+        ASSERT_EQ(ramp[2], frame1[3]);
+        ASSERT_EQ(ramp[5], frame1[5]);
         ASSERT_EQ(ramp[5], frame1[cols - 1]);
 
-        // Frame 2: pan right by 2 cells (+0.75); newly revealed rightmost column has v = 148 -> rampPos ~ 5.64
-        // (within 0.5 + 0.34 = 0.84 of stale static cellIdx rampIdx=5, so static hysteresis would wrongly stick
-        // to ramp[5], whereas properly skipping out-of-bounds reprojection selects ramp[6] = '#').
+        // Frame 2: pan right by 2 cells (+0.75) with uniform v = 148 -> rampPos ~ 5.64 (within 0.5 + 0.34 = 0.84
+        // of ramp[5], outside hysteresis range of ramp[2]).
+        // - Column 0 (prevCx=2 was ramp[2]): no hysteresis -> ramp[6].
+        // - Column 3 (static was ramp[2], reprojected prevCx=5 was ramp[5]): in-bounds reprojection holds ramp[5].
+        // - Column 7 (static was ramp[5], reprojected prevCx=9 is OOB): skipping OOB hysteresis selects ramp[6].
         FractalConfig cfg2 = cfg1;
         cfg2.SetCenter(0.75, 0.0);
         const uint32_t bgraCurr = 0xFF949494u; // 148
         const std::vector<uint32_t> pixels2(n, bgraCurr);
         const std::string frame2 = RenderAsciiFrameStabilized(iters, pixels2, cfg2, cols, rows, ramp, AsciiColorMode::None, &state);
         ASSERT_FALSE(frame2.empty());
+        ASSERT_EQ(ramp[6], frame2[0]);
+        ASSERT_EQ(ramp[5], frame2[3]);
         ASSERT_EQ(ramp[6], frame2[cols - 1]);
     }
 }

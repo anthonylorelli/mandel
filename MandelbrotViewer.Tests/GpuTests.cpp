@@ -2017,6 +2017,20 @@ TEST_CASE(Gpu, AbortedMovieFrameDoesNotBlockInteractiveGpuRendering)
         cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
         pixels, &iters, nullptr, elapsedMs));
     ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
+
+    // 3. Switching execution mode away from Gpu while a ScopedGpuMovieFrame is active and calling
+    //    Finish() must still abort movieFullFrameAccum so re-enabling Gpu renders cleanly.
+    {
+        ScopedGpuMovieFrame guard(gpu, cfg.width, cfg.height, false, true);
+        ASSERT_TRUE(static_cast<bool>(guard));
+        gpu.SetExecutionMode(ExecutionMode::Automatic);
+        ASSERT_FALSE(guard.Finish(cfg.width, cfg.height, pixels.data(), nullptr));
+    }
+    gpu.SetExecutionMode(ExecutionMode::Gpu);
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
+        pixels, &iters, nullptr, elapsedMs));
+    ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
 }
 
 

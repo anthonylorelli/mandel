@@ -448,8 +448,12 @@ namespace Mandelbrot
         uint32_t* outPixels,
         const GpuMovieShutterParams* shutterParams)
     {
-        return m_executionMode == ExecutionMode::Gpu &&
-            EnsureGpuSolver().EndMovieFrame(width, height, outPixels, shutterParams);
+        if (m_executionMode != ExecutionMode::Gpu)
+        {
+            AbortGpuMovieFrame();
+            return false;
+        }
+        return EnsureGpuSolver().EndMovieFrame(width, height, outPixels, shutterParams);
     }
 
     void MandelbrotEngine::AbortGpuMovieFrame() noexcept

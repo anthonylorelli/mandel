@@ -475,10 +475,12 @@ namespace Mandelbrot
                             expNeg = (raw[k] == '-');
                             ++k;
                         }
-                        constexpr int64_t kExpClamp = 1'000'000;
+                        const int64_t expClamp = std::max<int64_t>(
+                            1'000'000,
+                            static_cast<int64_t>(raw.size()) + 1000);
                         while (k < raw.size() && raw[k] >= '0' && raw[k] <= '9')
                         {
-                            if (explicitExp10 < kExpClamp)
+                            if (explicitExp10 < expClamp)
                             {
                                 explicitExp10 = explicitExp10 * 10 + static_cast<int64_t>(raw[k] - '0');
                             }

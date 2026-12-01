@@ -720,5 +720,34 @@ TEST_CASE(MovieCli, JsonConfigRejectsOverflowAndRetainsSubDoubleUnderflow)
     ASSERT_FALSE(underflowPlan.start.hpCenterX.sign);
     ASSERT_FALSE(underflowPlan.start.hpCenterY.IsZero());
     ASSERT_TRUE(underflowPlan.start.hpCenterY.sign);
+
+    // >1M-digit mantissas must still classify overflow vs. underflow accurately.
+    {
+        std::string hugeOverflow = R"({"phaseOffset": 0.)";
+        hugeOverflow.append(1'000'005u, '0');
+        hugeOverflow += "1e10000000}";
+        MoviePlan plan;
+        bool loadedIters = false;
+        bool threw = false;
+        try
+        {
+            ApplyViewStateJson(hugeOverflow, plan, loadedIters);
+        }
+        catch (const std::invalid_argument&)
+        {
+            threw = true;
+        }
+        ASSERT_TRUE(threw);
+    }
+    {
+        std::string hugeUnderflow = R"({"phaseOffset": 1)";
+        hugeUnderflow.append(1'000'005u, '0');
+        hugeUnderflow += "e-10000000}";
+        MoviePlan plan;
+        plan.phase = 0.75f;
+        bool loadedIters = false;
+        ApplyViewStateJson(hugeUnderflow, plan, loadedIters);
+        ASSERT_NEAR(0.0f, plan.phase, 1e-6f);
+    }
 }
 

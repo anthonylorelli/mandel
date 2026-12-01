@@ -305,10 +305,10 @@ namespace Mandelbrot
                      std::abs(diffX) <= maxReuseDiffX &&
                      std::abs(diffY) <= maxReuseDiffY &&
                      (m_cachedRefLen >= maxIter ||
-                      samePreparedGrid ||
                       (m_cachedSearchZoom > 0.0 &&
-                       clampedZoom >= m_cachedSearchZoom * 0.50 &&
-                       clampedZoom <= m_cachedSearchZoom * 2.00)))
+                       (samePreparedGrid ||
+                        (clampedZoom >= m_cachedSearchZoom * 0.50 &&
+                         clampedZoom <= m_cachedSearchZoom * 2.00)))))
             {
                 // Reuse the best reference orbit already found for this exterior neighborhood across consecutive
                 // zoom frames and bands so we don't re-run the 8x8 search and 1024-bit BigFloat orbits.

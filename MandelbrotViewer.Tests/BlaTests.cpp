@@ -427,6 +427,27 @@ TEST_CASE(Bla, DeepReferenceCachePreservesEscapedStateAndReEnablesSearchAfterOve
             ASSERT_GT(st2.orbitVersion, st1.orbitVersion);
             ASSERT_GT(st2.refLen, 120);
         }
+
+        // 2c. Prepared-grid overshoot escape: Prepare() records m_preparedStepX without running
+        //     the 8x8 search (m_cachedSearchZoom == 0). Raising maxIter on the same grid must still
+        //     run the 8x8 search rather than reusing the short orbit via samePreparedGrid.
+        {
+            DeepReferenceCache cache;
+            cache.SetMovieHint(1e12);
+            cfg.maxIterations = 80;
+
+            cache.Prepare(cfg, ExecutionMode::Gpu);
+
+            DeepReferenceState st1{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Gpu, st1));
+            ASSERT_EQ(80, st1.refLen);
+
+            cfg.maxIterations = 300;
+            DeepReferenceState st2{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Gpu, st2));
+            ASSERT_GT(st2.orbitVersion, st1.orbitVersion);
+            ASSERT_GT(st2.refLen, 120);
+        }
     }
 }
 
