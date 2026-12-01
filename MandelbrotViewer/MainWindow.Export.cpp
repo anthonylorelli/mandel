@@ -4,6 +4,7 @@
 #include "ViewState.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <cstring>
+#include <exception>
 #pragma comment(lib, "uuid.lib")
 
 using namespace winrt;
@@ -71,7 +72,7 @@ namespace winrt::MandelbrotViewer::implementation
     winrt::Windows::Foundation::IAsyncAction MainWindow::ExportViewport(bool julia)
     {
         if (m_isClosed || IsBlockingExportActive() || IsExportDialogOpen() ||
-            (julia ? !m_juliaHasFrame : (!m_bitmap || !m_hasPresentation)))
+            (julia ? (!m_juliaBitmap || !m_juliaHasFrame) : (!m_bitmap || !m_hasPresentation)))
         {
             co_return;
         }
@@ -351,6 +352,7 @@ namespace winrt::MandelbrotViewer::implementation
                     check_hresult(file->GetDisplayName(SIGDN_FILESYSPATH, &rawPath));
                     std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(rawPath, CoTaskMemFree);
 
+                    const std::wstring destPath(path.get());
                     if (useViewportSnapshot)
                     {
                         const size_t pixelCount = static_cast<size_t>(view.width) * static_cast<size_t>(view.height);
@@ -360,7 +362,27 @@ namespace winrt::MandelbrotViewer::implementation
                         }
                         std::vector<uint32_t> alignedPixels(pixelCount);
                         std::memcpy(alignedPixels.data(), viewportBytes.data(), viewportBytes.size());
-                        Mandelbrot::WritePngFile(std::wstring(path.get()), view.width, view.height, alignedPixels.data());
+
+                        std::exception_ptr writeError;
+                        {
+                            winrt::apartment_context uiThread;
+                            const int snapW = view.width;
+                            const int snapH = view.height;
+                            co_await winrt::resume_background();
+                            try
+                            {
+                                Mandelbrot::WritePngFile(destPath, snapW, snapH, alignedPixels.data());
+                            }
+                            catch (...)
+                            {
+                                writeError = std::current_exception();
+                            }
+                            co_await uiThread;
+                        }
+                        if (writeError)
+                        {
+                            std::rethrow_exception(writeError);
+                        }
                         if (!m_isClosed)
                         {
                             (julia ? JuliaTimingText() : HudTimingText()).Text(L"Viewport image exported.");
@@ -368,6 +390,10 @@ namespace winrt::MandelbrotViewer::implementation
                     }
                     else
                     {
+                        const int exportWidth = plan.width;
+                        const int exportHeight = plan.height;
+                        auto exporter = std::make_unique<Mandelbrot::ImageExporter>(std::move(plan), destPath);
+
                         if (m_isZoomAnimating) StopZoomAnimation(false);
                         StopJuliaTravel(false);
                         if (m_animateTimer) m_animateTimer.Stop();
@@ -375,11 +401,12 @@ namespace winrt::MandelbrotViewer::implementation
                         if (m_renderer) m_renderer->Cancel();
                         if (m_juliaRenderer) m_juliaRenderer->Cancel();
 
-                        m_imageExportWidth = plan.width;
-                        m_imageExportHeight = plan.height;
+                        m_imageExportWidth = exportWidth;
+                        m_imageExportHeight = exportHeight;
                         m_imageExportJulia = julia;
+                        m_imageCancelRequested = false;
                         m_imagePreviewBitmap = nullptr;
-                        m_imageExporter = std::make_unique<Mandelbrot::ImageExporter>(std::move(plan), std::wstring(path.get()));
+                        m_imageExporter = std::move(exporter);
 
                         ViewportLayout().Visibility(Visibility::Collapsed);
                         SidebarBorder().Visibility(Visibility::Collapsed);
@@ -475,12 +502,17 @@ namespace winrt::MandelbrotViewer::implementation
         if (progress.finished)
         {
             if (m_imageProgressTimer) m_imageProgressTimer.Stop();
+            m_imageCancelRequested = false;
             MovieStatusText().Text(
                 !progress.error.empty() ? L"Export failed: " + hstring(progress.error)
                 : progress.canceled ? L"Export canceled. No partial image was saved."
                 : L"Image saved.");
             MovieCancelButton().Content(box_value(L"Close"));
             MovieCancelButton().IsEnabled(true);
+        }
+        else if (m_imageCancelRequested)
+        {
+            MovieStatusText().Text(L"Canceling...");
         }
         else if (progress.finalizing || progress.completedRows >= progress.totalRows)
         {
@@ -497,6 +529,7 @@ namespace winrt::MandelbrotViewer::implementation
         if (!m_imageExporter) return;
         if (!m_imageExporter->Progress().finished)
         {
+            m_imageCancelRequested = true;
             m_imageExporter->Cancel();
             MovieCancelButton().IsEnabled(false);
             MovieStatusText().Text(L"Canceling...");
@@ -504,6 +537,7 @@ namespace winrt::MandelbrotViewer::implementation
         else
         {
             const auto finalProgress = m_imageExporter->Progress();
+            m_imageCancelRequested = false;
             m_imageExporter.reset();
             m_imagePreviewBitmap = nullptr;
             MoviePreviewImage().Source(nullptr);

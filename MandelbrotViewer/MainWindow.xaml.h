@@ -160,6 +160,7 @@ namespace winrt::MandelbrotViewer::implementation
         int m_imageExportWidth{0};
         int m_imageExportHeight{0};
         bool m_imageExportJulia{false};
+        bool m_imageCancelRequested{false};
         void InitializeControls();
         void PopulateBookmarks();
         void RenderFractal(bool continueAnimation = false);

@@ -447,6 +447,22 @@ TEST_CASE(ImageExport, ProgressivePreviewBuilderPreservesAspectAndAveragesAccura
     ASSERT_EQ(4, endSnap.completedRows);
     ASSERT_EQ(0xFFFFFFFFu, endSnap.pixels[2]);
     ASSERT_EQ(0xFF507090u, endSnap.pixels[3]);
+
+    // 64-bit RGB accumulation must not overflow uint32_t even on a 1x1 thumbnail of >18M bright pixels
+    // (15360 * 1200 * 0xFE = 4,681,728,000 > UINT32_MAX).
+    ProgressiveImagePreviewBuilder singleBin;
+    singleBin.Reset(15360, 1200, 1, 1);
+    ASSERT_EQ(1, singleBin.PreviewWidth());
+    ASSERT_EQ(1, singleBin.PreviewHeight());
+    const std::vector<uint32_t> brightRow(15360, 0xFFFEEEDDu);
+    for (int row = 0; row < 1200; ++row)
+    {
+        singleBin.AddBand(row, 1, brightRow.data());
+    }
+    const auto overflowSnap = singleBin.Snapshot();
+    ASSERT_EQ(1200, overflowSnap.completedRows);
+    ASSERT_EQ(1u, overflowSnap.pixels.size());
+    ASSERT_EQ(0xFFFEEEDDu, overflowSnap.pixels[0]);
 }
 
 TEST_CASE(ImageExport, StreamingPngExporterWritesExactLosslessPngAndCancelPreservesFile)

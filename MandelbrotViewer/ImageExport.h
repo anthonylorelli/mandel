@@ -147,9 +147,9 @@ namespace Mandelbrot
         int m_previewWidth{};
         int m_previewHeight{};
         int m_completedRows{};
-        std::vector<uint32_t> m_sumB;
-        std::vector<uint32_t> m_sumG;
-        std::vector<uint32_t> m_sumR;
+        std::vector<uint64_t> m_sumB;
+        std::vector<uint64_t> m_sumG;
+        std::vector<uint64_t> m_sumR;
         std::vector<uint32_t> m_counts;
         std::vector<uint32_t> m_pixels;
     };

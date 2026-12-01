@@ -274,14 +274,20 @@ namespace Mandelbrot
             1.0,
             static_cast<double>(maxPreviewWidth) / static_cast<double>(fullWidth),
             static_cast<double>(maxPreviewHeight) / static_cast<double>(fullHeight) });
-        m_previewWidth = std::max(1, static_cast<int>(std::lround(static_cast<double>(fullWidth) * scale)));
-        m_previewHeight = std::max(1, static_cast<int>(std::lround(static_cast<double>(fullHeight) * scale)));
+        m_previewWidth = std::clamp(
+            static_cast<int>(std::lround(static_cast<double>(fullWidth) * scale)),
+            1,
+            std::min(fullWidth, maxPreviewWidth));
+        m_previewHeight = std::clamp(
+            static_cast<int>(std::lround(static_cast<double>(fullHeight) * scale)),
+            1,
+            std::min(fullHeight, maxPreviewHeight));
         m_completedRows = 0;
 
         const size_t total = static_cast<size_t>(m_previewWidth) * static_cast<size_t>(m_previewHeight);
-        m_sumB.assign(total, 0u);
-        m_sumG.assign(total, 0u);
-        m_sumR.assign(total, 0u);
+        m_sumB.assign(total, 0ULL);
+        m_sumG.assign(total, 0ULL);
+        m_sumR.assign(total, 0ULL);
         m_counts.assign(total, 0u);
         m_pixels.assign(total, 0u);
     }
@@ -317,10 +323,11 @@ namespace Mandelbrot
             {
                 const int sx0 = static_cast<int>((static_cast<int64_t>(px) * fullW) / prevW);
                 const int sx1 = std::max(sx0 + 1, static_cast<int>((static_cast<int64_t>(px + 1) * fullW) / prevW));
-                uint32_t b = m_sumB[prevRowBase + static_cast<size_t>(px)];
-                uint32_t g = m_sumG[prevRowBase + static_cast<size_t>(px)];
-                uint32_t r = m_sumR[prevRowBase + static_cast<size_t>(px)];
-                uint32_t count = m_counts[prevRowBase + static_cast<size_t>(px)];
+                const size_t idx = prevRowBase + static_cast<size_t>(px);
+                uint64_t b = m_sumB[idx];
+                uint64_t g = m_sumG[idx];
+                uint64_t r = m_sumR[idx];
+                uint32_t count = m_counts[idx];
 
                 for (int sy = yStart; sy < yEnd; ++sy)
                 {
@@ -328,23 +335,23 @@ namespace Mandelbrot
                     for (int sx = sx0; sx < sx1; ++sx)
                     {
                         const uint32_t c = srcRow[sx];
-                        b += c & 0xFFu;
-                        g += (c >> 8) & 0xFFu;
-                        r += (c >> 16) & 0xFFu;
+                        b += static_cast<uint64_t>(c & 0xFFu);
+                        g += static_cast<uint64_t>((c >> 8) & 0xFFu);
+                        r += static_cast<uint64_t>((c >> 16) & 0xFFu);
                         ++count;
                     }
                 }
 
-                const size_t idx = prevRowBase + static_cast<size_t>(px);
                 m_sumB[idx] = b;
                 m_sumG[idx] = g;
                 m_sumR[idx] = r;
                 m_counts[idx] = count;
                 if (count > 0)
                 {
-                    const uint32_t outB = (b + count / 2u) / count;
-                    const uint32_t outG = (g + count / 2u) / count;
-                    const uint32_t outR = (r + count / 2u) / count;
+                    const uint64_t count64 = static_cast<uint64_t>(count);
+                    const uint32_t outB = static_cast<uint32_t>((b + count64 / 2ULL) / count64);
+                    const uint32_t outG = static_cast<uint32_t>((g + count64 / 2ULL) / count64);
+                    const uint32_t outR = static_cast<uint32_t>((r + count64 / 2ULL) / count64);
                     m_pixels[idx] = 0xFF000000u | (outR << 16) | (outG << 8) | outB;
                 }
             }
