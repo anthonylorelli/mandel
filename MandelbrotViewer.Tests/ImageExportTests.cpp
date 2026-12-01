@@ -391,10 +391,10 @@ TEST_CASE(ImageExport, ProgressivePreviewBuilderPreservesAspectAndAveragesAccura
     ASSERT_EQ(540, portrait.PreviewHeight());
 
     // Exact box-average verification across split bands on a 4x4 -> 2x2 synthetic gradient.
-    ProgressiveImagePreviewBuilder small;
-    small.Reset(4, 4, 2, 2);
-    ASSERT_EQ(2, small.PreviewWidth());
-    ASSERT_EQ(2, small.PreviewHeight());
+    ProgressiveImagePreviewBuilder tinyPreview;
+    tinyPreview.Reset(4, 4, 2, 2);
+    ASSERT_EQ(2, tinyPreview.PreviewWidth());
+    ASSERT_EQ(2, tinyPreview.PreviewHeight());
 
     const uint32_t topBand[8]{
         0xFF102030u, 0xFF304050u, 0xFF000000u, 0xFF000000u,
@@ -405,16 +405,16 @@ TEST_CASE(ImageExport, ProgressivePreviewBuilderPreservesAspectAndAveragesAccura
         0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF6080A0u, 0xFF80A0C0u
     };
 
-    small.AddBand(0, 2, topBand);
-    const auto midSnap = small.Snapshot();
+    tinyPreview.AddBand(0, 2, topBand);
+    const auto midSnap = tinyPreview.Snapshot();
     ASSERT_EQ(2, midSnap.completedRows);
     ASSERT_EQ(4, midSnap.totalRows);
     ASSERT_EQ(0xFF405060u, midSnap.pixels[0]); // avg of (10,30,50,70)=40, (20,40,60,80)=50, (30,50,70,90)=60
     ASSERT_EQ(0xFF000000u, midSnap.pixels[1]);
     ASSERT_EQ(0x00000000u, midSnap.pixels[2]); // unrendered row stays transparent
 
-    small.AddBand(2, 2, botBand);
-    const auto endSnap = small.Snapshot();
+    tinyPreview.AddBand(2, 2, botBand);
+    const auto endSnap = tinyPreview.Snapshot();
     ASSERT_EQ(4, endSnap.completedRows);
     ASSERT_EQ(0xFFFFFFFFu, endSnap.pixels[2]);
     ASSERT_EQ(0xFF507090u, endSnap.pixels[3]);
@@ -481,9 +481,9 @@ TEST_CASE(ImageExport, StreamingPngExporterWritesExactLosslessPngAndCancelPreser
         f.write(sentinel.data(), static_cast<std::streamsize>(sentinel.size()));
     }
     ImagePlan slowPlan = plan;
-    slowPlan.width = 640;
-    slowPlan.height = 480;
-    slowPlan.view.maxIterations = 2000;
+    slowPlan.width = 1920;
+    slowPlan.height = 1080;
+    slowPlan.view.maxIterations = 4000;
     {
         ImageExporter exporter(slowPlan, existingPng.path.wstring());
         exporter.Cancel();
