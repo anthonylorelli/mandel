@@ -950,6 +950,546 @@ TEST_CASE(Movie, ResampleKeyframeFrameValidatesSecondaryAndHandlesFullBlendWeigh
     }
 }
 
+TEST_CASE(Movie, VideoBitstreamRbspAnnexBAndSpsPatching)
+{
+    using namespace Mandelbrot::detail;
+
+    // 1. EscapeRbsp / UnescapeRbsp round-trip with 00 00 00..03 sequences + SplitAnnexB (3-byte & 4-byte start codes).
+    {
+        const std::vector<uint8_t> rbsp{ 0x67, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x02, 0x00, 0x00, 0x03, 0xAB };
+        const auto escaped = EscapeRbsp(rbsp, 1);
+        ASSERT_GT(escaped.size(), rbsp.size());
+        const auto roundTripped = UnescapeRbsp(escaped.data(), escaped.size());
+        ASSERT_TRUE(roundTripped == rbsp);
+
+        std::vector<uint8_t> annexB{ 0, 0, 0, 1, 0x67, 0x42, 0x00, 0, 0, 1, 0x68, 0xCE, 0, 0, 0, 1, 0x65, 0x88, 0 };
+        std::vector<std::pair<const uint8_t*, size_t>> nalus;
+        SplitAnnexB(annexB.data(), annexB.size(), nalus);
+        ASSERT_EQ(3u, nalus.size());
+        ASSERT_EQ(2u, nalus[0].second);
+        ASSERT_EQ(0x67u, nalus[0].first[0]);
+        ASSERT_EQ(2u, nalus[1].second);
+        ASSERT_EQ(0x68u, nalus[1].first[0]);
+        ASSERT_EQ(2u, nalus[2].second);
+        ASSERT_EQ(0x65u, nalus[2].first[0]);
+    }
+
+    struct LocalBitWriter
+    {
+        std::vector<uint8_t> bytes;
+        int bitPos{};
+        void WriteBit(uint32_t b)
+        {
+            if (bitPos == 0) bytes.push_back(0);
+            if (b & 1u) bytes.back() |= static_cast<uint8_t>(1u << (7 - bitPos));
+            bitPos = (bitPos + 1) & 7;
+        }
+        void WriteBits(uint32_t v, int n) { for (int i = n - 1; i >= 0; --i) WriteBit((v >> i) & 1u); }
+        void WriteUE(uint32_t v)
+        {
+            const uint64_t code = static_cast<uint64_t>(v) + 1ull;
+            int len = 0;
+            for (uint64_t t = code; t > 1; t >>= 1) ++len;
+            for (int i = 0; i < len; ++i) WriteBit(0);
+            for (int i = len; i >= 0; --i) WriteBit(static_cast<uint32_t>((code >> i) & 1ull));
+        }
+        void WriteSE(int32_t v)
+        {
+            const uint32_t code = v <= 0
+                ? static_cast<uint32_t>(-2 * static_cast<int64_t>(v))
+                : static_cast<uint32_t>(2 * static_cast<int64_t>(v) - 1);
+            WriteUE(code);
+        }
+        void WriteTrailingBits() { WriteBit(1); while (bitPos != 0) WriteBit(0); }
+    };
+
+    struct LocalBitReader
+    {
+        const uint8_t* data{};
+        size_t bits{};
+        size_t pos{};
+        uint32_t ReadBit() { const uint32_t b = (data[pos >> 3] >> (7 - (pos & 7))) & 1u; ++pos; return b; }
+        uint32_t ReadBits(int n) { uint32_t v = 0; for (int i = 0; i < n; ++i) v = (v << 1) | ReadBit(); return v; }
+        uint32_t ReadUE()
+        {
+            int zeros = 0;
+            while (ReadBit() == 0) ++zeros;
+            return zeros == 0 ? 0u : ((1u << zeros) - 1u + ReadBits(zeros));
+        }
+        int32_t ReadSE()
+        {
+            const uint32_t code = ReadUE();
+            return (code & 1u) ? static_cast<int32_t>((code + 1u) >> 1) : -static_cast<int32_t>(code >> 1);
+        }
+    };
+
+    // 2. H.264 High-profile SPS: PatchH264Sps preserves timing/pic_struct/bitstream_restriction
+    //    while patching crop and full-range BT.709/sRGB VUI, and rejects non-divisible odd crop.
+    {
+        LocalBitWriter bw;
+        bw.WriteBits(0x67, 8); // SPS NAL header
+        bw.WriteBits(100, 8);  // High profile
+        bw.WriteBits(0, 8);
+        bw.WriteBits(40, 8);
+        bw.WriteUE(0); // sps_id
+        bw.WriteUE(1); // chroma_format_idc = 4:2:0
+        bw.WriteUE(0); // bit_depth_luma_minus8
+        bw.WriteUE(0); // bit_depth_chroma_minus8
+        bw.WriteBit(0); // qpprime
+        bw.WriteBit(0); // scaling_matrix_present
+        bw.WriteUE(0); // log2_max_frame_num_minus4
+        bw.WriteUE(0); // poc_type
+        bw.WriteUE(0); // log2_max_poc_lsb_minus4
+        bw.WriteUE(2); // max_num_ref_frames
+        bw.WriteBit(0); // gaps
+        bw.WriteUE(19); // 20 MBs = 320
+        bw.WriteUE(11); // 12 MBs = 192
+        bw.WriteBit(1); // frame_mbs_only
+        bw.WriteBit(1); // direct_8x8
+        bw.WriteBit(0); // frame_cropping_flag
+        bw.WriteBit(1); // vui_present
+        bw.WriteBit(0); // aspect_ratio
+        bw.WriteBit(0); // overscan
+        bw.WriteBit(1); // video_signal_type (limited range -> should be overridden)
+        bw.WriteBits(5, 3);
+        bw.WriteBit(0);
+        bw.WriteBit(0);
+        bw.WriteBit(0); // chroma_loc
+        bw.WriteBit(1); // timing_info_present
+        bw.WriteBits(1, 32);
+        bw.WriteBits(60, 32);
+        bw.WriteBit(1); // fixed_frame_rate
+        bw.WriteBit(0); // nal_hrd
+        bw.WriteBit(0); // vcl_hrd
+        bw.WriteBit(1); // pic_struct_present
+        bw.WriteBit(1); // bitstream_restriction
+        bw.WriteBit(1);
+        bw.WriteUE(2); bw.WriteUE(1); bw.WriteUE(10); bw.WriteUE(10); bw.WriteUE(0); bw.WriteUE(2);
+        bw.WriteTrailingBits();
+        const auto sps = EscapeRbsp(bw.bytes, 1);
+
+        // Odd 4:2:0 target width must safely return original unpatched SPS instead of truncating 1 px.
+        ASSERT_TRUE(PatchH264Sps(sps.data(), sps.size(), 319, 180) == sps);
+
+        const auto patched = PatchH264Sps(sps.data(), sps.size(), 320, 180);
+        ASSERT_FALSE(patched == sps);
+        const auto rbsp = UnescapeRbsp(patched.data(), patched.size());
+        LocalBitReader br{ rbsp.data() + 1, (rbsp.size() - 1) * 8, 0 };
+        ASSERT_EQ(100u, br.ReadBits(8));
+        (void)br.ReadBits(16);
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE();
+        (void)br.ReadBit(); (void)br.ReadBit();
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadBit();
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadBit(); (void)br.ReadBit();
+        ASSERT_EQ(1u, br.ReadBit()); // frame_cropping_flag
+        ASSERT_EQ(0u, br.ReadUE());  // left
+        ASSERT_EQ(0u, br.ReadUE());  // right
+        ASSERT_EQ(0u, br.ReadUE());  // top
+        ASSERT_EQ(6u, br.ReadUE());  // bottom = (192 - 180) / 2
+        ASSERT_EQ(1u, br.ReadBit()); // vui_present
+        ASSERT_EQ(1u, br.ReadBit()); // aspect_ratio_present
+        ASSERT_EQ(1u, br.ReadBits(8)); // 1:1
+        ASSERT_EQ(0u, br.ReadBit()); // overscan
+        ASSERT_EQ(1u, br.ReadBit()); // video_signal_type
+        ASSERT_EQ(5u, br.ReadBits(3));
+        ASSERT_EQ(1u, br.ReadBit()); // full range
+        ASSERT_EQ(1u, br.ReadBit()); // colour_desc
+        ASSERT_EQ(1u, br.ReadBits(8));  // BT.709 primaries
+        ASSERT_EQ(13u, br.ReadBits(8)); // sRGB transfer
+        ASSERT_EQ(1u, br.ReadBits(8));  // BT.709 matrix
+        ASSERT_EQ(0u, br.ReadBit()); // chroma_loc
+        ASSERT_EQ(1u, br.ReadBit()); // timing_info preserved!
+        ASSERT_EQ(1u, br.ReadBits(32));
+        ASSERT_EQ(60u, br.ReadBits(32));
+        ASSERT_EQ(1u, br.ReadBit());
+        ASSERT_EQ(0u, br.ReadBit()); // nal_hrd
+        ASSERT_EQ(0u, br.ReadBit()); // vcl_hrd
+        ASSERT_EQ(1u, br.ReadBit()); // pic_struct preserved!
+        ASSERT_EQ(1u, br.ReadBit()); // bitstream_restriction preserved!
+        ASSERT_EQ(1u, br.ReadBit());
+        ASSERT_EQ(2u, br.ReadUE()); ASSERT_EQ(1u, br.ReadUE());
+        ASSERT_EQ(10u, br.ReadUE()); ASSERT_EQ(10u, br.ReadUE());
+        ASSERT_EQ(0u, br.ReadUE()); ASSERT_EQ(2u, br.ReadUE());
+    }
+
+    // 3. HEVC SPS with scaling_list_data_present=1, 3 temporal layers (non-nested), VUI timing,
+    //    and sps_extension_present=1: PatchHevcSps must patch cleanly and preserve all fields.
+    {
+        LocalBitWriter bw;
+        bw.WriteBits(0x42, 8);
+        bw.WriteBits(0x01, 8);
+        bw.WriteBits(0, 4); // vps_id
+        bw.WriteBits(2, 3); // max_sub_layers_minus1 = 2 -> 3 temporal layers
+        bw.WriteBit(0);     // temporal_id_nesting_flag = 0
+        for (int i = 0; i < 12; ++i) bw.WriteBits(static_cast<uint32_t>(i + 1), 8);
+        for (int i = 0; i < 2; ++i) { bw.WriteBit(0); bw.WriteBit(0); } // sub_layer prof/lvl present
+        for (int i = 2; i < 8; ++i) bw.WriteBits(0, 2); // reserved_zero_2bits
+        bw.WriteUE(0);    // sps_id
+        bw.WriteUE(1);    // chroma_format_idc = 4:2:0
+        bw.WriteUE(1280); // pic_width
+        bw.WriteUE(736);  // pic_height
+        bw.WriteBit(0);   // conformance_window_flag
+        bw.WriteUE(0);    // bit_depth_luma_minus8
+        bw.WriteUE(0);    // bit_depth_chroma_minus8
+        bw.WriteUE(4);    // log2_max_poc_minus4
+        bw.WriteBit(0);   // sub_layer_ordering
+        bw.WriteUE(1); bw.WriteUE(0); bw.WriteUE(0);
+        bw.WriteUE(0); bw.WriteUE(3); bw.WriteUE(0); bw.WriteUE(3); bw.WriteUE(0); bw.WriteUE(0);
+        bw.WriteBit(1); // scaling_list_enabled
+        bw.WriteBit(1); // scaling_list_data_present_flag = 1!
+        for (int sizeId = 0; sizeId < 4; ++sizeId)
+        {
+            const int step = (sizeId == 3) ? 3 : 1;
+            for (int matrixId = 0; matrixId < 6; matrixId += step)
+            {
+                if (sizeId == 0 && matrixId == 0)
+                {
+                    bw.WriteBit(1); // explicit 4x4 scaling list
+                    for (int k = 0; k < 16; ++k) bw.WriteSE(1);
+                }
+                else if (sizeId == 2 && matrixId == 0)
+                {
+                    bw.WriteBit(1); // explicit 16x16 scaling list with DC coef
+                    bw.WriteSE(8);
+                    for (int k = 0; k < 64; ++k) bw.WriteSE(0);
+                }
+                else
+                {
+                    bw.WriteBit(0); // predicted
+                    bw.WriteUE(0);
+                }
+            }
+        }
+        bw.WriteBit(1); // amp
+        bw.WriteBit(1); // sao
+        bw.WriteBit(0); // pcm
+        bw.WriteUE(0);  // num_st_rps
+        bw.WriteBit(0); // lt_rps
+        bw.WriteBit(1); // temporal_mvp
+        bw.WriteBit(1); // strong_intra
+        bw.WriteBit(1); // vui_present
+        bw.WriteBit(0); // aspect
+        bw.WriteBit(0); // overscan
+        bw.WriteBit(0); // video_signal_type
+        bw.WriteBit(0); // chroma_loc
+        bw.WriteBit(0); // neutral
+        bw.WriteBit(0); // field_seq
+        bw.WriteBit(0); // frame_field
+        bw.WriteBit(0); // default_display_window
+        bw.WriteBit(1); // vui_timing_info_present
+        bw.WriteBits(1001, 32);
+        bw.WriteBits(30000, 32);
+        bw.WriteBit(0); // poc_proportional
+        bw.WriteBit(0); // hrd_present
+        bw.WriteBit(1); // bitstream_restriction
+        bw.WriteBit(1); bw.WriteBit(1); bw.WriteBit(1);
+        bw.WriteUE(0); bw.WriteUE(2); bw.WriteUE(1); bw.WriteUE(10); bw.WriteUE(10);
+        bw.WriteBit(1); // sps_extension_present_flag = 1!
+        bw.WriteBits(0xB3, 8); // extension payload bits
+        bw.WriteTrailingBits();
+        const auto hevcSps = EscapeRbsp(bw.bytes, 2);
+
+        HevcSpsInfo info{};
+        ASSERT_TRUE(ParseHevcSpsInfo(hevcSps.data(), hevcSps.size(), info));
+        ASSERT_EQ(3u, info.numTemporalLayers);
+        ASSERT_EQ(0u, info.temporalIdNested);
+        ASSERT_EQ(1u, info.chromaFormatIdc);
+        ASSERT_EQ(0u, info.bitDepthLumaMinus8);
+        ASSERT_EQ(0u, info.bitDepthChromaMinus8);
+
+        // Odd 4:2:0 target height returns unpatched fallback.
+        ASSERT_TRUE(PatchHevcSps(hevcSps.data(), hevcSps.size(), 1280, 719) == hevcSps);
+
+        const auto patched = PatchHevcSps(hevcSps.data(), hevcSps.size(), 1280, 720);
+        ASSERT_FALSE(patched == hevcSps);
+        HevcSpsInfo patchedInfo{};
+        ASSERT_TRUE(ParseHevcSpsInfo(patched.data(), patched.size(), patchedInfo));
+        ASSERT_EQ(3u, patchedInfo.numTemporalLayers);
+        ASSERT_EQ(0u, patchedInfo.temporalIdNested);
+
+        // Verify crop window, full-range BT.709/sRGB VUI, timing info, and extension payload survived!
+        const auto rbsp = UnescapeRbsp(patched.data(), patched.size());
+        LocalBitReader br{ rbsp.data() + 2, (rbsp.size() - 2) * 8, 0 };
+        (void)br.ReadBits(4 + 3 + 1);
+        for (int i = 0; i < 12; ++i) (void)br.ReadBits(8);
+        (void)br.ReadBits(4 + 12);
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE();
+        ASSERT_EQ(1u, br.ReadBit()); // conformance_window_flag
+        ASSERT_EQ(0u, br.ReadUE());  // left
+        ASSERT_EQ(0u, br.ReadUE());  // right
+        ASSERT_EQ(0u, br.ReadUE());  // top
+        ASSERT_EQ(8u, br.ReadUE());  // bottom = (736 - 720) / 2
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadBit();
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE();
+        for (int i = 0; i < 6; ++i) (void)br.ReadUE();
+        ASSERT_EQ(1u, br.ReadBit()); // scaling_list_enabled
+        ASSERT_EQ(1u, br.ReadBit()); // scaling_list_data_present
+        for (int sizeId = 0; sizeId < 4; ++sizeId)
+        {
+            const int step = (sizeId == 3) ? 3 : 1;
+            for (int matrixId = 0; matrixId < 6; matrixId += step)
+            {
+                const uint32_t pm = br.ReadBit();
+                if (!pm) { (void)br.ReadUE(); }
+                else
+                {
+                    if (sizeId > 1) ASSERT_EQ(8, br.ReadSE());
+                    const int n = std::min(64, 1 << (4 + (sizeId << 1)));
+                    for (int k = 0; k < n; ++k) (void)br.ReadSE();
+                }
+            }
+        }
+        (void)br.ReadBit(); (void)br.ReadBit(); (void)br.ReadBit(); (void)br.ReadUE(); (void)br.ReadBit();
+        (void)br.ReadBit(); (void)br.ReadBit();
+        ASSERT_EQ(1u, br.ReadBit()); // vui_present
+        ASSERT_EQ(1u, br.ReadBit()); ASSERT_EQ(1u, br.ReadBits(8)); // SAR 1:1
+        ASSERT_EQ(0u, br.ReadBit()); // overscan
+        ASSERT_EQ(1u, br.ReadBit()); ASSERT_EQ(5u, br.ReadBits(3)); ASSERT_EQ(1u, br.ReadBit());
+        ASSERT_EQ(1u, br.ReadBit()); ASSERT_EQ(1u, br.ReadBits(8)); ASSERT_EQ(13u, br.ReadBits(8)); ASSERT_EQ(1u, br.ReadBits(8));
+        (void)br.ReadBit(); (void)br.ReadBit(); (void)br.ReadBit(); (void)br.ReadBit(); (void)br.ReadBit();
+        ASSERT_EQ(1u, br.ReadBit()); // vui_timing_info_present preserved!
+        ASSERT_EQ(1001u, br.ReadBits(32));
+        ASSERT_EQ(30000u, br.ReadBits(32));
+        ASSERT_EQ(0u, br.ReadBit());
+        ASSERT_EQ(0u, br.ReadBit());
+        ASSERT_EQ(1u, br.ReadBit()); // bitstream_restriction preserved!
+        (void)br.ReadBits(3);
+        (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE(); (void)br.ReadUE();
+        ASSERT_EQ(1u, br.ReadBit()); // sps_extension_present_flag preserved!
+        ASSERT_EQ(0xB3u, br.ReadBits(8));
+    }
+}
+
+TEST_CASE(Movie, Mp4FileWriterConformanceBoxesAndNv12Accuracy)
+{
+    using namespace Mandelbrot::detail;
+
+    // 1. ConvertBgraToNv12FullRangeBT709 numeric accuracy across primaries and edge padding.
+    {
+        auto checkSolid = [](uint32_t bgra, int expY, int expCb, int expCr)
+        {
+            const std::vector<uint32_t> src(4 * 4, bgra);
+            std::vector<uint8_t> nv12(6 * 4 * 3 / 2, 0);
+            ConvertBgraToNv12FullRangeBT709(src.data(), 4, 4, nv12.data(), 6, 4);
+            for (int y = 0; y < 4; ++y)
+            {
+                for (int x = 0; x < 6; ++x)
+                {
+                    ASSERT_LE(std::abs(static_cast<int>(nv12[static_cast<size_t>(y) * 6 + x]) - expY), 1);
+                }
+            }
+            const uint8_t* uv = nv12.data() + 6 * 4;
+            for (int cy = 0; cy < 2; ++cy)
+            {
+                for (int cx = 0; cx < 3; ++cx)
+                {
+                    ASSERT_LE(std::abs(static_cast<int>(uv[cy * 6 + cx * 2 + 0]) - expCb), 1);
+                    ASSERT_LE(std::abs(static_cast<int>(uv[cy * 6 + cx * 2 + 1]) - expCr), 1);
+                }
+            }
+        };
+        checkSolid(0xFF000000u, 0,   128, 128); // Black
+        checkSolid(0xFFFFFFFFu, 255, 128, 128); // White
+        checkSolid(0xFFFF0000u, 54,  99,  255); // Pure Red (BT.709 full-range)
+        checkSolid(0xFF00FF00u, 182, 30,  12);  // Pure Green
+        checkSolid(0xFF0000FFu, 18,  255, 116); // Pure Blue
+    }
+
+    auto readAllBytes = [](const std::filesystem::path& p)
+    {
+        std::ifstream f(p, std::ios::binary);
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    auto findFourCC = [](const std::vector<uint8_t>& buf, const char* tag) -> size_t
+    {
+        for (size_t i = 0; i + 4 <= buf.size(); ++i)
+        {
+            if (buf[i] == static_cast<uint8_t>(tag[0]) && buf[i + 1] == static_cast<uint8_t>(tag[1]) &&
+                buf[i + 2] == static_cast<uint8_t>(tag[2]) && buf[i + 3] == static_cast<uint8_t>(tag[3]))
+            {
+                return i;
+            }
+        }
+        return std::string::npos;
+    };
+    auto readBe32 = [](const std::vector<uint8_t>& buf, size_t off) -> uint32_t
+    {
+        return (static_cast<uint32_t>(buf[off]) << 24) |
+               (static_cast<uint32_t>(buf[off + 1]) << 16) |
+               (static_cast<uint32_t>(buf[off + 2]) << 8) |
+               static_cast<uint32_t>(buf[off + 3]);
+    };
+
+    // 2. H.264 MP4 with negative/positive ctsOffset -> RLE ctts v0 + edts/elst + iso6 brand + Baseline avcC without High ext.
+    {
+        File mp4;
+        Mp4FileWriter writer;
+        writer.Open(mp4.path.wstring(), MovieCodec::H264);
+        const uint8_t samplePayload[]{ 0, 0, 0, 2, 0x65, 0x88 };
+        writer.WriteSample(samplePayload, sizeof(samplePayload), 0, true);
+        writer.WriteSample(samplePayload, sizeof(samplePayload), 2, false);
+        writer.WriteSample(samplePayload, sizeof(samplePayload), -1, false);
+        writer.WriteSample(samplePayload, sizeof(samplePayload), 0, false);
+
+        const std::vector<uint8_t> baselineSps{ 0x67, 66, 0xC0, 30, 0x80 };
+        const std::vector<uint8_t> pps{ 0x68, 0xCE, 0x38, 0x80 };
+        writer.Finalize(64, 48, 30, MovieCodec::H264, {}, baselineSps, pps);
+
+        const auto bytes = readAllBytes(mp4.path);
+        ASSERT_TRUE(findFourCC(bytes, "iso2") != std::string::npos);
+        ASSERT_TRUE(findFourCC(bytes, "iso6") != std::string::npos);
+        ASSERT_TRUE(findFourCC(bytes, "mp41") != std::string::npos);
+
+        // Verify edts/elst box shifts firstMediaTime = 0 - (-1) = 1.
+        const size_t elstPos = findFourCC(bytes, "elst");
+        ASSERT_TRUE(elstPos != std::string::npos);
+        ASSERT_EQ(0u, readBe32(bytes, elstPos + 4)); // version 0
+        ASSERT_EQ(1u, readBe32(bytes, elstPos + 8)); // entry_count = 1
+        ASSERT_EQ(4u, readBe32(bytes, elstPos + 12)); // segment_duration = 4
+        ASSERT_EQ(1u, readBe32(bytes, elstPos + 16)); // media_time = 1
+
+        // Verify ctts is version 0 with non-negative shifted offsets {1, 3, 0, 1}.
+        const size_t cttsPos = findFourCC(bytes, "ctts");
+        ASSERT_TRUE(cttsPos != std::string::npos);
+        ASSERT_EQ(0u, readBe32(bytes, cttsPos + 4)); // version 0!
+        ASSERT_EQ(4u, readBe32(bytes, cttsPos + 8)); // 4 runs
+        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 16));
+        ASSERT_EQ(3u, readBe32(bytes, cttsPos + 24));
+        ASSERT_EQ(0u, readBe32(bytes, cttsPos + 32));
+        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 40));
+
+        // Verify Baseline avcC omits the 4-byte High-profile extension (size = 8 + 6 + 2 + sps + 1 + 2 + pps).
+        const size_t avcCPos = findFourCC(bytes, "avcC");
+        ASSERT_TRUE(avcCPos != std::string::npos);
+        const uint32_t avcCSize = readBe32(bytes, avcCPos - 4);
+        ASSERT_EQ(static_cast<uint32_t>(8 + 6 + 2 + baselineSps.size() + 1 + 2 + pps.size()), avcCSize);
+    }
+
+    // 3. HEVC MP4 hvcC writes actual numTemporalLayers & temporalIdNested parsed from SPS.
+    {
+        File mp4;
+        Mp4FileWriter writer;
+        writer.Open(mp4.path.wstring(), MovieCodec::Hevc);
+        const uint8_t samplePayload[]{ 0, 0, 0, 3, 0x26, 0x01, 0xAF };
+        writer.WriteSample(samplePayload, sizeof(samplePayload), 0, true);
+
+        // Minimal valid HEVC SPS with max_sub_layers_minus1 = 2 (3 layers), temporal_id_nesting = 0, 4:2:0, 8-bit.
+        std::vector<uint8_t> spsRbsp(24, 0);
+        spsRbsp[0] = 0x42;
+        spsRbsp[1] = 0x01;
+        spsRbsp[2] = 0x04; // vps_id=0 (0000), maxSubLayersMinus1=2 (010), nesting=0 (0) -> 0b00000100
+        spsRbsp[3] = 0x01; // general_profile_idc = 1
+        spsRbsp[14] = 120; // general_level_idc = 120
+        // Next 16 bits = sub_layer flags (0), then UE(0)=1, UE(1)=010, UE(64)=0000001000001, UE(64), bit(0), UE(0), UE(0)
+        // Use simple zero sub-layer flags + valid UE tail via EscapeRbsp:
+        spsRbsp[15] = 0x00; spsRbsp[16] = 0x00; // 16 bits sub_layer flags + reserved
+        // sps_id=0 (1), chroma=1 (010), w=1 (010), h=1 (010), conf=0 (0), bdL=0 (1), bdC=0 (1)
+        // Bits: 1010_0100 1001_1000 = 0xA4, 0x98
+        spsRbsp[17] = 0xA4;
+        spsRbsp[18] = 0x98;
+        const auto hevcSps = EscapeRbsp(spsRbsp, 2);
+        const std::vector<uint8_t> vps{ 0x40, 0x01, 0x0C, 0x01 };
+        const std::vector<uint8_t> pps{ 0x44, 0x01, 0xC1, 0x73 };
+        writer.Finalize(64, 48, 30, MovieCodec::Hevc, vps, hevcSps, pps);
+
+        const auto bytes = readAllBytes(mp4.path);
+        const size_t hvcCPos = findFourCC(bytes, "hvcC");
+        ASSERT_TRUE(hvcCPos != std::string::npos);
+        // hvcC payload starts at hvcCPos + 4; byte offset 21 holds (numTemporalLayers<<3)|(temporalIdNested<<2)|3.
+        ASSERT_EQ(0x1Bu, bytes[hvcCPos + 4 + 21]);
+    }
+}
+
+TEST_CASE(Movie, MovieWriterRejectsOddDimensionsAndHonorsCancelToken)
+{
+    // ValidateForEncoding rejects odd dimensions, while Validate allows raw frame rendering tests.
+    auto oddPlan = SmallMovie();
+    oddPlan.width = 33;
+    oddPlan.Validate();
+    bool rejectedPlan = false;
+    try { oddPlan.ValidateForEncoding(); }
+    catch (const std::invalid_argument&) { rejectedPlan = true; }
+    ASSERT_TRUE(rejectedPlan);
+
+    File oddFile;
+    bool rejectedWriter = false;
+    try { MovieWriter writer(oddFile.path.wstring(), 33, 24, 24); }
+    catch (const std::invalid_argument&) { rejectedWriter = true; }
+    ASSERT_TRUE(rejectedWriter);
+
+    // Pre-canceled cancelToken causes MovieWriter::WriteFrame/Finish to exit immediately without throwing.
+    File canceledFile;
+    std::atomic<bool> cancel{ true };
+    {
+        MovieWriter writer(canceledFile.path.wstring(), 128, 96, 24, MovieCodec::H264, &cancel);
+        ASSERT_TRUE(writer.ActiveCodec() == MovieCodec::H264);
+        const std::vector<uint32_t> frame(128 * 96, 0xFF336699u);
+        writer.WriteFrame(frame);
+        writer.Finish();
+    }
+}
+
+TEST_CASE(Movie, StripResamplerProducesSeamlessOutputAcrossMultiStripBoundaries)
+{
+    FractalConfig kf;
+    kf.width = 240;
+    kf.height = 180;
+    kf.SetCenter(-0.75, 0.0);
+    kf.zoom = 1.5;
+
+    FractalConfig outCam = kf;
+    outCam.width = 160;
+    outCam.height = 150; // > 2 * 64 rows -> exercises 3 horizontal strips (0..63, 64..127, 128..149)
+    outCam.zoom = 2.0;
+
+    std::vector<uint32_t> primary(static_cast<size_t>(kf.width) * kf.height);
+    std::vector<uint32_t> secondary(static_cast<size_t>(kf.width) * kf.height);
+    for (int y = 0; y < kf.height; ++y)
+    {
+        for (int x = 0; x < kf.width; ++x)
+        {
+            const uint32_t r = static_cast<uint32_t>(x * 255 / (kf.width - 1));
+            const uint32_t g = static_cast<uint32_t>(y * 255 / (kf.height - 1));
+            const uint32_t b = static_cast<uint32_t>((x + y) * 127 / (kf.width + kf.height));
+            primary[static_cast<size_t>(y) * kf.width + x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+            secondary[static_cast<size_t>(y) * kf.width + x] = 0xFF000000u | (b << 16) | (r << 8) | g;
+        }
+    }
+
+    const std::atomic<bool> cancel{ false };
+    std::vector<uint32_t> out;
+    ResampleKeyframeFrame(primary, kf, &secondary, &kf, 0.35f, outCam, nullptr, out, cancel);
+    ASSERT_EQ(static_cast<size_t>(outCam.width) * outCam.height, out.size());
+
+    // Smooth vertical gradient must have zero discontinuity across strip boundaries y=63/64 and y=127/128.
+    for (int boundaryY : { 64, 128 })
+    {
+        for (int x = 0; x < outCam.width; ++x)
+        {
+            const uint32_t a = out[static_cast<size_t>(boundaryY - 1) * outCam.width + x];
+            const uint32_t b = out[static_cast<size_t>(boundaryY) * outCam.width + x];
+            for (int shift : { 0, 8, 16 })
+            {
+                const int diff = std::abs(static_cast<int>((a >> shift) & 255u) - static_cast<int>((b >> shift) & 255u));
+                ASSERT_LE(diff, 4);
+            }
+        }
+    }
+
+    // Exercise rho > 2.0 downscale (kMaxTaps1D = 16) in CompositeInnerKeyframe across >64 rows.
+    FractalConfig outerKf = outCam;
+    outerKf.width = 200;
+    outerKf.height = 160;
+    outerKf.zoom = 0.5; // rho = (kf.width / kf.zoom) / (outerKf.width / outerKf.zoom) = 3.0!
+    std::vector<uint32_t> outerPixels(static_cast<size_t>(outerKf.width) * outerKf.height, 0xFF102030u);
+    KeyframeInnerRect rect{};
+    rect.valid = true;
+    rect.x0 = 20; rect.x1 = 180; rect.y0 = 10; rect.y1 = 150;
+    rect.blendX0 = 16; rect.blendX1 = 184; rect.blendY0 = 6; rect.blendY1 = 154;
+    CompositeInnerKeyframe(outerPixels, outerKf, primary, kf, rect, cancel);
+    ASSERT_NE(0xFF102030u, outerPixels[static_cast<size_t>(75) * outerKf.width + 100]);
+}
+
 
 
 

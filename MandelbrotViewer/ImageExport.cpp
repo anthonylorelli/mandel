@@ -110,13 +110,39 @@ namespace Mandelbrot
             return fallback;
         }
 
-        std::filesystem::path CreateUniqueStagingFile(const std::wstring& destination)
+        std::wstring ToExtendedWin32Path(const std::wstring& path)
         {
+            if (path.empty() || path.rfind(L"\\\\?\\", 0) == 0 || path.rfind(L"\\\\.\\", 0) == 0)
+            {
+                return path;
+            }
+            const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+            if (needed == 0) return path;
+            std::wstring full(needed, L'\0');
+            const DWORD written = GetFullPathNameW(path.c_str(), needed, full.data(), nullptr);
+            if (written == 0 || written >= needed) return path;
+            full.resize(written);
+            if (full.size() < 248) return full;
+            if (full.rfind(L"\\\\", 0) == 0)
+            {
+                return L"\\\\?\\UNC\\" + full.substr(2);
+            }
+            return L"\\\\?\\" + full;
+        }
+
+        std::wstring CreateUniqueStagingFile(const std::wstring& destination)
+        {
+            const std::filesystem::path destPath(destination);
+            const std::filesystem::path parentDir = destPath.parent_path();
             static std::atomic<uint64_t> sequence{};
             for (;;)
             {
-                std::filesystem::path staging = destination + L".rendering-" +
+                const std::wstring stagingName = L".mandel-" +
                     std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence) + L".tmp";
+                const std::filesystem::path candidatePath = parentDir.empty()
+                    ? std::filesystem::path(stagingName)
+                    : (parentDir / stagingName);
+                std::wstring staging = ToExtendedWin32Path(candidatePath.wstring());
                 HANDLE handle = CreateFileW(
                     staging.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (handle != INVALID_HANDLE_VALUE)
@@ -641,11 +667,12 @@ namespace Mandelbrot
         }
 
 #ifdef _WIN32
-        std::filesystem::path staging = CreateUniqueStagingFile(destination);
+        std::wstring staging = CreateUniqueStagingFile(destination);
+        const std::wstring destWin32 = ToExtendedWin32Path(destination);
         try
         {
             {
-                StreamingPngWriter writer(staging.wstring(), width, height);
+                StreamingPngWriter writer(staging, width, height);
                 const int stripRows = std::clamp(
                     static_cast<int>((4ULL * 1024 * 1024) / static_cast<size_t>(width)),
                     1, height);
@@ -656,7 +683,7 @@ namespace Mandelbrot
                 }
                 writer.Finish();
             }
-            if (!MoveFileExW(staging.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            if (!MoveFileExW(staging.c_str(), destWin32.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             {
                 throw std::system_error(GetLastError(), std::system_category(), "Cannot save PNG image");
             }
@@ -666,8 +693,7 @@ namespace Mandelbrot
         {
             if (!staging.empty())
             {
-                std::error_code ignored;
-                std::filesystem::remove(staging, ignored);
+                DeleteFileW(staging.c_str());
             }
             throw;
         }
@@ -737,12 +763,13 @@ namespace Mandelbrot
     void ImageExporter::Run(ImagePlan plan, std::wstring destination)
     {
 #ifdef _WIN32
-        std::filesystem::path staging;
+        std::wstring staging;
         bool ownsStaging = false;
         try
         {
             ThrowIfCanceled(m_cancel);
             staging = CreateUniqueStagingFile(destination);
+            const std::wstring destWin32 = ToExtendedWin32Path(destination);
             ownsStaging = true;
 
             ProgressiveImagePreviewBuilder previewBuilder;
@@ -750,7 +777,7 @@ namespace Mandelbrot
             auto lastPreviewUpdate = std::chrono::steady_clock::now() - std::chrono::seconds(1);
 
             {
-                StreamingPngWriter writer(staging.wstring(), plan.width, plan.height);
+                StreamingPngWriter writer(staging, plan.width, plan.height);
 
                 const bool completed = RenderImageBands(
                     plan,
@@ -790,7 +817,7 @@ namespace Mandelbrot
             }
 
             ThrowIfCanceled(m_cancel);
-            if (!MoveFileExW(staging.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            if (!MoveFileExW(staging.c_str(), destWin32.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             {
                 throw std::system_error(GetLastError(), std::system_category(), "Cannot save completed PNG image");
             }
@@ -814,8 +841,7 @@ namespace Mandelbrot
 
         if (ownsStaging && !staging.empty())
         {
-            std::error_code ignored;
-            std::filesystem::remove(staging, ignored);
+            DeleteFileW(staging.c_str());
         }
         m_finalizing.store(false, std::memory_order_relaxed);
         std::lock_guard lock(m_mutex);

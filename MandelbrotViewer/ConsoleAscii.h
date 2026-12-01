@@ -110,6 +110,8 @@ namespace Mandelbrot
         int maxFrames{ 0 };          // 0 = unlimited
         bool once{ false };
         bool quiet{ false };
+
+        void Validate() const;
     };
 
     struct ConsoleFrameStats

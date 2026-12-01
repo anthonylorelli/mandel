@@ -9,7 +9,8 @@ namespace Mandelbrot
 {
     namespace
     {
-        constexpr int kMaxTaps1D = 8;
+        constexpr int kMaxTaps1D = 16;
+        constexpr int kResampleStripRows = 64;
 
         struct FilterTaps1D
         {
@@ -105,39 +106,38 @@ namespace Mandelbrot
             outMaxSrc = maxSrc;
         }
 
-        // Resamples a sub-rectangle [outX0, outX0 + outW) x [outY0, outY0 + outH) of an output
-        // camera from `srcPixels` into linear RGB float triples (B, G, R).
-        void ResampleRectLinear(
+        // Resamples a horizontal strip [outX0, outX0 + outW) x [outY0, outY0 + outH) into linear
+        // RGB float triples (B, G, R), reusing precomputed xTaps and caller-owned scratch buffers.
+        void ResampleStripLinear(
             const std::vector<uint32_t>& srcPixels,
             const FractalConfig& srcKf,
             const FractalConfig& dstCam,
-            int outX0,
-            int outY0,
+            const KeyframeCameraTransform& transform,
+            const std::vector<FilterTaps1D>& xTaps,
             int outW,
+            int outY0,
             int outH,
+            std::vector<FilterTaps1D>& yTapsScratch,
+            std::vector<float>& horizScratch,
             std::vector<float>& outLinearBgr,
             const std::atomic<bool>& cancel)
         {
             if (outW <= 0 || outH <= 0 || srcKf.width <= 0 || srcKf.height <= 0 ||
-                srcPixels.size() < static_cast<size_t>(srcKf.width) * static_cast<size_t>(srcKf.height))
+                srcPixels.size() < static_cast<size_t>(srcKf.width) * static_cast<size_t>(srcKf.height) ||
+                xTaps.size() < static_cast<size_t>(outW))
             {
                 outLinearBgr.clear();
                 return;
             }
             outLinearBgr.resize(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 3);
 
-            const auto t = ComputeCameraToKeyframe(srcKf, dstCam);
             const auto& colors = detail::LinearSrgbTables::Instance();
-
-            std::vector<FilterTaps1D> xTaps;
-            std::vector<FilterTaps1D> yTaps;
-            int minSrcX = 0, maxSrcX = 0;
             int minSrcY = 0, maxSrcY = 0;
-            BuildAxisTaps(outX0, outW, dstCam.width, srcKf.width, t.offsetX, t.rho, xTaps, minSrcX, maxSrcX);
-            BuildAxisTaps(outY0, outH, dstCam.height, srcKf.height, t.offsetY, t.rho, yTaps, minSrcY, maxSrcY);
+            BuildAxisTaps(outY0, outH, dstCam.height, srcKf.height, transform.offsetY, transform.rho, yTapsScratch, minSrcY, maxSrcY);
 
             const int bandSrcH = maxSrcY - minSrcY + 1;
-            std::vector<float> horiz(static_cast<size_t>(bandSrcH) * static_cast<size_t>(outW) * 3);
+            const size_t horizRowFloats = static_cast<size_t>(outW) * 3;
+            horizScratch.resize(static_cast<size_t>(bandSrcH) * horizRowFloats);
 
             // Pass 1: Horizontal linear-light Mitchell-Netravali over touched source rows.
             #pragma omp parallel for schedule(static)
@@ -145,7 +145,7 @@ namespace Mandelbrot
             {
                 if (cancel.load(std::memory_order_relaxed)) continue;
                 const uint32_t* srcRow = srcPixels.data() + static_cast<size_t>(minSrcY + ry) * static_cast<size_t>(srcKf.width);
-                float* dstRow = horiz.data() + static_cast<size_t>(ry) * static_cast<size_t>(outW) * 3;
+                float* dstRow = horizScratch.data() + static_cast<size_t>(ry) * horizRowFloats;
                 for (int ox = 0; ox < outW; ++ox)
                 {
                     const auto& tap = xTaps[static_cast<size_t>(ox)];
@@ -168,12 +168,11 @@ namespace Mandelbrot
             if (cancel.load(std::memory_order_relaxed)) return;
 
             // Pass 2: Vertical linear-light Mitchell-Netravali into outLinearBgr.
-            const size_t horizRowFloats = static_cast<size_t>(outW) * 3;
             #pragma omp parallel for schedule(static)
             for (int oy = 0; oy < outH; ++oy)
             {
                 if (cancel.load(std::memory_order_relaxed)) continue;
-                const auto& tap = yTaps[static_cast<size_t>(oy)];
+                const auto& tap = yTapsScratch[static_cast<size_t>(oy)];
                 float* dstRow = outLinearBgr.data() + static_cast<size_t>(oy) * horizRowFloats;
                 for (int ox = 0; ox < outW; ++ox)
                 {
@@ -181,7 +180,7 @@ namespace Mandelbrot
                     const size_t colOff = static_cast<size_t>(ox) * 3;
                     for (int k = 0; k < tap.count; ++k)
                     {
-                        const float* hPx = horiz.data() + static_cast<size_t>(tap.start + k - minSrcY) * horizRowFloats + colOff;
+                        const float* hPx = horizScratch.data() + static_cast<size_t>(tap.start + k - minSrcY) * horizRowFloats + colOff;
                         const float w = tap.weights[k];
                         b += hPx[0] * w;
                         g += hPx[1] * w;
@@ -403,55 +402,99 @@ namespace Mandelbrot
 
         if (!hasShutter)
         {
-            std::vector<float> linA;
-            ResampleRectLinear(activePrimaryPixels, activePrimaryKf, outputCamera, 0, 0, outW, outH, linA, cancel);
-            if (cancel.load(std::memory_order_relaxed)) return;
-            if (linA.size() < totalPixels * 3)
-            {
-                outPixels.clear();
-                return;
-            }
+            const auto tA = ComputeCameraToKeyframe(activePrimaryKf, outputCamera);
+            std::vector<FilterTaps1D> xTapsA;
+            int minSrcXA = 0, maxSrcXA = 0;
+            BuildAxisTaps(0, outW, outW, activePrimaryKf.width, tA.offsetX, tA.rho, xTapsA, minSrcXA, maxSrcXA);
 
+            KeyframeCameraTransform tB{};
+            std::vector<FilterTaps1D> xTapsB;
             if (hasCrossfade)
             {
-                std::vector<float> linB;
-                ResampleRectLinear(*secondaryPixels, *secondaryKf, outputCamera, 0, 0, outW, outH, linB, cancel);
-                if (cancel.load(std::memory_order_relaxed)) return;
-                if (linB.size() < totalPixels * 3)
+                tB = ComputeCameraToKeyframe(*secondaryKf, outputCamera);
+                int minSrcXB = 0, maxSrcXB = 0;
+                BuildAxisTaps(0, outW, outW, secondaryKf->width, tB.offsetX, tB.rho, xTapsB, minSrcXB, maxSrcXB);
+            }
+
+            std::vector<FilterTaps1D> yTapsScratch;
+            std::vector<float> horizScratch;
+            std::vector<float> linA;
+            std::vector<float> linB;
+
+            const float wB = clampedWeight;
+            const float wA = 1.0f - wB;
+
+            for (int y0 = 0; y0 < outH; y0 += kResampleStripRows)
+            {
+                if (cancel.load(std::memory_order_relaxed))
+                {
+                    outPixels.clear();
+                    return;
+                }
+                const int stripH = std::min(kResampleStripRows, outH - y0);
+                const size_t stripPixels = static_cast<size_t>(outW) * static_cast<size_t>(stripH);
+
+                ResampleStripLinear(
+                    activePrimaryPixels, activePrimaryKf, outputCamera,
+                    tA, xTapsA, outW, y0, stripH,
+                    yTapsScratch, horizScratch, linA, cancel);
+                if (cancel.load(std::memory_order_relaxed))
+                {
+                    outPixels.clear();
+                    return;
+                }
+                if (linA.size() < stripPixels * 3)
                 {
                     outPixels.clear();
                     return;
                 }
 
-                const float wB = clampedWeight;
-                const float wA = 1.0f - wB;
-                #pragma omp parallel for schedule(static)
-                for (int y = 0; y < outH; ++y)
+                if (hasCrossfade)
                 {
-                    const size_t rowBase = static_cast<size_t>(y) * static_cast<size_t>(outW);
-                    for (int x = 0; x < outW; ++x)
+                    ResampleStripLinear(
+                        *secondaryPixels, *secondaryKf, outputCamera,
+                        tB, xTapsB, outW, y0, stripH,
+                        yTapsScratch, horizScratch, linB, cancel);
+                    if (cancel.load(std::memory_order_relaxed))
                     {
-                        const size_t idx = rowBase + static_cast<size_t>(x);
-                        const size_t c = idx * 3;
-                        outPixels[idx] = EncodeLinearBgr(
-                            linA[c + 0] * wA + linB[c + 0] * wB,
-                            linA[c + 1] * wA + linB[c + 1] * wB,
-                            linA[c + 2] * wA + linB[c + 2] * wB,
-                            colors);
+                        outPixels.clear();
+                        return;
+                    }
+                    if (linB.size() < stripPixels * 3)
+                    {
+                        outPixels.clear();
+                        return;
+                    }
+
+                    #pragma omp parallel for schedule(static)
+                    for (int sy = 0; sy < stripH; ++sy)
+                    {
+                        const size_t outRowBase = static_cast<size_t>(y0 + sy) * static_cast<size_t>(outW);
+                        const size_t linRowBase = static_cast<size_t>(sy) * static_cast<size_t>(outW);
+                        for (int x = 0; x < outW; ++x)
+                        {
+                            const size_t c = (linRowBase + static_cast<size_t>(x)) * 3;
+                            outPixels[outRowBase + static_cast<size_t>(x)] = EncodeLinearBgr(
+                                linA[c + 0] * wA + linB[c + 0] * wB,
+                                linA[c + 1] * wA + linB[c + 1] * wB,
+                                linA[c + 2] * wA + linB[c + 2] * wB,
+                                colors);
+                        }
                     }
                 }
-            }
-            else
-            {
-                #pragma omp parallel for schedule(static)
-                for (int y = 0; y < outH; ++y)
+                else
                 {
-                    const size_t rowBase = static_cast<size_t>(y) * static_cast<size_t>(outW);
-                    for (int x = 0; x < outW; ++x)
+                    #pragma omp parallel for schedule(static)
+                    for (int sy = 0; sy < stripH; ++sy)
                     {
-                        const size_t idx = rowBase + static_cast<size_t>(x);
-                        const size_t c = idx * 3;
-                        outPixels[idx] = EncodeLinearBgr(linA[c + 0], linA[c + 1], linA[c + 2], colors);
+                        const size_t outRowBase = static_cast<size_t>(y0 + sy) * static_cast<size_t>(outW);
+                        const size_t linRowBase = static_cast<size_t>(sy) * static_cast<size_t>(outW);
+                        for (int x = 0; x < outW; ++x)
+                        {
+                            const size_t c = (linRowBase + static_cast<size_t>(x)) * 3;
+                            outPixels[outRowBase + static_cast<size_t>(x)] = EncodeLinearBgr(
+                                linA[c + 0], linA[c + 1], linA[c + 2], colors);
+                        }
                     }
                 }
             }
@@ -584,14 +627,20 @@ namespace Mandelbrot
         }
         const int bw = innerRect.blendX1 - innerRect.blendX0;
         const int bh = innerRect.blendY1 - innerRect.blendY0;
-        if (bw <= 0 || bh <= 0) return;
+        if (bw <= 0 || bh <= 0 || outerKf.width <= 0 || outerKf.height <= 0 ||
+            outerPixels.size() < static_cast<size_t>(outerKf.width) * static_cast<size_t>(outerKf.height))
+        {
+            return;
+        }
 
+        const auto transform = ComputeCameraToKeyframe(innerKf, outerKf);
+        std::vector<FilterTaps1D> xTaps;
+        int minSrcX = 0, maxSrcX = 0;
+        BuildAxisTaps(innerRect.blendX0, bw, outerKf.width, innerKf.width, transform.offsetX, transform.rho, xTaps, minSrcX, maxSrcX);
+
+        std::vector<FilterTaps1D> yTapsScratch;
+        std::vector<float> horizScratch;
         std::vector<float> innerLin;
-        ResampleRectLinear(
-            innerPixels, innerKf, outerKf,
-            innerRect.blendX0, innerRect.blendY0, bw, bh,
-            innerLin, cancel);
-        if (cancel.load(std::memory_order_relaxed)) return;
 
         const auto& colors = detail::LinearSrgbTables::Instance();
         const int featherLeft = innerRect.x0 - innerRect.blendX0;
@@ -599,56 +648,72 @@ namespace Mandelbrot
         const int featherTop = innerRect.y0 - innerRect.blendY0;
         const int featherBottom = innerRect.blendY1 - innerRect.y1;
 
-        #pragma omp parallel for schedule(static)
-        for (int ly = 0; ly < bh; ++ly)
+        for (int ly0 = 0; ly0 < bh; ly0 += kResampleStripRows)
         {
-            const int y = innerRect.blendY0 + ly;
-            uint32_t* outRow = outerPixels.data() + static_cast<size_t>(y) * static_cast<size_t>(outerKf.width);
-            const float* linRow = innerLin.data() + static_cast<size_t>(ly) * static_cast<size_t>(bw) * 3;
+            if (cancel.load(std::memory_order_relaxed)) return;
+            const int stripH = std::min(kResampleStripRows, bh - ly0);
 
-            for (int lx = 0; lx < bw; ++lx)
+            ResampleStripLinear(
+                innerPixels, innerKf, outerKf,
+                transform, xTaps, bw, innerRect.blendY0 + ly0, stripH,
+                yTapsScratch, horizScratch, innerLin, cancel);
+            if (cancel.load(std::memory_order_relaxed) ||
+                innerLin.size() < static_cast<size_t>(bw) * static_cast<size_t>(stripH) * 3)
             {
-                const int x = innerRect.blendX0 + lx;
-                const float* in3 = linRow + static_cast<size_t>(lx) * 3;
+                return;
+            }
 
-                if (x >= innerRect.x0 && x < innerRect.x1 && y >= innerRect.y0 && y < innerRect.y1)
-                {
-                    outRow[x] = EncodeLinearBgr(in3[0], in3[1], in3[2], colors);
-                    continue;
-                }
+            #pragma omp parallel for schedule(static)
+            for (int sy = 0; sy < stripH; ++sy)
+            {
+                const int y = innerRect.blendY0 + ly0 + sy;
+                uint32_t* outRow = outerPixels.data() + static_cast<size_t>(y) * static_cast<size_t>(outerKf.width);
+                const float* linRow = innerLin.data() + static_cast<size_t>(sy) * static_cast<size_t>(bw) * 3;
 
-                // Compute smooth feather factor from 0 at blend edge to 1 at skip-rect edge.
-                float alpha = 1.0f;
-                if (featherLeft > 0 && x < innerRect.x0)
+                for (int lx = 0; lx < bw; ++lx)
                 {
-                    alpha = std::min(alpha, (static_cast<float>(x - innerRect.blendX0) + 0.5f) / static_cast<float>(featherLeft));
-                }
-                if (featherRight > 0 && x >= innerRect.x1)
-                {
-                    alpha = std::min(alpha, (static_cast<float>(innerRect.blendX1 - 1 - x) + 0.5f) / static_cast<float>(featherRight));
-                }
-                if (featherTop > 0 && y < innerRect.y0)
-                {
-                    alpha = std::min(alpha, (static_cast<float>(y - innerRect.blendY0) + 0.5f) / static_cast<float>(featherTop));
-                }
-                if (featherBottom > 0 && y >= innerRect.y1)
-                {
-                    alpha = std::min(alpha, (static_cast<float>(innerRect.blendY1 - 1 - y) + 0.5f) / static_cast<float>(featherBottom));
-                }
-                alpha = std::clamp(alpha, 0.0f, 1.0f);
-                const float s = alpha * alpha * (3.0f - 2.0f * alpha);
+                    const int x = innerRect.blendX0 + lx;
+                    const float* in3 = linRow + static_cast<size_t>(lx) * 3;
 
-                const uint32_t outerPx = outRow[x];
-                const float ob = colors.decode[outerPx & 255u];
-                const float og = colors.decode[(outerPx >> 8) & 255u];
-                const float or_ = colors.decode[(outerPx >> 16) & 255u];
-                const float invS = 1.0f - s;
+                    if (x >= innerRect.x0 && x < innerRect.x1 && y >= innerRect.y0 && y < innerRect.y1)
+                    {
+                        outRow[x] = EncodeLinearBgr(in3[0], in3[1], in3[2], colors);
+                        continue;
+                    }
 
-                outRow[x] = EncodeLinearBgr(
-                    ob * invS + in3[0] * s,
-                    og * invS + in3[1] * s,
-                    or_ * invS + in3[2] * s,
-                    colors);
+                    // Compute smooth feather factor from 0 at blend edge to 1 at skip-rect edge.
+                    float alpha = 1.0f;
+                    if (featherLeft > 0 && x < innerRect.x0)
+                    {
+                        alpha = std::min(alpha, (static_cast<float>(x - innerRect.blendX0) + 0.5f) / static_cast<float>(featherLeft));
+                    }
+                    if (featherRight > 0 && x >= innerRect.x1)
+                    {
+                        alpha = std::min(alpha, (static_cast<float>(innerRect.blendX1 - 1 - x) + 0.5f) / static_cast<float>(featherRight));
+                    }
+                    if (featherTop > 0 && y < innerRect.y0)
+                    {
+                        alpha = std::min(alpha, (static_cast<float>(y - innerRect.blendY0) + 0.5f) / static_cast<float>(featherTop));
+                    }
+                    if (featherBottom > 0 && y >= innerRect.y1)
+                    {
+                        alpha = std::min(alpha, (static_cast<float>(innerRect.blendY1 - 1 - y) + 0.5f) / static_cast<float>(featherBottom));
+                    }
+                    alpha = std::clamp(alpha, 0.0f, 1.0f);
+                    const float s = alpha * alpha * (3.0f - 2.0f * alpha);
+
+                    const uint32_t outerPx = outRow[x];
+                    const float ob = colors.decode[outerPx & 255u];
+                    const float og = colors.decode[(outerPx >> 8) & 255u];
+                    const float or_ = colors.decode[(outerPx >> 16) & 255u];
+                    const float invS = 1.0f - s;
+
+                    outRow[x] = EncodeLinearBgr(
+                        ob * invS + in3[0] * s,
+                        og * invS + in3[1] * s,
+                        or_ * invS + in3[2] * s,
+                        colors);
+                }
             }
         }
     }

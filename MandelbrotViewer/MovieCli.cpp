@@ -79,6 +79,22 @@ namespace Mandelbrot
 
 #ifdef _WIN32
         std::atomic<bool> g_consoleCancelRequested{ false };
+        std::atomic<HANDLE> g_cliCleanupDoneEvent{ nullptr };
+
+        HANDLE EnsureCliCleanupDoneEvent() noexcept
+        {
+            HANDLE existing = g_cliCleanupDoneEvent.load(std::memory_order_acquire);
+            if (existing != nullptr) return existing;
+            HANDLE created = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+            if (created == nullptr) return nullptr;
+            HANDLE expected = nullptr;
+            if (!g_cliCleanupDoneEvent.compare_exchange_strong(expected, created, std::memory_order_acq_rel))
+            {
+                CloseHandle(created);
+                return expected;
+            }
+            return created;
+        }
 
         BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) noexcept
         {
@@ -86,9 +102,21 @@ namespace Mandelbrot
             {
             case CTRL_C_EVENT:
             case CTRL_BREAK_EVENT:
-            case CTRL_CLOSE_EVENT:
-                g_consoleCancelRequested.store(true, std::memory_order_relaxed);
+                g_consoleCancelRequested.store(true, std::memory_order_release);
                 return TRUE;
+            case CTRL_CLOSE_EVENT:
+            {
+                g_consoleCancelRequested.store(true, std::memory_order_release);
+                // Returning immediately from CTRL_CLOSE_EVENT terminates the process before
+                // staging .tmp files are removed or terminal modes are restored; wait within
+                // Windows' ~5s hard-kill window for the main CLI thread to finish cleanup.
+                HANDLE doneEvent = g_cliCleanupDoneEvent.load(std::memory_order_acquire);
+                if (doneEvent != nullptr)
+                {
+                    WaitForSingleObject(doneEvent, 4500);
+                }
+                return TRUE;
+            }
             default:
                 return FALSE;
             }
@@ -744,16 +772,20 @@ namespace Mandelbrot
             return 1;
         }
 
-        g_consoleCancelRequested.store(false, std::memory_order_relaxed);
+        g_consoleCancelRequested.store(false, std::memory_order_release);
+        HANDLE cleanupDoneEvent = EnsureCliCleanupDoneEvent();
+        if (cleanupDoneEvent != nullptr) ResetEvent(cleanupDoneEvent);
         const BOOL handlerInstalled = SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
         struct CtrlHandlerGuard
         {
             BOOL installed;
+            HANDLE doneEvent;
             ~CtrlHandlerGuard() noexcept
             {
+                if (doneEvent != nullptr) SetEvent(doneEvent);
                 if (installed) SetConsoleCtrlHandler(ConsoleCtrlHandler, FALSE);
             }
-        } handlerGuard{ handlerInstalled };
+        } handlerGuard{ handlerInstalled, cleanupDoneEvent };
 
         if (parsed.action == CliAction::ConsoleAscii)
         {
