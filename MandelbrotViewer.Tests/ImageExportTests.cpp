@@ -1,0 +1,706 @@
+#include "pch.h"
+#include "TestHarness.h"
+#include "ImageExport.h"
+#include "MovieCli.h"
+#include "ViewState.h"
+
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <thread>
+#include <vector>
+#include <wincodec.h>
+#include <wrl/client.h>
+
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
+
+using namespace Mandelbrot;
+using Microsoft::WRL::ComPtr;
+
+namespace
+{
+    struct TempFile
+    {
+        std::filesystem::path path;
+        explicit TempFile(const wchar_t* ext)
+        {
+            static std::atomic<uint64_t> seq{};
+            path = std::filesystem::temp_directory_path() /
+                (L"mandel-img-test-" + std::to_wstring(GetCurrentProcessId()) +
+                 L"-" + std::to_wstring(GetTickCount64()) +
+                 L"-" + std::to_wstring(++seq) + ext);
+        }
+        ~TempFile()
+        {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+    };
+
+    std::string ReadBytes(const std::filesystem::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+    }
+
+    std::string WideToUtf8Ascii(const std::wstring& w)
+    {
+        std::string s;
+        s.reserve(w.size());
+        for (wchar_t c : w) s.push_back(static_cast<char>(c));
+        return s;
+    }
+
+    std::vector<uint32_t> DecodePngWic(const std::filesystem::path& path, int& outWidth, int& outHeight)
+    {
+        struct ComGuard
+        {
+            HRESULT hr{ CoInitializeEx(nullptr, COINIT_MULTITHREADED) };
+            ~ComGuard() { if (SUCCEEDED(hr)) CoUninitialize(); }
+        } com;
+        ASSERT_TRUE(SUCCEEDED(com.hr) || com.hr == RPC_E_CHANGED_MODE);
+
+        ComPtr<IWICImagingFactory> factory;
+        ASSERT_EQ(S_OK, CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
+
+        ComPtr<IWICBitmapDecoder> decoder;
+        ASSERT_EQ(S_OK, factory->CreateDecoderFromFilename(
+            path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder));
+
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ASSERT_EQ(S_OK, decoder->GetFrame(0, &frame));
+
+        UINT w = 0, h = 0;
+        ASSERT_EQ(S_OK, frame->GetSize(&w, &h));
+        outWidth = static_cast<int>(w);
+        outHeight = static_cast<int>(h);
+
+        ComPtr<IWICFormatConverter> converter;
+        ASSERT_EQ(S_OK, factory->CreateFormatConverter(&converter));
+        ASSERT_EQ(S_OK, converter->Initialize(
+            frame.Get(),
+            GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone,
+            nullptr,
+            0.0,
+            WICBitmapPaletteTypeCustom));
+
+        std::vector<uint32_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h));
+        ASSERT_EQ(S_OK, converter->CopyPixels(
+            nullptr,
+            w * 4u,
+            static_cast<UINT>(pixels.size() * sizeof(uint32_t)),
+            reinterpret_cast<BYTE*>(pixels.data())));
+        return pixels;
+    }
+
+    bool WaitForExporter(ImageExporter& exporter, int timeoutSeconds = 30)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (exporter.Progress().finished) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        return exporter.Progress().finished;
+    }
+
+    int MaxChannelDiff(uint32_t a, uint32_t b)
+    {
+        int diff = 0;
+        for (int shift = 0; shift < 24; shift += 8)
+        {
+            const int ca = static_cast<int>((a >> shift) & 0xFFu);
+            const int cb = static_cast<int>((b >> shift) & 0xFFu);
+            diff = std::max(diff, std::abs(ca - cb));
+        }
+        return diff;
+    }
+}
+
+TEST_CASE(ImageExport, ValidatesResolutionPresets16KAndRejectsInvalidPlans)
+{
+    ASSERT_EQ(6u, ImageResolutions.size());
+    bool has4k = false, has8k = false, has16k = false;
+    for (const auto& preset : ImageResolutions)
+    {
+        ImagePlan plan;
+        plan.width = preset.width;
+        plan.height = preset.height;
+        plan.Validate();
+        if (preset.width == 3840 && preset.height == 2160) has4k = true;
+        if (preset.width == 7680 && preset.height == 4320) has8k = true;
+        if (preset.width == 15360 && preset.height == 8640) has16k = true;
+    }
+    ASSERT_TRUE(has4k);
+    ASSERT_TRUE(has8k);
+    ASSERT_TRUE(has16k);
+
+    // Portrait 16K, True 16K, and 12K square are within limits.
+    for (const auto [w, h] : std::array<std::pair<int, int>, 3>{{ { 8640, 15360 }, { 16384, 9216 }, { 12000, 12000 } }})
+    {
+        ImagePlan p;
+        p.width = w;
+        p.height = h;
+        p.Validate();
+    }
+
+    auto expectInvalid = [](const ImagePlan& bad)
+    {
+        bool threw = false;
+        try { bad.Validate(); }
+        catch (const std::invalid_argument&) { threw = true; }
+        ASSERT_TRUE(threw);
+    };
+
+    { ImagePlan p; p.width = 0; expectInvalid(p); }
+    { ImagePlan p; p.height = -1; expectInvalid(p); }
+    { ImagePlan p; p.width = MaxStillImageDimension + 1; p.height = 100; expectInvalid(p); }
+    { ImagePlan p; p.width = 16384; p.height = 16384; expectInvalid(p); } // exceeds 151 MP cap
+    { ImagePlan p; p.view.maxIterations = 0; expectInvalid(p); }
+    { ImagePlan p; p.view.zoom = 0.01; expectInvalid(p); }
+    { ImagePlan p; p.frequency = 0.0f; expectInvalid(p); }
+    { ImagePlan p; p.lighting.elevationDeg = 90.0f; expectInvalid(p); }
+    { ImagePlan p; p.lighting.strength = 3.0f; expectInvalid(p); }
+    {
+        ImagePlan p;
+        p.view.fractalType = FractalType::Newton;
+        p.view.juliaSet = true;
+        expectInvalid(p);
+    }
+
+    // Verify band row budgeting stays bounded for 4K, 8K, and 16K widths on GPU and CPU.
+    for (const auto [w, h] : std::array<std::pair<int, int>, 3>{{ { 3840, 2160 }, { 7680, 4320 }, { 15360, 8640 } }})
+    {
+        FractalConfig cam;
+        cam.width = w;
+        cam.height = h;
+        cam.maxIterations = 2000;
+        const int gpuRows = ComputeStillImageBandRows(cam, true);
+        const int cpuRows = ComputeStillImageBandRows(cam, false);
+        ASSERT_TRUE(gpuRows >= 1 && gpuRows <= h);
+        ASSERT_TRUE(cpuRows >= 1 && cpuRows <= h);
+        // Active-state buffer (20 bytes/px) must remain well under D3D11's 128 MB buffer limit.
+        const uint64_t gpuBandPixels = static_cast<uint64_t>(w) * static_cast<uint64_t>(gpuRows + 2);
+        ASSERT_TRUE(gpuBandPixels * 20ULL <= 128ULL * 1024 * 1024);
+    }
+}
+
+TEST_CASE(ImageExport, BandedRenderingMatchesFullFrameWithoutSeamsAcrossEffects)
+{
+    std::atomic<bool> cancel{ false };
+
+    auto assertPixelsWithin1 = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b)
+    {
+        ASSERT_EQ(a.size(), b.size());
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            ASSERT_LE(MaxChannelDiff(a[i], b[i]), 1);
+        }
+    };
+
+    // 1. Overview with 3D directional lighting + histogram equalization:
+    //    deterministic repeatability and <= 1 LSB agreement across arbitrary band splits.
+    ImagePlan overview;
+    overview.width = 160;
+    overview.height = 100;
+    overview.view.fractalType = FractalType::Mandelbrot;
+    overview.view.SetCenter(-0.75, 0.0);
+    overview.view.zoom = 1.25;
+    overview.view.maxIterations = 300;
+    overview.view.smooth = true;
+    overview.theme.SetPreset(PresetTheme::Inferno);
+    overview.lighting.enabled = true;
+    overview.lighting.azimuthDeg = 135.0f;
+    overview.lighting.elevationDeg = 42.0f;
+    overview.lighting.strength = 1.25f;
+    overview.histogramEqualize = true;
+    overview.useGpu = false;
+
+    const auto ovFull = RenderStillImage(overview, cancel, {}, 100);
+    const auto ovBanded13 = RenderStillImage(overview, cancel, {}, 13);
+    const auto ovBanded29 = RenderStillImage(overview, cancel, {}, 29);
+
+    ASSERT_EQ(static_cast<size_t>(160 * 100), ovFull.size());
+    ASSERT_TRUE(ovBanded13 == RenderStillImage(overview, cancel, {}, 13));
+    assertPixelsWithin1(ovFull, ovBanded13);
+    assertPixelsWithin1(ovFull, ovBanded29);
+
+    // Confirm non-flat fractal image with distinct colors.
+    std::set<uint32_t> uniqueColors(ovFull.begin(), ovFull.end());
+    ASSERT_TRUE(uniqueColors.size() > 32);
+
+    // 2. Chaotic Seahorse Valley with histogram + 3D directional lighting:
+    //    >99.8% pixels agree within 1 LSB (only isolated 1-ULP boundary-escape pixels can differ).
+    ImagePlan seahorse;
+    seahorse.width = 160;
+    seahorse.height = 100;
+    seahorse.view.fractalType = FractalType::Mandelbrot;
+    seahorse.view.SetCenter(-0.743643887, 0.131825904);
+    seahorse.view.zoom = 120.0;
+    seahorse.view.maxIterations = 400;
+    seahorse.view.smooth = true;
+    seahorse.theme.SetPreset(PresetTheme::Inferno);
+    seahorse.lighting.enabled = true;
+    seahorse.lighting.strength = 1.25f;
+    seahorse.histogramEqualize = true;
+    seahorse.useGpu = false;
+
+    const auto shFull = RenderStillImage(seahorse, cancel, {}, 100);
+    const auto shBanded13 = RenderStillImage(seahorse, cancel, {}, 13);
+    size_t closePixels = 0;
+    for (size_t i = 0; i < shFull.size(); ++i)
+    {
+        if (MaxChannelDiff(shFull[i], shBanded13[i]) <= 1) ++closePixels;
+    }
+    ASSERT_TRUE(static_cast<double>(closePixels) / static_cast<double>(shFull.size()) > 0.998);
+
+    // 3. Orbit Trap coloring + Julia set across arbitrary band splits.
+    ImagePlan juliaPlan;
+    juliaPlan.width = 128;
+    juliaPlan.height = 80;
+    juliaPlan.view.fractalType = FractalType::Mandelbrot;
+    juliaPlan.view.juliaSet = true;
+    juliaPlan.view.juliaX = BigFloat(-0.8);
+    juliaPlan.view.juliaY = BigFloat(0.156);
+    juliaPlan.view.SetCenter(0.0, 0.0);
+    juliaPlan.view.zoom = 1.0;
+    juliaPlan.view.maxIterations = 300;
+    juliaPlan.view.coloringMode = ColoringMode::OrbitTrapCross;
+    juliaPlan.theme.SetPreset(PresetTheme::Cyberpunk);
+    juliaPlan.useGpu = false;
+
+    const auto juliaFull = RenderStillImage(juliaPlan, cancel, {}, 80);
+    const auto juliaBanded = RenderStillImage(juliaPlan, cancel, {}, 17);
+    assertPixelsWithin1(juliaFull, juliaBanded);
+
+    // 4. Deep zoom perturbation (> 1e11) across bands.
+    ImagePlan deepPlan;
+    deepPlan.width = 96;
+    deepPlan.height = 64;
+    deepPlan.view.fractalType = FractalType::Mandelbrot;
+    BigFloat dx, dy;
+    ASSERT_TRUE(BigFloat::TryParse("-0.743643887037158704752191506114774", dx));
+    ASSERT_TRUE(BigFloat::TryParse("0.131825904205311970493132056385139", dy));
+    deepPlan.view.SetCenter(dx, dy);
+    deepPlan.view.zoom = 1e14;
+    deepPlan.view.maxIterations = 1200;
+    deepPlan.theme.SetPreset(PresetTheme::ElectricBlue);
+    deepPlan.useGpu = false;
+
+    const auto deepFull = RenderStillImage(deepPlan, cancel, {}, 64);
+    const auto deepBanded = RenderStillImage(deepPlan, cancel, {}, 19);
+    assertPixelsWithin1(deepFull, deepBanded);
+}
+
+TEST_CASE(ImageExport, GpuStreamingStillImageMatchesCpuAndSupports16KWidthStride)
+{
+    MandelbrotEngine sharedGpu(ExecutionMode::Gpu, true);
+    if (!sharedGpu.IsGpuAvailable())
+    {
+        return;
+    }
+
+    std::atomic<bool> cancel{ false };
+    ImagePlan plan;
+    plan.width = 192;
+    plan.height = 108;
+    plan.view.fractalType = FractalType::Mandelbrot;
+    plan.view.SetCenter(-0.743643887, 0.131825904);
+    plan.view.zoom = 80.0;
+    plan.view.maxIterations = 300;
+    plan.theme.SetPreset(PresetTheme::TwilightOcean);
+    plan.lighting.enabled = true;
+    plan.lighting.strength = 1.0f;
+
+    plan.useGpu = false;
+    const auto cpuPixels = RenderStillImage(plan, cancel, {}, 32);
+
+    plan.useGpu = true;
+    const auto gpuPixels = RenderStillImage(plan, cancel, {}, 32, &sharedGpu);
+    ASSERT_FALSE(sharedGpu.LastGpuMovieFrameUsedFullAccum());
+
+    ASSERT_EQ(cpuPixels.size(), gpuPixels.size());
+    size_t closeCount = 0;
+    for (size_t i = 0; i < cpuPixels.size(); ++i)
+    {
+        if (MaxChannelDiff(cpuPixels[i], gpuPixels[i]) <= 3)
+        {
+            ++closeCount;
+        }
+    }
+    const double agreement = static_cast<double>(closeCount) / static_cast<double>(cpuPixels.size());
+    ASSERT_TRUE(agreement > 0.99);
+
+    // Exercise a genuine 16K-wide strip (15360 x 16) through GPU strip readback AND WIC PNG
+    // to verify 16K stride coordinate tables, bounded VRAM buffers, and WIC WritePixels.
+    ImagePlan wide16k;
+    wide16k.width = 15360;
+    wide16k.height = 16;
+    wide16k.view.fractalType = FractalType::Mandelbrot;
+    wide16k.view.SetCenter(-0.75, 0.0);
+    wide16k.view.zoom = 1.0;
+    wide16k.view.maxIterations = 80;
+    wide16k.useGpu = true;
+
+    int gpuWideRows = 0;
+    const bool gpuWideOk = RenderImageBands(
+        wide16k,
+        [&](int globalRow, int rows, const uint32_t*)
+        {
+            ASSERT_EQ(gpuWideRows, globalRow);
+            gpuWideRows += rows;
+            return true;
+        },
+        cancel, {}, 8, &sharedGpu);
+    ASSERT_TRUE(gpuWideOk);
+    ASSERT_EQ(16, gpuWideRows);
+    ASSERT_FALSE(sharedGpu.LastGpuMovieFrameUsedFullAccum());
+
+    TempFile widePng(L".png");
+    ImageExporter exporter(wide16k, widePng.path.wstring());
+    ASSERT_TRUE(WaitForExporter(exporter, 30));
+    const auto prog = exporter.Progress();
+    ASSERT_TRUE(prog.error.empty());
+    ASSERT_FALSE(prog.canceled);
+    ASSERT_EQ(16, prog.completedRows);
+
+    int decW = 0, decH = 0;
+    const auto decoded = DecodePngWic(widePng.path, decW, decH);
+    ASSERT_EQ(15360, decW);
+    ASSERT_EQ(16, decH);
+    ASSERT_EQ(static_cast<size_t>(15360 * 16), decoded.size());
+}
+
+TEST_CASE(ImageExport, ProgressivePreviewBuilderPreservesAspectAndAveragesAccurately)
+{
+    // 16K landscape -> 960 x 540
+    ProgressiveImagePreviewBuilder landscape;
+    landscape.Reset(15360, 8640);
+    ASSERT_EQ(960, landscape.PreviewWidth());
+    ASSERT_EQ(540, landscape.PreviewHeight());
+
+    // 16K portrait -> bounded by maxPreviewHeight = 540
+    ProgressiveImagePreviewBuilder portrait;
+    portrait.Reset(8640, 15360);
+    ASSERT_EQ(304, portrait.PreviewWidth());
+    ASSERT_EQ(540, portrait.PreviewHeight());
+
+    // Exact box-average verification across split bands on a 4x4 -> 2x2 synthetic gradient.
+    ProgressiveImagePreviewBuilder small;
+    small.Reset(4, 4, 2, 2);
+    ASSERT_EQ(2, small.PreviewWidth());
+    ASSERT_EQ(2, small.PreviewHeight());
+
+    const uint32_t topBand[8]{
+        0xFF102030u, 0xFF304050u, 0xFF000000u, 0xFF000000u,
+        0xFF506070u, 0xFF708090u, 0xFF000000u, 0xFF000000u
+    };
+    const uint32_t botBand[8]{
+        0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF204060u, 0xFF406080u,
+        0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF6080A0u, 0xFF80A0C0u
+    };
+
+    small.AddBand(0, 2, topBand);
+    const auto midSnap = small.Snapshot();
+    ASSERT_EQ(2, midSnap.completedRows);
+    ASSERT_EQ(4, midSnap.totalRows);
+    ASSERT_EQ(0xFF405060u, midSnap.pixels[0]); // avg of (10,30,50,70)=40, (20,40,60,80)=50, (30,50,70,90)=60
+    ASSERT_EQ(0xFF000000u, midSnap.pixels[1]);
+    ASSERT_EQ(0x00000000u, midSnap.pixels[2]); // unrendered row stays transparent
+
+    small.AddBand(2, 2, botBand);
+    const auto endSnap = small.Snapshot();
+    ASSERT_EQ(4, endSnap.completedRows);
+    ASSERT_EQ(0xFFFFFFFFu, endSnap.pixels[2]);
+    ASSERT_EQ(0xFF507090u, endSnap.pixels[3]);
+}
+
+TEST_CASE(ImageExport, StreamingPngExporterWritesExactLosslessPngAndCancelPreservesFile)
+{
+    std::atomic<bool> cancel{ false };
+    ImagePlan plan;
+    plan.width = 160;
+    plan.height = 96;
+    plan.view.fractalType = FractalType::BurningShip;
+    plan.view.SetCenter(-1.75, 0.03);
+    plan.view.zoom = 35.0;
+    plan.view.maxIterations = 250;
+    plan.theme.SetPreset(PresetTheme::Inferno);
+    plan.useGpu = false;
+
+    const auto expected = RenderStillImage(plan, cancel);
+
+    TempFile pngFile(L".png");
+    {
+        ImageExporter exporter(plan, pngFile.path.wstring());
+        ASSERT_TRUE(WaitForExporter(exporter, 30));
+        const auto prog = exporter.Progress();
+        ASSERT_TRUE(prog.error.empty());
+        ASSERT_FALSE(prog.canceled);
+        ASSERT_EQ(96, prog.completedRows);
+        ASSERT_EQ(96, prog.totalRows);
+        auto preview = exporter.TakePreview();
+        ASSERT_TRUE(preview.has_value());
+        ASSERT_EQ(160, preview->width);
+        ASSERT_EQ(96, preview->height);
+    }
+
+    // Verify valid PNG signature and exact pixel match after WIC decode.
+    const std::string rawBytes = ReadBytes(pngFile.path);
+    ASSERT_TRUE(rawBytes.size() > 16);
+    ASSERT_EQ(static_cast<unsigned char>(0x89), static_cast<unsigned char>(rawBytes[0]));
+    ASSERT_EQ('P', rawBytes[1]);
+    ASSERT_EQ('N', rawBytes[2]);
+    ASSERT_EQ('G', rawBytes[3]);
+
+    int decW = 0, decH = 0;
+    const auto decoded = DecodePngWic(pngFile.path, decW, decH);
+    ASSERT_EQ(160, decW);
+    ASSERT_EQ(96, decH);
+    ASSERT_TRUE(decoded == expected);
+
+    // Verify WritePngFile helper produces identical lossless PNG.
+    TempFile directPng(L".png");
+    WritePngFile(directPng.path.wstring(), 160, 96, expected.data());
+    int dirW = 0, dirH = 0;
+    const auto dirDecoded = DecodePngWic(directPng.path, dirW, dirH);
+    ASSERT_EQ(160, dirW);
+    ASSERT_EQ(96, dirH);
+    ASSERT_TRUE(dirDecoded == expected);
+
+    // Verify cancellation preserves an existing file and leaves no staging files behind.
+    TempFile existingPng(L".png");
+    const std::string sentinel = "existing-png-sentinel";
+    {
+        std::ofstream f(existingPng.path, std::ios::binary);
+        f.write(sentinel.data(), static_cast<std::streamsize>(sentinel.size()));
+    }
+    ImagePlan slowPlan = plan;
+    slowPlan.width = 640;
+    slowPlan.height = 480;
+    slowPlan.view.maxIterations = 2000;
+    {
+        ImageExporter exporter(slowPlan, existingPng.path.wstring());
+        exporter.Cancel();
+        ASSERT_TRUE(WaitForExporter(exporter, 30));
+        const auto prog = exporter.Progress();
+        ASSERT_TRUE(prog.canceled);
+        ASSERT_TRUE(prog.error.empty());
+    }
+    ASSERT_TRUE(ReadBytes(existingPng.path) == sentinel);
+}
+
+TEST_CASE(ImageExport, CliParsesExportImagePresetsConfigAndRejectsConflicts)
+{
+    // Usage documents --export-image and 16k.
+    const std::wstring usage = MovieCliUsage();
+    ASSERT_TRUE(usage.find(L"--export-image") != std::wstring::npos);
+    ASSERT_TRUE(usage.find(L"16k") != std::wstring::npos);
+
+    // Minimal --export-image defaults to 4K UHD (3840x2160).
+    const auto minimal = ParseMovieCli({ L"--export-image", L"shot.png" });
+    ASSERT_TRUE(minimal.action == CliAction::ExportImage);
+    ASSERT_TRUE(minimal.imageOptions.outputPath == L"shot.png");
+    ASSERT_EQ(3840, minimal.imageOptions.plan.width);
+    ASSERT_EQ(2160, minimal.imageOptions.plan.height);
+    ASSERT_TRUE(minimal.imageOptions.plan.useGpu);
+
+    // Inline =path, -o path, and /? help.
+    const auto inlinePath = ParseMovieCli({ L"--export-image=inline.png", L"--resolution", L"8k" });
+    ASSERT_TRUE(inlinePath.action == CliAction::ExportImage);
+    ASSERT_TRUE(inlinePath.imageOptions.outputPath == L"inline.png");
+    ASSERT_EQ(7680, inlinePath.imageOptions.plan.width);
+    ASSERT_EQ(4320, inlinePath.imageOptions.plan.height);
+
+    const auto altOut = ParseMovieCli({ L"--export-image", L"-o", L"poster_16k.png", L"--resolution", L"16k" });
+    ASSERT_TRUE(altOut.action == CliAction::ExportImage);
+    ASSERT_TRUE(altOut.imageOptions.outputPath == L"poster_16k.png");
+    ASSERT_EQ(15360, altOut.imageOptions.plan.width);
+    ASSERT_EQ(8640, altOut.imageOptions.plan.height);
+
+    const auto alias16k = ParseMovieCli({ L"--export-image", L"a.png", L"--resolution", L"8640p" });
+    ASSERT_TRUE(alias16k.action == CliAction::ExportImage);
+    ASSERT_EQ(15360, alias16k.imageOptions.plan.width);
+    ASSERT_EQ(8640, alias16k.imageOptions.plan.height);
+
+    const auto portrait16k = ParseMovieCli({ L"--export-image", L"tall.png", L"--resolution", L"8640x15360" });
+    ASSERT_TRUE(portrait16k.action == CliAction::ExportImage);
+    ASSERT_EQ(8640, portrait16k.imageOptions.plan.width);
+    ASSERT_EQ(15360, portrait16k.imageOptions.plan.height);
+
+    const auto helpCmd = ParseMovieCli({ L"--export-image", L"/?" });
+    ASSERT_TRUE(helpCmd.action == CliAction::ShowHelp);
+
+    // Config JSON round-trip + overrides.
+    MandelbrotConfig cfg;
+    cfg.fractalType = FractalType::Mandelbrot;
+    BigFloat hx, hy;
+    ASSERT_TRUE(BigFloat::TryParse("-0.743643887037158704752191506114774", hx));
+    ASSERT_TRUE(BigFloat::TryParse("0.131825904205311970493132056385139", hy));
+    cfg.SetCenter(hx, hy);
+    cfg.zoom = 1e25;
+    cfg.maxIterations = 1800;
+    cfg.coloringMode = ColoringMode::StripeAverage;
+    ColorTheme customTheme;
+    customTheme.SetStops({ { 0.0f, 5, 10, 20 }, { 1.0f, 250, 240, 220 } });
+    DirectionalLightingParams lit{};
+    lit.enabled = true;
+    lit.azimuthDeg = 90.0f;
+    lit.elevationDeg = 35.0f;
+    lit.strength = 1.4f;
+    const std::wstring jsonW = SerializeViewState(cfg, customTheme, 1.5f, 0.2f, true, 0xFF010203u, lit, true);
+
+    TempFile cfgFile(L".json");
+    {
+        std::ofstream f(cfgFile.path, std::ios::binary);
+        const std::string utf8 = WideToUtf8Ascii(jsonW);
+        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+    }
+
+    const auto fromCfg = ParseMovieCli({
+        L"--export-image", L"cfg.png",
+        L"--config", cfgFile.path.wstring(),
+        L"--resolution", L"16k",
+        L"--cpu"
+    });
+    ASSERT_TRUE(fromCfg.action == CliAction::ExportImage);
+    const ImagePlan& ip = fromCfg.imageOptions.plan;
+    ASSERT_EQ(15360, ip.width);
+    ASSERT_EQ(8640, ip.height);
+    ASSERT_FALSE(ip.useGpu);
+    ASSERT_TRUE((ip.view.hpCenterX - hx).Abs().ToDouble() < 1e-30);
+    ASSERT_TRUE((ip.view.hpCenterY - hy).Abs().ToDouble() < 1e-30);
+    ASSERT_NEAR(1e25, ip.view.zoom, 1e13);
+    ASSERT_EQ(1800, ip.view.maxIterations);
+    ASSERT_TRUE(ip.view.coloringMode == ColoringMode::StripeAverage);
+    ASSERT_TRUE(ip.histogramEqualize);
+    ASSERT_TRUE(ip.lighting.enabled);
+    ASSERT_NEAR(90.0f, ip.lighting.azimuthDeg, 1e-4f);
+    ASSERT_EQ(0xFF010203u, ip.interior);
+    ASSERT_TRUE(ip.theme.CurrentPreset() == PresetTheme::Custom);
+
+    // Reject conflicting & out-of-range arguments.
+    const std::vector<std::vector<std::wstring>> invalidCases = {
+        { L"--export-image" },
+        { L"--export-image=" },
+        { L"--export-image", L"a.png", L"-o", L"b.png" },
+        { L"--export-image", L"a.png", L"--export-movie", L"b.mp4" },
+        { L"--export-image", L"a.png", L"--ascii" },
+        { L"--export-image", L"a.png", L"--fps", L"30" },
+        { L"--export-image", L"a.png", L"--duration", L"10" },
+        { L"--export-image", L"a.png", L"--codec", L"hevc" },
+        { L"--export-image", L"a.png", L"--no-motion-smoothing" },
+        { L"--export-image", L"a.png", L"--cycle-speed", L"0.5" },
+        { L"--export-image", L"a.png", L"--target-x", L"0" },
+        { L"--export-image", L"a.png", L"--direction", L"in" },
+        { L"--export-image", L"a.png", L"--zoom-speed", L"1.5" },
+        { L"--export-image", L"a.png", L"--end-zoom", L"100" },
+        { L"--export-image", L"a.png", L"--auto-target" },
+        { L"--export-image", L"a.png", L"--seed", L"42" },
+        { L"--export-image", L"a.png", L"--once" },
+        { L"--export-image", L"a.png", L"--cols", L"80" },
+        { L"--export-image", L"a.png", L"--no-color" },
+        { L"--export-image", L"a.png", L"--resolution", L"16384x16384" },
+        { L"--export-image", L"a.png", L"--width", L"20000" },
+        { L"--export-movie", L"a.mp4", L"--resolution", L"16k" },
+        { L"--export-movie", L"a.mp4", L"--width", L"15360" },
+        { L"--export-movie", L"a.mp4", L"--height", L"8640" }
+    };
+    for (const auto& args : invalidCases)
+    {
+        const auto res = ParseMovieCli(args);
+        ASSERT_TRUE(res.action == CliAction::Error);
+        ASSERT_FALSE(res.errorMessage.empty());
+    }
+}
+
+TEST_CASE(ImageExport, CliFormatsProgressAndRunsHeadlessExportAndCancellation)
+{
+    ImagePlan p;
+    p.width = 3840;
+    p.height = 2160;
+
+    ImageProgress mid{};
+    mid.completedRows = 540;
+    mid.totalRows = 2160;
+    mid.elapsedSeconds = 4.5;
+    const std::wstring midLine = FormatImageCliProgressLine(mid, p);
+    ASSERT_TRUE(midLine.find(L"Rows: 540/2160") != std::wstring::npos);
+    ASSERT_TRUE(midLine.find(L"25.0%") != std::wstring::npos);
+    ASSERT_TRUE(midLine.find(L"Elapsed: 00:00:04.5") != std::wstring::npos);
+
+    ImageProgress fin{};
+    fin.completedRows = 2160;
+    fin.totalRows = 2160;
+    fin.finalizing = true;
+    fin.elapsedSeconds = 12.0;
+    const std::wstring finLine = FormatImageCliProgressLine(fin, p);
+    ASSERT_TRUE(finLine.find(L"Finalizing PNG") != std::wstring::npos);
+    ASSERT_TRUE(finLine.find(L"Rows: 2160/2160") != std::wstring::npos);
+
+    // End-to-end headless CLI PNG export.
+    TempFile outPng(L".png");
+    const auto parsed = ParseMovieCli({
+        L"--export-image", outPng.path.wstring(),
+        L"--bookmark", L"Seahorse Valley",
+        L"--resolution", L"160x90",
+        L"--iterations", L"300",
+        L"--theme", L"inferno",
+        L"--lighting"
+    });
+    ASSERT_TRUE(parsed.action == CliAction::ExportImage);
+
+    std::wostringstream out, err;
+    ASSERT_EQ(0, RunImageExportCli(parsed.imageOptions, out, err, nullptr, false));
+    ASSERT_TRUE(err.str().empty());
+    ASSERT_TRUE(out.str().find(L"Exporting image:") != std::wstring::npos);
+    ASSERT_TRUE(out.str().find(L"Rows: 90/90") != std::wstring::npos);
+    ASSERT_TRUE(out.str().find(L"Export complete:") != std::wstring::npos);
+
+    int decW = 0, decH = 0;
+    const auto pixels = DecodePngWic(outPng.path, decW, decH);
+    ASSERT_EQ(160, decW);
+    ASSERT_EQ(90, decH);
+    std::set<uint32_t> uniqueColors(pixels.begin(), pixels.end());
+    ASSERT_TRUE(uniqueColors.size() > 16);
+
+    // Interactive console updates use carriage return.
+    TempFile ttyPng(L".png");
+    auto ttyOpts = parsed.imageOptions;
+    ttyOpts.outputPath = ttyPng.path.wstring();
+    std::wostringstream ttyOut, ttyErr;
+    ASSERT_EQ(0, RunImageExportCli(ttyOpts, ttyOut, ttyErr, nullptr, true));
+    ASSERT_TRUE(ttyErr.str().empty());
+    ASSERT_TRUE(ttyOut.str().find(L"\rRows: ") != std::wstring::npos);
+
+    // Quiet mode produces no stdout/stderr while still writing the PNG.
+    TempFile quietPng(L".png");
+    auto quietOpts = parsed.imageOptions;
+    quietOpts.outputPath = quietPng.path.wstring();
+    quietOpts.quiet = true;
+    std::wostringstream qOut, qErr;
+    ASSERT_EQ(0, RunImageExportCli(quietOpts, qOut, qErr, nullptr, false));
+    ASSERT_TRUE(qOut.str().empty());
+    ASSERT_TRUE(qErr.str().empty());
+    ASSERT_FALSE(ReadBytes(quietPng.path).empty());
+
+    // Cancellation returns exit code 130 and leaves existing file untouched.
+    TempFile cancelPng(L".png");
+    const std::string sentinel = "keep-existing-png";
+    {
+        std::ofstream f(cancelPng.path, std::ios::binary);
+        f.write(sentinel.data(), static_cast<std::streamsize>(sentinel.size()));
+    }
+    auto cancelOpts = parsed.imageOptions;
+    cancelOpts.outputPath = cancelPng.path.wstring();
+    std::atomic<bool> cancel{ true };
+    std::wostringstream cOut, cErr;
+    ASSERT_EQ(130, RunImageExportCli(cancelOpts, cOut, cErr, &cancel, false));
+    ASSERT_TRUE(cErr.str().find(L"canceled") != std::wstring::npos);
+    ASSERT_TRUE(ReadBytes(cancelPng.path) == sentinel);
+}

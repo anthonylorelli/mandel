@@ -347,6 +347,8 @@ namespace winrt::MandelbrotViewer::implementation
             self->m_renderingRevoker.revoke();
             if (self->m_movieProgressTimer) self->m_movieProgressTimer.Stop();
             if (self->m_movieExporter) self->m_movieExporter->Stop();
+            if (self->m_imageProgressTimer) self->m_imageProgressTimer.Stop();
+            if (self->m_imageExporter) self->m_imageExporter->Stop();
             self->StopJuliaTravel(false);
             self->m_isZoomAnimating = false;
             self->m_isDragging = false;
@@ -363,6 +365,8 @@ namespace winrt::MandelbrotViewer::implementation
     MainWindow::~MainWindow()
     {
         m_renderingRevoker.revoke();
+        if (m_movieExporter) m_movieExporter->Stop();
+        if (m_imageExporter) m_imageExporter->Stop();
         if (m_renderer) m_renderer->Stop();
         if (m_juliaRenderer) m_juliaRenderer->Stop();
         StopShaderWarmup(true);
@@ -547,7 +551,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::RenderFractal(bool continueAnimation)
     {
-        if (m_isClosed || m_movieExporter || !m_renderer || m_currentPixelWidth <= 0 || m_currentPixelHeight <= 0) return;
+        if (m_isClosed || IsBlockingExportActive() || !m_renderer || m_currentPixelWidth <= 0 || m_currentPixelHeight <= 0) return;
         if (!continueAnimation)
         {
             m_stagedFrame.hasFrame = false;

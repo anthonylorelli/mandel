@@ -7,6 +7,7 @@
 #include "BackgroundRenderer.h"
 #include "FramePresentation.h"
 #include "JuliaTour.h"
+#include "ImageExport.h"
 #include "MovieExport.h"
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <atomic>
@@ -142,11 +143,23 @@ namespace winrt::MandelbrotViewer::implementation
             winrt::Microsoft::UI::Xaml::Controls::TextBlock const& statusTarget,
             wchar_t const* successMessage);
 
+        bool IsBlockingExportActive() const noexcept { return m_movieExporter != nullptr || m_imageExporter != nullptr; }
+        bool IsExportDialogOpen() const noexcept { return m_movieSetup || m_imageExporting; }
+        void UpdateExportButtonsEnabled();
+
         void UpdateMovieProgress();
+        void UpdateImageProgress();
+        void HandleImageCancelClick();
         std::unique_ptr<Mandelbrot::MovieExporter> m_movieExporter;
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_movieProgressTimer{nullptr};
         bool m_movieSetup{};
         int m_movieFps{30};
+        std::unique_ptr<Mandelbrot::ImageExporter> m_imageExporter;
+        winrt::Microsoft::UI::Xaml::DispatcherTimer m_imageProgressTimer{nullptr};
+        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_imagePreviewBitmap{nullptr};
+        int m_imageExportWidth{0};
+        int m_imageExportHeight{0};
+        bool m_imageExportJulia{false};
         void InitializeControls();
         void PopulateBookmarks();
         void RenderFractal(bool continueAnimation = false);
