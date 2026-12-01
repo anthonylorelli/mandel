@@ -129,6 +129,7 @@ namespace Mandelbrot
             if (key == "1440p") { outWidth = 2560; outHeight = 1440; return true; }
             if (key == "4k" || key == "2160p" || key == "4kuhd") { outWidth = 3840; outHeight = 2160; return true; }
             if (key == "8k" || key == "4320p" || key == "8kuhd") { outWidth = 7680; outHeight = 4320; return true; }
+            if (key == "16k" || key == "8640p" || key == "16kuhd") { outWidth = 15360; outHeight = 8640; return true; }
 
             std::string ascii;
             if (!detail::TryWideToAscii(text, ascii)) return false;
@@ -146,7 +147,7 @@ namespace Mandelbrot
             {
                 return false;
             }
-            if (w < 1 || h < 1 || w > 7680 || h > 4320) return false;
+            if (w < 1 || h < 1 || w > MaxStillImageDimension || h > MaxStillImageDimension) return false;
             outWidth = w;
             outHeight = h;
             return true;
@@ -205,6 +206,7 @@ namespace Mandelbrot
         };
 
         bool exportRequested = false;
+        bool exportImageRequested = false;
         bool asciiRequested = false;
         std::wstring outputPath;
         std::optional<std::wstring> configPath;
@@ -314,6 +316,21 @@ namespace Mandelbrot
                     if (inlineValue.has_value())
                     {
                         if (inlineValue->empty()) return fail(L"Missing output file path for --export-movie.");
+                        if (!outputPath.empty()) return fail(L"Output path specified more than once.");
+                        outputPath.assign(*inlineValue);
+                    }
+                    else if (i + 1 < args.size() && !args[i + 1].empty() && args[i + 1][0] != L'-' && args[i + 1] != L"/?")
+                    {
+                        if (!outputPath.empty()) return fail(L"Output path specified more than once.");
+                        outputPath = args[++i];
+                    }
+                }
+                else if (flagView == L"--export-image")
+                {
+                    exportImageRequested = true;
+                    if (inlineValue.has_value())
+                    {
+                        if (inlineValue->empty()) return fail(L"Missing output file path for --export-image.");
                         if (!outputPath.empty()) return fail(L"Output path specified more than once.");
                         outputPath.assign(*inlineValue);
                     }
@@ -435,7 +452,7 @@ namespace Mandelbrot
                     int w = 0, h = 0;
                     const auto val = takeValue("--resolution");
                     if (!TryParseResolution(val, w, h))
-                        return fail(L"Invalid --resolution (use 720p, 1080p, 1440p, 4k, 8k, or WxH up to 7680x4320): " + std::wstring(val));
+                        return fail(L"Invalid --resolution (use 720p, 1080p, 1440p, 4k, 8k, 16k, or WxH up to 16384): " + std::wstring(val));
                     resWidth = w;
                     resHeight = h;
                 }
@@ -443,16 +460,16 @@ namespace Mandelbrot
                 {
                     int w = 0;
                     const auto val = takeValue("--width");
-                    if (!TryParseInt(val, w) || w < 1 || w > 7680)
-                        return fail(L"Invalid --width (expected 1..7680): " + std::wstring(val));
+                    if (!TryParseInt(val, w) || w < 1 || w > MaxStillImageDimension)
+                        return fail(L"Invalid --width (expected 1..16384): " + std::wstring(val));
                     overrideWidth = w;
                 }
                 else if (flagView == L"--height")
                 {
                     int h = 0;
                     const auto val = takeValue("--height");
-                    if (!TryParseInt(val, h) || h < 1 || h > 4320)
-                        return fail(L"Invalid --height (expected 1..4320): " + std::wstring(val));
+                    if (!TryParseInt(val, h) || h < 1 || h > MaxStillImageDimension)
+                        return fail(L"Invalid --height (expected 1..16384): " + std::wstring(val));
                     overrideHeight = h;
                 }
                 else if (flagView == L"--fps")
@@ -785,19 +802,30 @@ namespace Mandelbrot
             return fail(detail::Utf8ToWide(e.what()));
         }
 
-        if (exportRequested && asciiRequested)
+        const int modeCount =
+            (exportRequested ? 1 : 0) +
+            (exportImageRequested ? 1 : 0) +
+            (asciiRequested ? 1 : 0);
+        if (modeCount > 1)
         {
-            return fail(L"Cannot combine --ascii with --export-movie.");
+            return fail(L"Cannot combine --export-movie, --export-image, and --ascii.");
         }
-        if (!exportRequested && !asciiRequested)
+        if (modeCount == 0)
         {
-            return fail(L"CLI options require --export-movie <output.mp4> or --ascii.");
+            return fail(L"CLI options require --export-movie <output.mp4>, --export-image <output.png>, or --ascii.");
         }
 
         const bool hasAsciiOnlyFlag =
             asciiAutoZoom.has_value() || asciiOnce || asciiFrames.has_value() ||
             asciiCols.has_value() || asciiRows.has_value() || asciiCharAspect.has_value() ||
             asciiCharsetPreset.has_value() || asciiColorMode.has_value() || asciiHud.has_value();
+
+        const bool hasMovieOrMotionFlag =
+            fps.has_value() || duration.has_value() || codec.has_value() ||
+            motionSmoothing.has_value() || cycleSpeed.has_value() ||
+            targetX.has_value() || targetY.has_value() ||
+            zoomInDirection.has_value() || zoomSpeed.has_value() || endZoom.has_value() ||
+            autoTarget.has_value() || seed.has_value();
 
         if (exportRequested)
         {
@@ -808,6 +836,12 @@ namespace Mandelbrot
             if (outputPath.empty())
             {
                 return fail(L"Missing output file path for --export-movie.");
+            }
+            const int movieW = overrideWidth.value_or(resWidth.value_or(1920));
+            const int movieH = overrideHeight.value_or(resHeight.value_or(1080));
+            if (movieW < 1 || movieW > 7680 || movieH < 1 || movieH > 4320)
+            {
+                return fail(L"Invalid resolution for --export-movie (max 7680x4320 / 8k; use --export-image for up to 16k).");
             }
             if (fps && std::find(MovieFrameRates.begin(), MovieFrameRates.end(), *fps) == MovieFrameRates.end())
             {
@@ -822,12 +856,35 @@ namespace Mandelbrot
                 return fail(L"Cannot combine --auto-target with explicit --target-x or --target-y.");
             }
         }
+        else if (exportImageRequested)
+        {
+            if (hasAsciiOnlyFlag)
+            {
+                return fail(L"Console ASCII options cannot be combined with --export-image.");
+            }
+            if (hasMovieOrMotionFlag)
+            {
+                return fail(L"Movie and zoom-motion options (--fps, --duration, --codec, --motion-smoothing, --cycle-speed, --target-x/y, --direction, --zoom-speed, --end-zoom, --auto-target, --seed) cannot be combined with --export-image.");
+            }
+            if (outputPath.empty())
+            {
+                return fail(L"Missing output file path for --export-image.");
+            }
+            const int imgW = overrideWidth.value_or(resWidth.value_or(DefaultStillImageWidth));
+            const int imgH = overrideHeight.value_or(resHeight.value_or(DefaultStillImageHeight));
+            if (imgW < 1 || imgW > MaxStillImageDimension ||
+                imgH < 1 || imgH > MaxStillImageDimension ||
+                static_cast<uint64_t>(imgW) * static_cast<uint64_t>(imgH) > MaxStillImagePixels)
+            {
+                return fail(L"Invalid resolution for --export-image (max 16384 per side and 151 MP, e.g. 15360x8640 for 16k).");
+            }
+        }
         else
         {
             if (!outputPath.empty() || resWidth.has_value() || resHeight.has_value() ||
                 codec.has_value() || motionSmoothing.has_value() || cycleSpeed.has_value())
             {
-                return fail(L"Movie-only options (--output, --resolution, --codec, --motion-smoothing, --cycle-speed) cannot be combined with --ascii.");
+                return fail(L"Export-only options (--output, --resolution, --codec, --motion-smoothing, --cycle-speed) cannot be combined with --ascii.");
             }
             if (overrideWidth && (*overrideWidth < MinConsoleCols || *overrideWidth > MaxConsoleCols))
             {
@@ -895,6 +952,13 @@ namespace Mandelbrot
                 }
                 if (overrideWidth) plan.width = *overrideWidth;
                 if (overrideHeight) plan.height = *overrideHeight;
+                plan.start.width = plan.width;
+                plan.start.height = plan.height;
+            }
+            else if (exportImageRequested)
+            {
+                plan.width = overrideWidth.value_or(resWidth.value_or(DefaultStillImageWidth));
+                plan.height = overrideHeight.value_or(resHeight.value_or(DefaultStillImageHeight));
                 plan.start.width = plan.width;
                 plan.start.height = plan.height;
             }
@@ -1026,6 +1090,29 @@ namespace Mandelbrot
             {
                 plan.start.maxIterations = RecommendMaxIterations(
                     plan.start.zoom, plan.start.fractalType, plan.baseIterations);
+            }
+
+            if (exportImageRequested)
+            {
+                ImagePlan imagePlan;
+                imagePlan.view = plan.start;
+                imagePlan.width = plan.width;
+                imagePlan.height = plan.height;
+                imagePlan.theme = plan.theme;
+                imagePlan.frequency = plan.frequency;
+                imagePlan.phase = plan.phase;
+                imagePlan.invert = plan.invert;
+                imagePlan.useGpu = plan.useGpu;
+                imagePlan.interior = plan.interior;
+                imagePlan.lighting = plan.lighting;
+                imagePlan.histogramEqualize = plan.histogramEqualize;
+                imagePlan.Validate();
+
+                result.action = CliAction::ExportImage;
+                result.imageOptions.plan = std::move(imagePlan);
+                result.imageOptions.outputPath = std::move(outputPath);
+                result.imageOptions.quiet = quiet;
+                return result;
             }
 
             if (asciiRequested)

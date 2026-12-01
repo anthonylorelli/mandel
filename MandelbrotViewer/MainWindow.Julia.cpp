@@ -159,7 +159,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::StartJuliaTravel()
     {
-        if (!m_juliaVisible || !m_juliaSized || m_isClosed || m_movieExporter || m_movieSetup || !m_juliaRenderer)
+        if (!m_juliaVisible || !m_juliaSized || m_isClosed || IsBlockingExportActive() || IsExportDialogOpen() || !m_juliaRenderer)
         {
             UpdateJuliaTravelControls();
             return;
@@ -310,7 +310,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::RenderJulia(bool continueTravel)
     {
-        if (!m_juliaVisible || m_isClosed || m_movieExporter || !m_juliaRenderer || !m_juliaSized) return;
+        if (!m_juliaVisible || m_isClosed || IsBlockingExportActive() || !m_juliaRenderer || !m_juliaSized) return;
         m_juliaConfig.maxIterations = m_autoScaleIterations
             ? Mandelbrot::MandelbrotEngine::RecommendMaxIterations(m_juliaConfig.zoom, m_juliaConfig.fractalType, m_baseIterations)
             : m_config.maxIterations;

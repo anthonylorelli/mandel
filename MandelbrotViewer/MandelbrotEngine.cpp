@@ -376,10 +376,10 @@ namespace Mandelbrot
             outElapsedMs);
     }
 
-    bool MandelbrotEngine::BeginGpuMovieFrame(int width, int height, bool enableShutterBlur)
+    bool MandelbrotEngine::BeginGpuMovieFrame(int width, int height, bool enableShutterBlur, bool allowFullFrameAccum)
     {
         return m_executionMode == ExecutionMode::Gpu &&
-            EnsureGpuSolver().BeginMovieFrame(width, height, enableShutterBlur);
+            EnsureGpuSolver().BeginMovieFrame(width, height, enableShutterBlur, allowFullFrameAccum);
     }
 
     bool MandelbrotEngine::RenderGpuMovieBand(

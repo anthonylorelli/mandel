@@ -84,15 +84,21 @@ A high-performance Windows desktop application built with native **C++/WinRT** a
   - Movie frames use a fixed full-resolution sampling grid, linear-light supersampling, an optional short motion-blur shutter, a fixed iteration budget and palette, and camera coordinates evaluated directly from footage time. Band rendering keeps working memory bounded at 8K. These settings minimize sampling changes and accumulated camera error between frames.
   - On ARM64, full-resolution Mandelbrot calculations below the deep-zoom threshold (1e11) automatically use double-precision NEON SIMD alongside row parallelism. Eligible deep Mandelbrot views use guarded bivariate linear approximation (BLA) to skip blocks of iterations. It requires a useful initial skip, restarts sensitive trajectories with ordinary iteration, and keeps the same sampling and palette. Julia sets and other formulas retain their existing solvers; the scalar engine mode remains an unaccelerated reference.
   - Movies use high-quality 4:2:2 Photo-JPEG in an MP4 container, with explicit full-range color information, the HD color matrix, and 64-bit sample offsets for large files. Playback geometry and colors are checked through the Windows Media playback engine at resolutions through 8K. Movies can be substantially larger than interframe-compressed files. Output is staged and replaces the chosen destination only when the complete movie has been finalized; cancellation removes the staging file. AVI movies exported by earlier builds must be exported again to correct playback corruption.
-  - **Export Viewport Image**: Saves current view directly to a PNG file using Windows Imaging Component (`BitmapEncoder`).
+  - **Export Image (PNG)**: Save the current viewport instantaneously, or render full-quality 4× supersampled PNG stills at **720p, 1080p, 1440p, 4K UHD, 8K UHD, 16K UHD (15360 × 8640)**, or custom dimensions (up to 16384 per side, 151 MP) for both main and Julia views. High-resolution exports stream horizontal bands directly into Windows Imaging Component (`IWICBitmapFrameEncode::WritePixels`) with bounded memory, live progressive previews, atomic staging saves, and cancellation support.
   - **Copy Coordinates & Config**: Copies current fractal view parameters and theme as JSON to the clipboard.
 
-### 4. Command-Line Zoom Movie Export
-`MandelbrotViewer` can export zoom movies headlessly without opening the GUI window using `--export-movie <output.mp4>`. When invoked from PowerShell or `cmd.exe` without the `.exe` extension, Windows automatically runs the companion console launcher `MandelbrotViewer.com`, which waits synchronously for CLI output and exit codes without disturbing the terminal prompt (while launching `MandelbrotViewer.exe` directly for GUI mode without a console window flash):
+### 4. Command-Line Image & Zoom Movie Export
+`MandelbrotViewer` can export high-resolution PNG stills (`--export-image <output.png>`) or zoom movies (`--export-movie <output.mp4>`) headlessly without opening the GUI window. When invoked from PowerShell or `cmd.exe` without the `.exe` extension, Windows automatically runs the companion console launcher `MandelbrotViewer.com`, which waits synchronously for CLI output and exit codes without disturbing the terminal prompt (while launching `MandelbrotViewer.exe` directly for GUI mode without a console window flash):
 
 ```powershell
 # Show all available command-line options
 .\x64\Release\MandelbrotViewer --help
+
+# Export a 4K (default) or 8K/16K high-resolution PNG from a bookmark
+.\x64\Release\MandelbrotViewer --export-image seahorse_8k.png --bookmark "Seahorse Valley" --resolution 8k --theme inferno --lighting
+
+# Export a 16K UHD (15360x8640) poster from saved JSON coordinates & custom palette
+.\x64\Release\MandelbrotViewer --export-image poster_16k.png --config view.json --resolution 16k
 
 # Zoom from overview into Seahorse Valley (1080p, 30 fps, 15s)
 .\x64\Release\MandelbrotViewer --export-movie seahorse.mp4 --bookmark "Seahorse Valley" --start-zoom 1 --end-zoom 85000 --duration 15
@@ -105,10 +111,10 @@ A high-performance Windows desktop application built with native **C++/WinRT** a
 ```
 
 Supported flags include:
-- **Output & Video**: `--export-movie <path>` (or `-o`/`--output`), `--resolution <720p|1080p|1440p|4k|8k|WxH>`, `--width`, `--height`, `--fps <24|25|30|48|50|60>`, `--duration <1..3600>`, `--codec <h264|hevc>`, `--motion-smoothing` / `--no-motion-smoothing`, `-q` / `--quiet`.
+- **Output & Format**: `--export-image <path>` (PNG still, defaults to 4K), `--export-movie <path>` (MP4 zoom movie, defaults to 1080p), `-o` / `--output <path>`, `--resolution <720p|1080p|1440p|4k|8k|16k|WxH>` (up to 16384 per side / 151 MP for image, 7680×4320 for movie), `--width`, `--height`, `--fps <24|25|30|48|50|60>`, `--duration <1..3600>`, `--codec <h264|hevc>`, `--motion-smoothing` / `--no-motion-smoothing`, `--cycle-speed`, `-q` / `--quiet`.
 - **View & Coordinates**: `--config <file.json>`, `--fractal <name>`, `--bookmark <name>`, `--center-x`, `--center-y`, `--start-zoom` / `--zoom`, `--julia <x,y>`, `--julia-x`, `--julia-y`.
 - **Zoom Motion**: `--target-x`, `--target-y`, `--direction <in|out>`, `--zoom-speed <0.2..5.0>`, `--end-zoom`, `--auto-target` / `--no-auto-target`, `--seed <uint64>`.
-- **Rendering & Theme**: `--iterations`, `--auto-iterations` / `--no-auto-iterations`, `--smooth` / `--no-smooth`, `--gpu` / `--no-gpu` (`--cpu`), `--theme <name>`, `--frequency`, `--phase`, `--invert` / `--no-invert`, `--interior-color <#RRGGBB|#AARRGGBB|0xAARRGGBB>`.
+- **Rendering & Theme**: `--iterations`, `--auto-iterations` / `--no-auto-iterations`, `--smooth` / `--no-smooth`, `--coloring <escape-time|stripe|trap-point|trap-cross|trap-ring>`, `--gpu` / `--no-gpu` (`--cpu`), `--theme <name>`, `--frequency`, `--phase`, `--invert` / `--no-invert`, `--interior-color <#RRGGBB|#AARRGGBB|0xAARRGGBB>`, `--histogram` / `--no-histogram`, `--lighting` / `--no-lighting`, `--light-azimuth`, `--light-elevation`, `--light-strength`.
 
 ### 5. Console ASCII Mode (Live Terminal Renderer & Auto-Zoom)
 `MandelbrotViewer` can also render fractals directly in the terminal using ASCII characters (with automatic 24-bit ANSI TrueColor, 256-color, or pure monochrome ASCII) and live auto-zoom / auto-target exploration matching the GUI:
@@ -189,6 +195,7 @@ Or with options:
 - **Subpixel Sampling**: Exact sample positions across all formulas and deep zooms, deterministic refinement, flat-region skipping, interior coverage and Newton basin colors, and reduced camera-aligned color variation.
 - **Julia Views**: Quadratic orbits, the unit disk, deep parameter and critical-point precision, subpixel sampling, point selection and projection, viewport fitting, stale-parameter rejection, and complete shared state.
 - **Julia Tours**: Seeded continuous routes around Mandelbrot regions, exterior time allocation around both primary regions, rendered detail, bounded frame steps, critical-orbit escape and return checks, and safe handling of unsupported selections and long frame delays.
+- **High-Resolution Image Export**: 4K/8K/16K resolution preset and limit validation, zero-seam banded rendering across lighting/histogram/orbit traps/Julia/deep zooms, GPU strip readback including 16K width strides, progressive preview accumulation, lossless streaming WIC PNG encoding, cancellation preserving existing destinations, and `--export-image` CLI parsing and headless execution.
 - **Movie Export**: Exact and deep camera paths, fixed sampling and render-band agreement, 8K JPEG encoding, MP4 sample tables and timing, rendered playback geometry and colors through 8K, background progress and previews, and cancellation preserving an existing destination.
 - **Command-Line Movie Export**: Argument parsing, resolution/codec/theme/bookmark/Julia options, `SerializeViewState` JSON config loading with CLI overrides, invalid/conflicting flag rejection, Windows command-line quoting, and end-to-end headless movie export and cancellation.
 - **Console ASCII Mode**: CLI flag parsing and conflict validation, aspect-corrected ASCII/TrueColor/256-color rendering, deterministic seeded auto-zoom and auto-target retargeting, interactive key actions, live HUD formatting, snapshot/streaming output, and cancellation.

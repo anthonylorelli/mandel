@@ -93,7 +93,7 @@ namespace Mandelbrot
             std::vector<float>* outIterations,
             const std::atomic<bool>* cancelToken,
             double& outElapsedMs);
-        bool BeginGpuMovieFrame(int width, int height, bool enableShutterBlur = false);
+        bool BeginGpuMovieFrame(int width, int height, bool enableShutterBlur = false, bool allowFullFrameAccum = true);
         bool RenderGpuMovieBand(
             const FractalConfig& bandConfig,
             int topHalo,
