@@ -1981,5 +1981,44 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
     }
 }
 
+TEST_CASE(Gpu, AbortedMovieFrameDoesNotBlockInteractiveGpuRendering)
+{
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    if (!gpu.IsGpuAvailable()) return;
+
+    FractalConfig cfg;
+    cfg.width = 64;
+    cfg.height = 48;
+    cfg.SetCenter(-0.75, 0.0);
+    cfg.zoom = 1.5;
+    cfg.maxIterations = 128;
+
+    ColorTheme theme(PresetTheme::ElectricBlue);
+    std::vector<uint32_t> pixels;
+    std::vector<float> iters;
+    double elapsedMs = 0.0;
+
+    // 1. ScopedGpuMovieFrame exiting without Finish() (simulating mid-frame cancel/failure)
+    //    must clear movieFullFrameAccum so interactive GPU rendering succeeds immediately.
+    {
+        ScopedGpuMovieFrame guard(gpu, cfg.width, cfg.height, false, true);
+        ASSERT_TRUE(static_cast<bool>(guard));
+    }
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
+        pixels, &iters, nullptr, elapsedMs));
+    ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
+
+    // 2. FinishGpuMovieFrame called with null destination while full-frame accumulation is active
+    //    must return false AND still clear accumulation state.
+    ASSERT_TRUE(gpu.BeginGpuMovieFrame(cfg.width, cfg.height, false, true));
+    ASSERT_FALSE(gpu.FinishGpuMovieFrame(cfg.width, cfg.height, nullptr, nullptr));
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
+        pixels, &iters, nullptr, elapsedMs));
+    ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
+}
+
+
 
 

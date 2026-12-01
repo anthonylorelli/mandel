@@ -688,3 +688,37 @@ TEST_CASE(MovieCli, ConsoleLauncherBuildsSiblingExePathAndForwardsRawArguments)
     ASSERT_TRUE(BuildChildCommandLine(L"C:\\Program Files\\MandelbrotViewer.exe", L"--ascii --once")
         == L"\"C:\\Program Files\\MandelbrotViewer.exe\" --ascii --once");
 }
+
+TEST_CASE(MovieCli, JsonConfigRejectsOverflowAndRetainsSubDoubleUnderflow)
+{
+    for (const char* overflowJson : {
+        R"({"phaseOffset": 1e400})",
+        R"({"phaseOffset": -1e400})",
+        R"({"lightAzimuth": 1e999999999})",
+        R"({"phaseOffset": 0.000001e500})"
+    })
+    {
+        MoviePlan plan;
+        bool loadedIters = false;
+        bool threw = false;
+        try
+        {
+            ApplyViewStateJson(overflowJson, plan, loadedIters);
+        }
+        catch (const std::invalid_argument&)
+        {
+            threw = true;
+        }
+        ASSERT_TRUE(threw);
+    }
+
+    // Sub-double underflow (e.g., 1e-350) must remain accepted and retain BigFloat precision.
+    MoviePlan underflowPlan;
+    bool loadedUnderflowIters = false;
+    ApplyViewStateJson(R"({"centerX": 1e-350, "centerY": -1e-350})", underflowPlan, loadedUnderflowIters);
+    ASSERT_FALSE(underflowPlan.start.hpCenterX.IsZero());
+    ASSERT_FALSE(underflowPlan.start.hpCenterX.sign);
+    ASSERT_FALSE(underflowPlan.start.hpCenterY.IsZero());
+    ASSERT_TRUE(underflowPlan.start.hpCenterY.sign);
+}
+

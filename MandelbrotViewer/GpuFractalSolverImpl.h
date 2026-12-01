@@ -61,7 +61,7 @@ namespace Mandelbrot
         };
 
         std::mutex mutex;
-        bool available{ false };
+        std::atomic<bool> available{ false };
         bool usingSoftwareAdapter{ false };
         bool multiPassSubpixelsEnabled{ true };
         size_t multiPassSubpixelBatchLimit{ detail::kMaxMultiPassSubRays };

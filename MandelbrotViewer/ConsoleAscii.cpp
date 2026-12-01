@@ -218,12 +218,12 @@ namespace Mandelbrot
         class ScopedTerminalSession
         {
         public:
-            ScopedTerminalSession(std::ostream& out, bool interactive, bool realStdout) noexcept
+            ScopedTerminalSession(std::ostream& out, bool interactiveScreen, bool enableVtOutput, bool realStdout) noexcept
                 : m_out(out)
-                , m_interactive(interactive)
+                , m_interactive(interactiveScreen)
                 , m_realStdout(realStdout)
             {
-                if (!m_interactive) return;
+                if (!m_interactive && !enableVtOutput) return;
 
                 if (!m_realStdout)
                 {
@@ -239,7 +239,7 @@ namespace Mandelbrot
                     m_hasSavedOutMode = true;
                     DWORD newMode = m_savedOutMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
 #ifdef DISABLE_NEWLINE_AUTO_WRAP
-                    if (SetConsoleMode(m_hOut, newMode | DISABLE_NEWLINE_AUTO_WRAP))
+                    if (m_interactive && SetConsoleMode(m_hOut, newMode | DISABLE_NEWLINE_AUTO_WRAP))
                     {
                         m_vtEnabled = true;
                     }
@@ -251,20 +251,23 @@ namespace Mandelbrot
                     }
                 }
 
-                m_hIn = GetStdHandle(STD_INPUT_HANDLE);
-                if (m_hIn != nullptr && m_hIn != INVALID_HANDLE_VALUE && GetConsoleMode(m_hIn, &m_savedInMode))
+                if (m_interactive)
                 {
-                    m_hasSavedInMode = true;
-                    const DWORD newInMode = (m_savedInMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) |
-                        ENABLE_WINDOW_INPUT | ENABLE_PROCESSED_INPUT;
-                    SetConsoleMode(m_hIn, newInMode);
+                    m_hIn = GetStdHandle(STD_INPUT_HANDLE);
+                    if (m_hIn != nullptr && m_hIn != INVALID_HANDLE_VALUE && GetConsoleMode(m_hIn, &m_savedInMode))
+                    {
+                        m_hasSavedInMode = true;
+                        const DWORD newInMode = (m_savedInMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) |
+                            ENABLE_WINDOW_INPUT | ENABLE_PROCESSED_INPUT;
+                        SetConsoleMode(m_hIn, newInMode);
+                    }
                 }
 #else
                 if (isatty(STDOUT_FILENO))
                 {
                     m_vtEnabled = true;
                 }
-                if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &m_savedTermios) == 0)
+                if (m_interactive && isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &m_savedTermios) == 0)
                 {
                     m_hasSavedTermios = true;
                     termios raw = m_savedTermios;
@@ -275,7 +278,7 @@ namespace Mandelbrot
                 }
 #endif
 
-                if (m_vtEnabled)
+                if (m_interactive && m_vtEnabled)
                 {
                     m_out << "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H";
                     m_out.flush();
@@ -775,6 +778,8 @@ namespace Mandelbrot
             {
                 const size_t cellIdx = cellRowOffset + static_cast<size_t>(cx);
                 AsciiCellHistory filtered = currCells[cellIdx];
+                bool hasReprojectedPrev = false;
+                size_t reprojectedPrevIdx = 0;
 
                 if (canReproject)
                 {
@@ -798,6 +803,13 @@ namespace Mandelbrot
                         const auto& c10 = temporalState->cells[static_cast<size_t>(iy0) * static_cast<size_t>(cols) + static_cast<size_t>(ix1)];
                         const auto& c01 = temporalState->cells[static_cast<size_t>(iy1) * static_cast<size_t>(cols) + static_cast<size_t>(ix0)];
                         const auto& c11 = temporalState->cells[static_cast<size_t>(iy1) * static_cast<size_t>(cols) + static_cast<size_t>(ix1)];
+
+                        const int nearestPrevX = std::clamp(static_cast<int>(std::lround(prevCx)), 0, cols - 1);
+                        const int nearestPrevY = std::clamp(static_cast<int>(std::lround(prevRy)), 0, rows - 1);
+                        reprojectedPrevIdx = std::min<size_t>(
+                            temporalState->cells[static_cast<size_t>(nearestPrevY) * static_cast<size_t>(cols) + static_cast<size_t>(nearestPrevX)].rampIdx,
+                            maxRampIdx);
+                        hasReprojectedPrev = true;
 
                         const float w00 = (1.0f - fx) * (1.0f - fy);
                         const float w10 = fx * (1.0f - fy);
@@ -853,12 +865,11 @@ namespace Mandelbrot
                     static_cast<size_t>(0u),
                     maxRampIdx);
 
-                if (canReproject)
+                if (hasReprojectedPrev)
                 {
-                    const size_t prevIdx = std::min<size_t>(temporalState->cells[cellIdx].rampIdx, maxRampIdx);
-                    if (std::abs(clampedPos - static_cast<float>(prevIdx)) < 0.5f + kHysteresis)
+                    if (std::abs(clampedPos - static_cast<float>(reprojectedPrevIdx)) < 0.5f + kHysteresis)
                     {
-                        rampIdx = prevIdx;
+                        rampIdx = reprojectedPrevIdx;
                     }
                 }
 
@@ -1464,7 +1475,7 @@ namespace Mandelbrot
                 (!interactiveTerminal && !options.autoZoom && options.maxFrames == 0 && options.maxDurationSeconds == 0);
 
             const bool useInteractiveScreen = interactiveTerminal && !singleSnapshot;
-            ScopedTerminalSession terminal(out, useInteractiveScreen, isRealStdout);
+            ScopedTerminalSession terminal(out, useInteractiveScreen, interactiveTerminal, isRealStdout);
             const bool vtEnabled = terminal.VtEnabled();
 
             auto resolveDimensions = [&](bool showHud, int& outCols, int& outCanvasRows, int& outHudRows)

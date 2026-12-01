@@ -475,56 +475,57 @@ namespace Mandelbrot
 
         int row = 0;
 
-        if (effectiveMode == ExecutionMode::Gpu &&
-            engine.CanUseGpu(camera) &&
-            engine.BeginGpuMovieFrame(camera.width, camera.height, false, false))
+        if (effectiveMode == ExecutionMode::Gpu && engine.CanUseGpu(camera))
         {
-            const int gpuBandRows = ComputeStillImageBandRows(camera, true, bandRows);
-            std::vector<uint32_t> gpuBandPixels;
-
-            engine.PrepareDeepReference(camera, &cancel);
-            if (cancel.load(std::memory_order_relaxed)) return false;
-
-            bool gpuOk = true;
-            while (row < camera.height && gpuOk)
+            if (ScopedGpuMovieFrame gpuFrame(engine, camera.width, camera.height, false, false); gpuFrame)
             {
-                if (cancel.load(std::memory_order_relaxed)) return false;
-                const int rows = std::min(gpuBandRows, camera.height - row);
-                const int topHalo = (row > 0) ? 1 : 0;
-                const int bottomHalo = (row + rows < camera.height) ? 1 : 0;
-                const int firstRow = row - topHalo;
-                const int bandHeight = rows + topHalo + bottomHalo;
-                const BigFloat rowOffset((camera.height - bandHeight) * 0.5 - firstRow);
+                const int gpuBandRows = ComputeStillImageBandRows(camera, true, bandRows);
+                std::vector<uint32_t> gpuBandPixels;
 
-                FractalConfig band = camera;
-                band.height = bandHeight;
-                band.SetCenter(camera.hpCenterX, camera.hpCenterY + step.Mul(rowOffset));
-
-                gpuBandPixels.resize(static_cast<size_t>(camera.width) * static_cast<size_t>(rows));
-                gpuOk = engine.RenderGpuMovieBand(
-                    band, topHalo, rows, row,
-                    plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
-                    gpuBandPixels.data(), &cancel, false, nullptr, &plan.lighting, histPtr);
+                engine.PrepareDeepReference(camera, &cancel);
                 if (cancel.load(std::memory_order_relaxed)) return false;
 
-                if (gpuOk)
+                bool gpuOk = true;
+                while (row < camera.height && gpuOk)
                 {
-                    if (onBand && !onBand(row, rows, gpuBandPixels.data()))
+                    if (cancel.load(std::memory_order_relaxed)) return false;
+                    const int rows = std::min(gpuBandRows, camera.height - row);
+                    const int topHalo = (row > 0) ? 1 : 0;
+                    const int bottomHalo = (row + rows < camera.height) ? 1 : 0;
+                    const int firstRow = row - topHalo;
+                    const int bandHeight = rows + topHalo + bottomHalo;
+                    const BigFloat rowOffset((camera.height - bandHeight) * 0.5 - firstRow);
+
+                    FractalConfig band = camera;
+                    band.height = bandHeight;
+                    band.SetCenter(camera.hpCenterX, camera.hpCenterY + step.Mul(rowOffset));
+
+                    gpuBandPixels.resize(static_cast<size_t>(camera.width) * static_cast<size_t>(rows));
+                    gpuOk = engine.RenderGpuMovieBand(
+                        band, topHalo, rows, row,
+                        plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
+                        gpuBandPixels.data(), &cancel, false, nullptr, &plan.lighting, histPtr);
+                    if (cancel.load(std::memory_order_relaxed)) return false;
+
+                    if (gpuOk)
                     {
-                        return false;
-                    }
-                    row += rows;
-                    if (progress)
-                    {
-                        progress(row, camera.height);
+                        if (onBand && !onBand(row, rows, gpuBandPixels.data()))
+                        {
+                            return false;
+                        }
+                        row += rows;
+                        if (progress)
+                        {
+                            progress(row, camera.height);
+                        }
                     }
                 }
-            }
 
-            if (cancel.load(std::memory_order_relaxed)) return false;
-            if (gpuOk && row == camera.height)
-            {
-                return engine.FinishGpuMovieFrame(camera.width, camera.height, nullptr, nullptr);
+                if (cancel.load(std::memory_order_relaxed)) return false;
+                if (gpuOk && row == camera.height)
+                {
+                    return gpuFrame.Finish(camera.width, camera.height, nullptr, nullptr);
+                }
             }
         }
 

@@ -18,7 +18,7 @@ A high-performance Windows desktop application built with native **C++/WinRT** a
   - **Newton's Fractal ($z^3 - 1 = 0$)**: Multi-basin Newton-Raphson iteration with smooth quadratic convergence rate potential.
 - **Native C++ with OpenMP**: Multithreaded row-by-row scanning using dynamic scheduling.
 - **Continuous (Smooth) Potential Coloring**: Eliminates discrete step color banding across all fractals.
-- **Double-Precision Coordinate Space**: Supports deep zooming up to $10^{12}\times$.
+- **Arbitrary-Precision Deep Zoom**: Supports deep zooming up to $10^{300}\times$ using 1088-bit `BigFloat` reference orbits, perturbation theory, guarded BLA iteration skipping, and DirectCompute GPU acceleration.
 
 ### Animation Rendering
 - A single background worker calculates fresh detail while Windows Composition animates the displayed image between completed frames.
@@ -64,7 +64,7 @@ A high-performance Windows desktop application built with native **C++/WinRT** a
   - **Click & Drag**: Smooth panning across the complex plane.
   - **Double-Click**: Re-center and 2x zoom on cursor location.
 - **Curated Landmark Bookmarks**:
-  - Over 25 curated, validated landmarks across Mandelbrot, Burning Ship, Tricorn, and Newton sets.
+  - Over 50 curated, validated landmarks across all 8 fractal sets (Mandelbrot, Burning Ship, Tricorn, Celtic, Buffalo, Cubic Multibrot, Phoenix, and Newton).
 - **Optional Julia Companion**:
   - With Mandelbrot selected, enable **Julia Companion** for a side-by-side quadratic Julia view.
   - Click the Mandelbrot image to select its fixed parameter `c`, or choose **Use Mandelbrot Center**. A marker follows that point as the Mandelbrot camera moves.
@@ -83,7 +83,7 @@ A high-performance Windows desktop application built with native **C++/WinRT** a
   - Progress reports the duration of completed footage and encoded frames. A recent footage frame appears after the first frame, approximately every 15 seconds while rendering, and at completion. The UI stays responsive and export can be canceled.
   - Movie frames use a fixed full-resolution sampling grid, linear-light supersampling, an optional short motion-blur shutter, a fixed iteration budget and palette, and camera coordinates evaluated directly from footage time. Band rendering keeps working memory bounded at 8K. These settings minimize sampling changes and accumulated camera error between frames.
   - On ARM64, full-resolution Mandelbrot calculations below the deep-zoom threshold (1e11) automatically use double-precision NEON SIMD alongside row parallelism. Eligible deep Mandelbrot views use guarded bivariate linear approximation (BLA) to skip blocks of iterations. It requires a useful initial skip, restarts sensitive trajectories with ordinary iteration, and keeps the same sampling and palette. Julia sets and other formulas retain their existing solvers; the scalar engine mode remains an unaccelerated reference.
-  - Movies use high-quality 4:2:2 Photo-JPEG in an MP4 container, with explicit full-range color information, the HD color matrix, and 64-bit sample offsets for large files. Playback geometry and colors are checked through the Windows Media playback engine at resolutions through 8K. Movies can be substantially larger than interframe-compressed files. Output is staged and replaces the chosen destination only when the complete movie has been finalized; cancellation removes the staging file. AVI movies exported by earlier builds must be exported again to correct playback corruption.
+  - Movies are encoded as hardware-accelerated (or software fallback) **H.264** or **HEVC (H.265)** in an MP4 container with explicit full-range BT.709 color metadata and 64-bit (`co64`) sample offsets for large files. Playback geometry and colors are verified through the Windows Media playback engine at resolutions through 8K. Output is staged and replaces the chosen destination only when the complete movie has been finalized; cancellation removes the staging file.
   - **Export Image (PNG)**: Save the current viewport instantaneously, or render full-quality 4× supersampled PNG stills at **720p, 1080p, 1440p, 4K UHD, 8K UHD, 16K UHD (15360 × 8640)**, or custom dimensions (up to 16384 per side, 151 MP) for both main and Julia views. High-resolution exports stream horizontal bands directly into Windows Imaging Component (`IWICBitmapFrameEncode::WritePixels`) with bounded memory, live progressive previews, atomic staging saves, and cancellation support.
   - **Copy Coordinates & Config**: Copies current fractal view parameters and theme as JSON to the clipboard.
 
@@ -146,19 +146,21 @@ Supported flags include:
 - Windows App SDK 2.0 Runtime (installed via NuGet package references)
 
 ### Running the Application
-The executable binaries are pre-compiled and ready:
+Install from GitHub Releases or run the compiled output after building from source:
 
-- **Release Build** (Optimized ARM64):
+- **Release Build** (x64 or ARM64):
   ```powershell
+  .\x64\Release\MandelbrotViewer.exe
+  # or on ARM64:
   .\ARM64\Release\MandelbrotViewer.exe
   ```
 
-- **Debug Build** (ARM64):
+- **Debug Build** (x64 or ARM64):
   ```powershell
-  .\ARM64\Debug\MandelbrotViewer.exe
+  .\x64\Debug\MandelbrotViewer.exe
   ```
 
-### Rebuilding from Source
+### Building from Source
 Using the Visual Studio Developer Command Prompt:
 ```cmd
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" arm64
@@ -187,8 +189,8 @@ Or with options:
 - **Calculation Engines**: Escape-time calculation, fast cardioid checks, smooth vs discrete modes, and cancellation tokens.
 - **SIMD Accuracy**: Bit-for-bit scalar agreement across bookmarks, randomized views, odd and tiny images, iteration limits, periodic interiors, subpixel refinement, and Julia/deep-zoom fallbacks.
 - **Deep Iteration Skipping**: Conservative eligibility and step budgets, cancellation/rebuild behavior, exact replay guards, and scalar agreement across deep parameters, subpixel samples, and moving views.
-- **Fractal Formulas**: Mandelbrot, Burning Ship upright masts, Tricorn conjugate symmetry, and Newton root convergence.
-- **Landmark Integrity**: Validates all landmark bookmarks across all 4 fractals to guarantee non-blank, non-flat rendering.
+- **Fractal Formulas**: Mandelbrot, Burning Ship upright masts, Tricorn conjugate symmetry, Celtic, Buffalo, Cubic Multibrot, Phoenix, and Newton root convergence.
+- **Landmark Integrity**: Validates all landmark bookmarks across all 8 fractals to guarantee non-blank, non-flat rendering.
 - **Color Theme & LUT**: LUT 4096-entry generation, gradient stop manipulation, interior point coloring, cyclic palette mapping, and multi-basin Newton coloring.
 - **Background Rendering**: Pending-request coalescing, cancellation, stale-frame rejection, buffer reuse, error recovery, and equality with synchronous calculation.
 - **Animated Presentation**: High-precision viewport transforms, compositor anchor rebasing, guard-band coverage, delayed-frame and direction-change behavior, and viewport image export.
@@ -196,6 +198,6 @@ Or with options:
 - **Julia Views**: Quadratic orbits, the unit disk, deep parameter and critical-point precision, subpixel sampling, point selection and projection, viewport fitting, stale-parameter rejection, and complete shared state.
 - **Julia Tours**: Seeded continuous routes around Mandelbrot regions, exterior time allocation around both primary regions, rendered detail, bounded frame steps, critical-orbit escape and return checks, and safe handling of unsupported selections and long frame delays.
 - **High-Resolution Image Export**: 4K/8K/16K resolution preset and limit validation, zero-seam banded rendering across lighting/histogram/orbit traps/Julia/deep zooms, GPU strip readback including 16K width strides, progressive preview accumulation, lossless streaming WIC PNG encoding, cancellation preserving existing destinations, and `--export-image` CLI parsing and headless execution.
-- **Movie Export**: Exact and deep camera paths, fixed sampling and render-band agreement, 8K JPEG encoding, MP4 sample tables and timing, rendered playback geometry and colors through 8K, background progress and previews, and cancellation preserving an existing destination.
+- **Movie Export**: Exact and deep camera paths, fixed sampling and render-band agreement, 8K H.264/HEVC encoding, MP4 sample tables and timing, rendered playback geometry and colors through 8K, background progress and previews, and cancellation preserving an existing destination.
 - **Command-Line Movie Export**: Argument parsing, resolution/codec/theme/bookmark/Julia options, `SerializeViewState` JSON config loading with CLI overrides, invalid/conflicting flag rejection, Windows command-line quoting, and end-to-end headless movie export and cancellation.
 - **Console ASCII Mode**: CLI flag parsing and conflict validation, aspect-corrected ASCII/TrueColor/256-color rendering, deterministic seeded auto-zoom and auto-target retargeting, interactive key actions, live HUD formatting, snapshot/streaming output, and cancellation.

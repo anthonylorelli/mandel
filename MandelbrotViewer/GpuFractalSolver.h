@@ -140,6 +140,8 @@ namespace Mandelbrot
             uint32_t* outFramePixels,
             const GpuMovieShutterParams* shutterParams = nullptr);
 
+        void AbortMovieFrame() noexcept;
+
     private:
         struct Impl;
         std::unique_ptr<Impl> m_impl;

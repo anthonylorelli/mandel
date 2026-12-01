@@ -732,3 +732,74 @@ TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
     ASSERT_TRUE(sawBright);
 }
 
+TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHysteresis)
+{
+    // 1. --once on an interactive terminal must keep TrueColor for --color auto without alt-screen.
+    {
+        const auto parsed = ParseMovieCli({
+            L"--ascii", L"--once", L"--cols", L"32", L"--rows", L"10",
+            L"--color", L"auto", L"--cpu"
+        });
+        ASSERT_TRUE(parsed.action == CliAction::ConsoleAscii);
+        std::ostringstream out;
+        std::wostringstream err;
+        ASSERT_EQ(0, RunConsoleAsciiCli(parsed.consoleOptions, out, err, nullptr, true));
+        ASSERT_TRUE(err.str().empty());
+        const std::string text = out.str();
+        ASSERT_TRUE(text.find("\x1b[38;2;") != std::string::npos);
+        ASSERT_TRUE(text.find("\x1b[?1049h") == std::string::npos);
+    }
+
+    // 2. --frames 1 with explicit --color 256 on an interactive terminal must emit 256-color ANSI.
+    {
+        const auto parsed = ParseMovieCli({
+            L"--ascii", L"--frames", L"1", L"--cols", L"32", L"--rows", L"10",
+            L"--color", L"256", L"--cpu"
+        });
+        ASSERT_TRUE(parsed.action == CliAction::ConsoleAscii);
+        std::ostringstream out;
+        std::wostringstream err;
+        ASSERT_EQ(0, RunConsoleAsciiCli(parsed.consoleOptions, out, err, nullptr, true));
+        ASSERT_TRUE(err.str().empty());
+        const std::string text = out.str();
+        ASSERT_TRUE(text.find("\x1b[38;5;") != std::string::npos);
+        ASSERT_TRUE(text.find("\x1b[?1049h") == std::string::npos);
+    }
+
+    // 3. Reprojected glyph hysteresis must read the motion-compensated previous cell, not static cellIdx.
+    //    Pan right by 2 cells so a newly revealed border column at the right edge has no prior cell.
+    {
+        const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard); // 10 chars, indices 0..9
+        const int cols = 8;
+        const int rows = 4;
+        const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+
+        FractalConfig cfg1;
+        cfg1.width = cols;
+        cfg1.height = rows;
+        cfg1.SetCenter(0.0, 0.0);
+        cfg1.zoom = 1.0; // spanX = 3.0 -> 1 cell = 0.375
+
+        // Frame 1: uniform luminance v = 128 -> rampPos ~ 5.02 (rampIdx = 5, '*').
+        const std::vector<float> iters(n, 10.0f);
+        const uint32_t bgraPrev = 0xFF808080u;
+        const std::vector<uint32_t> pixels1(n, bgraPrev);
+        AsciiTemporalState state;
+        const std::string frame1 = RenderAsciiFrameStabilized(iters, pixels1, cfg1, cols, rows, ramp, AsciiColorMode::None, &state);
+        ASSERT_FALSE(frame1.empty());
+        ASSERT_EQ(ramp[5], frame1[cols - 1]);
+
+        // Frame 2: pan right by 2 cells (+0.75); newly revealed rightmost column has v = 148 -> rampPos ~ 5.64
+        // (within 0.5 + 0.34 = 0.84 of stale static cellIdx rampIdx=5, so static hysteresis would wrongly stick
+        // to ramp[5], whereas properly skipping out-of-bounds reprojection selects ramp[6] = '#').
+        FractalConfig cfg2 = cfg1;
+        cfg2.SetCenter(0.75, 0.0);
+        const uint32_t bgraCurr = 0xFF949494u; // 148
+        const std::vector<uint32_t> pixels2(n, bgraCurr);
+        const std::string frame2 = RenderAsciiFrameStabilized(iters, pixels2, cfg2, cols, rows, ramp, AsciiColorMode::None, &state);
+        ASSERT_FALSE(frame2.empty());
+        ASSERT_EQ(ramp[6], frame2[cols - 1]);
+    }
+}
+
+

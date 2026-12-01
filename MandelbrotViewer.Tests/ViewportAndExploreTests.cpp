@@ -409,3 +409,27 @@ TEST_CASE(MandelbrotEngine, AutoExplore_RandomInterestingTargetAndRetargetOnSoli
         }
     }
 }
+
+TEST_CASE(MandelbrotEngine, ScreenToComplexAndComplexToScreen_ZeroDimensionsAreSafe)
+{
+    double cx = 0.0, cy = 0.0;
+    MandelbrotEngine::ScreenToComplex(10.0, 20.0, 0, 100, -0.75, 0.25, 2.0, cx, cy);
+    ASSERT_TRUE(std::isfinite(cx));
+    ASSERT_TRUE(std::isfinite(cy));
+    ASSERT_NEAR(-0.75, cx, 1e-12);
+    ASSERT_NEAR(0.25, cy, 1e-12);
+
+    MandelbrotEngine::ScreenToComplex(10.0, 20.0, 100, 0, -0.75, 0.25, 2.0, cx, cy);
+    ASSERT_TRUE(std::isfinite(cx));
+    ASSERT_TRUE(std::isfinite(cy));
+
+    double px = -1.0, py = -1.0;
+    MandelbrotEngine::ComplexToScreen(-0.5, 0.1, 0, 100, -0.75, 0.25, 2.0, px, py);
+    ASSERT_TRUE(std::isfinite(px));
+    ASSERT_TRUE(std::isfinite(py));
+
+    MandelbrotEngine::ComplexToScreen(-0.5, 0.1, 100, 0, -0.75, 0.25, 2.0, px, py);
+    ASSERT_TRUE(std::isfinite(px));
+    ASSERT_TRUE(std::isfinite(py));
+}
+

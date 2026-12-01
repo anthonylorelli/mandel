@@ -452,6 +452,14 @@ namespace Mandelbrot
             EnsureGpuSolver().EndMovieFrame(width, height, outPixels, shutterParams);
     }
 
+    void MandelbrotEngine::AbortGpuMovieFrame() noexcept
+    {
+        if (m_gpuSolver)
+        {
+            m_gpuSolver->AbortMovieFrame();
+        }
+    }
+
     void MandelbrotEngine::SetGpuMultiPassSubpixelsEnabled(bool enabled) noexcept
     {
         m_gpuMultiPassSubpixelsEnabled = enabled;

@@ -406,14 +406,14 @@ namespace winrt::MandelbrotViewer::implementation
         const auto point = e.GetCurrentPoint(JuliaSurface());
         const int delta = point.Properties().MouseWheelDelta();
         if (delta == 0) return;
-        ApplyJuliaZoom(delta > 0 ? 1.25 : 0.8, point.Position().X, point.Position().Y);
+        ApplyJuliaZoom(delta > 0 ? 1.25 : 0.8, point.Position().X - 0.5, point.Position().Y - 0.5);
         e.Handled(true);
     }
 
     void MainWindow::OnJuliaDoubleTapped(IInspectable const&, Input::DoubleTappedRoutedEventArgs const& e)
     {
         const auto point = e.GetPosition(JuliaSurface());
-        ApplyJuliaZoom(2.0, point.X, point.Y);
+        ApplyJuliaZoom(2.0, point.X - 0.5, point.Y - 0.5);
     }
 
     void MainWindow::OnJuliaZoomInClick(IInspectable const&, RoutedEventArgs const&)

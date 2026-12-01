@@ -441,10 +441,58 @@ namespace Mandelbrot
                 const std::string raw(m_text.substr(start, m_pos - start));
                 double value = 0.0;
                 const auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), value);
-                if (ec == std::errc::result_out_of_range && ptr == raw.data() + raw.size() && value == 0.0)
+                if (ec == std::errc::result_out_of_range && ptr == raw.data() + raw.size())
                 {
-                    // Sub-double underflow (e.g., 1e-350): retain exact raw text for BigFloat fields.
-                    return JsonValue{ JsonValue::Number{ raw, 0.0 } };
+                    // std::from_chars leaves `value` unmodified on both overflow and underflow;
+                    // determine base-10 magnitude directly from the validated JSON token.
+                    size_t i = (!raw.empty() && raw[0] == '-') ? 1u : 0u;
+                    const size_t expPos = raw.find_first_of("eE", i);
+                    const size_t mantEnd = (expPos == std::string::npos) ? raw.size() : expPos;
+                    const size_t dotPos = raw.find('.', i);
+                    const size_t intEnd = (dotPos == std::string::npos || dotPos > mantEnd) ? mantEnd : dotPos;
+
+                    int64_t mantExp10 = 0;
+                    bool hasNonZeroDigit = false;
+                    for (size_t j = i; j < mantEnd; ++j)
+                    {
+                        if (raw[j] >= '1' && raw[j] <= '9')
+                        {
+                            mantExp10 = (j < intEnd)
+                                ? static_cast<int64_t>(intEnd - j - 1)
+                                : -static_cast<int64_t>(j - dotPos);
+                            hasNonZeroDigit = true;
+                            break;
+                        }
+                    }
+
+                    int64_t explicitExp10 = 0;
+                    if (expPos != std::string::npos)
+                    {
+                        size_t k = expPos + 1;
+                        bool expNeg = false;
+                        if (k < raw.size() && (raw[k] == '+' || raw[k] == '-'))
+                        {
+                            expNeg = (raw[k] == '-');
+                            ++k;
+                        }
+                        constexpr int64_t kExpClamp = 1'000'000;
+                        while (k < raw.size() && raw[k] >= '0' && raw[k] <= '9')
+                        {
+                            if (explicitExp10 < kExpClamp)
+                            {
+                                explicitExp10 = explicitExp10 * 10 + static_cast<int64_t>(raw[k] - '0');
+                            }
+                            ++k;
+                        }
+                        if (expNeg) explicitExp10 = -explicitExp10;
+                    }
+
+                    if (!hasNonZeroDigit || (mantExp10 + explicitExp10) < 0)
+                    {
+                        // Sub-double underflow (e.g., 1e-350): retain exact raw text for BigFloat fields.
+                        return JsonValue{ JsonValue::Number{ raw, 0.0 } };
+                    }
+                    throw std::invalid_argument("Out-of-range number in JSON config.");
                 }
                 if (ec != std::errc{} || ptr != raw.data() + raw.size() || !std::isfinite(value))
                 {

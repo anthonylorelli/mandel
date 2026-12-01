@@ -115,6 +115,7 @@ namespace Mandelbrot
             int height,
             uint32_t* outPixels,
             const GpuMovieShutterParams* shutterParams = nullptr);
+        void AbortGpuMovieFrame() noexcept;
         void SetGpuMultiPassSubpixelsEnabled(bool enabled) noexcept;
         void SetGpuMultiPassSubpixelBatchLimit(size_t maxRays) noexcept;
         void SetGpuFullFrameAccumMaxPixels(size_t maxPixels) noexcept;
@@ -188,5 +189,50 @@ namespace Mandelbrot
         std::vector<float> m_sampleWeights;
         DeepReferenceCache m_deepCache;
         std::unique_ptr<GpuFractalSolver> m_gpuSolver;
+    };
+
+    // RAII guard for BeginGpuMovieFrame/FinishGpuMovieFrame that clears GPU full-frame
+    // accumulation state on cancellation, band failure, or exception.
+    class ScopedGpuMovieFrame
+    {
+    public:
+        ScopedGpuMovieFrame(
+            MandelbrotEngine& engine,
+            int width,
+            int height,
+            bool enableShutterBlur = false,
+            bool allowFullFrameAccum = true)
+            : m_engine(&engine)
+            , m_active(engine.BeginGpuMovieFrame(width, height, enableShutterBlur, allowFullFrameAccum))
+        {
+        }
+
+        ~ScopedGpuMovieFrame() noexcept
+        {
+            if (m_active && m_engine)
+            {
+                m_engine->AbortGpuMovieFrame();
+            }
+        }
+
+        ScopedGpuMovieFrame(const ScopedGpuMovieFrame&) = delete;
+        ScopedGpuMovieFrame& operator=(const ScopedGpuMovieFrame&) = delete;
+
+        explicit operator bool() const noexcept { return m_active; }
+
+        bool Finish(
+            int width,
+            int height,
+            uint32_t* outPixels,
+            const GpuMovieShutterParams* shutterParams = nullptr)
+        {
+            if (!m_active || !m_engine) return false;
+            m_active = false;
+            return m_engine->FinishGpuMovieFrame(width, height, outPixels, shutterParams);
+        }
+
+    private:
+        MandelbrotEngine* m_engine{ nullptr };
+        bool m_active{ false };
     };
 }

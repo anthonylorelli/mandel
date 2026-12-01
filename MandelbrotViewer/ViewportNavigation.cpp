@@ -10,7 +10,13 @@ namespace Mandelbrot
         double centerX, double centerY, double zoom,
         double& outCx, double& outCy)
     {
-        const double aspect = static_cast<double>(height) / static_cast<double>(width > 0 ? width : 1);
+        if (width <= 0 || height <= 0)
+        {
+            outCx = centerX;
+            outCy = centerY;
+            return;
+        }
+        const double aspect = static_cast<double>(height) / static_cast<double>(width);
         const double spanX = 3.0 / (zoom > 1e-12 ? zoom : 1e-12);
         const double spanY = spanX * aspect;
 
@@ -25,7 +31,13 @@ namespace Mandelbrot
         double centerX, double centerY, double zoom,
         double& outPx, double& outPy)
     {
-        const double aspect = static_cast<double>(height) / static_cast<double>(width > 0 ? width : 1);
+        if (width <= 0 || height <= 0)
+        {
+            outPx = 0.0;
+            outPy = 0.0;
+            return;
+        }
+        const double aspect = static_cast<double>(height) / static_cast<double>(width);
         const double spanX = 3.0 / (zoom > 1e-12 ? zoom : 1e-12);
         const double spanY = spanX * aspect;
 

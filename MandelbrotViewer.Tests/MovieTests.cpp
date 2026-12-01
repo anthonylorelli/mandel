@@ -896,5 +896,60 @@ TEST_CASE(Movie, PaletteFlowAdvancesPhaseDisablesZoomPyramidAndRendersPerFrame)
     ASSERT_TRUE(frame12 == expected12);
 }
 
+TEST_CASE(Movie, ResampleKeyframeFrameValidatesSecondaryAndHandlesFullBlendWeight)
+{
+    FractalConfig cam;
+    cam.width = 16;
+    cam.height = 12;
+    cam.SetCenter(-0.75, 0.0);
+    cam.zoom = 2.0;
+
+    const size_t n = static_cast<size_t>(cam.width) * static_cast<size_t>(cam.height);
+    const uint32_t kRed = 0xFFFF0000u;
+    const uint32_t kBlue = 0xFF0000FFu;
+    const std::vector<uint32_t> primaryPixels(n, kRed);
+    const std::vector<uint32_t> secondaryPixels(n, kBlue);
+    const std::atomic<bool> cancel{ false };
+
+    GpuMovieShutterParams shutter{};
+    shutter.tapCount = 3;
+    shutter.shiftX[0] = -0.25f; shutter.shiftY[0] = 0.0f; shutter.scale[0] = 1.0f;
+    shutter.shiftX[1] =  0.00f; shutter.shiftY[1] = 0.0f; shutter.scale[1] = 1.0f;
+    shutter.shiftX[2] =  0.25f; shutter.shiftY[2] = 0.0f; shutter.scale[2] = 1.0f;
+
+    const GpuMovieShutterParams* shutterCases[2]{ nullptr, &shutter };
+
+    // blendWeight == 1.0f must output 100% secondaryPixels in both non-shutter and shutter paths.
+    for (const GpuMovieShutterParams* sp : shutterCases)
+    {
+        std::vector<uint32_t> out;
+        ResampleKeyframeFrame(primaryPixels, cam, &secondaryPixels, &cam, 1.0f, cam, sp, out, cancel);
+        ASSERT_EQ(n, out.size());
+        for (uint32_t px : out)
+        {
+            ASSERT_EQ(kBlue, px);
+        }
+    }
+
+    // Invalid/undersized secondary keyframe must fail safely (empty output) rather than reading OOB.
+    const std::vector<uint32_t> undersized(4, kBlue);
+    FractalConfig zeroKf = cam;
+    zeroKf.width = 0;
+    for (const GpuMovieShutterParams* sp : shutterCases)
+    {
+        for (float w : { 0.5f, 1.0f })
+        {
+            std::vector<uint32_t> out1;
+            ResampleKeyframeFrame(primaryPixels, cam, &undersized, &cam, w, cam, sp, out1, cancel);
+            ASSERT_TRUE(out1.empty());
+
+            std::vector<uint32_t> out2;
+            ResampleKeyframeFrame(primaryPixels, cam, &secondaryPixels, &zeroKf, w, cam, sp, out2, cancel);
+            ASSERT_TRUE(out2.empty());
+        }
+    }
+}
+
+
 
 

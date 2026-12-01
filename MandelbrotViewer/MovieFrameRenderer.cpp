@@ -267,7 +267,12 @@ namespace Mandelbrot
         {
             const int kfW = keyframeCamera.width;
             const int kfH = keyframeCamera.height;
-            if (!engine.CanUseGpu(keyframeCamera) || !engine.BeginGpuMovieFrame(kfW, kfH, false))
+            if (!engine.CanUseGpu(keyframeCamera))
+            {
+                return false;
+            }
+            ScopedGpuMovieFrame gpuFrame(engine, kfW, kfH, false);
+            if (!gpuFrame)
             {
                 return false;
             }
@@ -328,7 +333,7 @@ namespace Mandelbrot
             }
 
             if (cancel.load(std::memory_order_relaxed)) return false;
-            return gpuOk && engine.FinishGpuMovieFrame(kfW, kfH, dstPixels, nullptr);
+            return gpuOk && gpuFrame.Finish(kfW, kfH, dstPixels, nullptr);
         }
 
         bool RenderMovieCameraRect(
@@ -384,103 +389,104 @@ namespace Mandelbrot
                 }
             };
 
-            if (effectiveMode == ExecutionMode::Gpu &&
-                engine.CanUseGpu(subCam) &&
-                engine.BeginGpuMovieFrame(subW, rh, false))
+            if (effectiveMode == ExecutionMode::Gpu && engine.CanUseGpu(subCam))
             {
-                const int gpuBandRows = ComputeGpuBandRows(subCam, subW, rh, bandRows);
-
-                std::vector<uint32_t> gpuRectScratch;
-                uint32_t* gpuRectTarget = nullptr;
-                if (gpuFullRect)
+                if (ScopedGpuMovieFrame gpuFrame(engine, subW, rh, false); gpuFrame)
                 {
-                    if (fullWidthDirect)
-                    {
-                        gpuRectTarget = dstPixels + static_cast<size_t>(ry0) * static_cast<size_t>(fullCamera.width);
-                    }
-                    else
-                    {
-                        gpuRectScratch.resize(subVisiblePixels);
-                        gpuRectTarget = gpuRectScratch.data();
-                    }
-                }
-                else if (!fullWidthDirect)
-                {
-                    gpuRectScratch.resize(static_cast<size_t>(subW) * static_cast<size_t>(gpuBandRows));
-                }
+                    const int gpuBandRows = ComputeGpuBandRows(subCam, subW, rh, bandRows);
 
-                bool gpuOk = true;
-                uint64_t rectProgressDone = 0;
-                for (int localRow = 0; localRow < rh && gpuOk; localRow += gpuBandRows)
-                {
-                    if (cancel.load(std::memory_order_relaxed)) return false;
-                    const int rows = std::min(gpuBandRows, rh - localRow);
-                    const int globalRow = ry0 + localRow;
-                    const int topHalo = (globalRow > 0) ? 1 : 0;
-                    const int bottomHalo = (globalRow + rows < fullCamera.height) ? 1 : 0;
-                    const int firstGlobalY = globalRow - topHalo;
-                    const int bandHeight = rows + topHalo + bottomHalo;
-                    const BigFloat rowOffset((fullCamera.height - bandHeight) * 0.5 - firstGlobalY);
-
-                    auto band = subCam;
-                    band.height = bandHeight;
-                    band.SetCenter(subCenterX, fullCamera.hpCenterY + step.Mul(rowOffset));
-
-                    uint32_t* outBand = nullptr;
-                    if (!gpuFullRect)
-                    {
-                        outBand = fullWidthDirect
-                            ? (dstPixels + static_cast<size_t>(globalRow) * static_cast<size_t>(fullCamera.width))
-                            : gpuRectScratch.data();
-                    }
-                    else
-                    {
-                        outBand = gpuRectTarget + static_cast<size_t>(localRow) * static_cast<size_t>(subW);
-                    }
-
-                    gpuOk = engine.RenderGpuMovieBand(
-                        band, topHalo, rows, localRow,
-                        plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
-                        outBand, &cancel, keyframeOversampled, nullptr, &plan.lighting);
-                    if (cancel.load(std::memory_order_relaxed)) return false;
-
-                    if (gpuOk)
-                    {
-                        if (!gpuFullRect && !fullWidthDirect)
-                        {
-                            copySubRows(gpuRectScratch.data(), localRow, rows);
-                        }
-                        rectProgressDone += static_cast<uint64_t>(rw) * static_cast<uint64_t>(rows);
-                        if (progress && totalWorkPixels > 0)
-                        {
-                            progress(static_cast<float>(static_cast<double>(completedPixels + rectProgressDone) / static_cast<double>(totalWorkPixels)));
-                        }
-                    }
-                }
-
-                if (cancel.load(std::memory_order_relaxed)) return false;
-                if (gpuOk)
-                {
+                    std::vector<uint32_t> gpuRectScratch;
+                    uint32_t* gpuRectTarget = nullptr;
                     if (gpuFullRect)
                     {
-                        if (!engine.FinishGpuMovieFrame(subW, rh, gpuRectTarget, nullptr))
+                        if (fullWidthDirect)
                         {
-                            gpuOk = false;
+                            gpuRectTarget = dstPixels + static_cast<size_t>(ry0) * static_cast<size_t>(fullCamera.width);
                         }
-                        else if (!fullWidthDirect)
+                        else
                         {
-                            copySubRows(gpuRectTarget, 0, rh);
+                            gpuRectScratch.resize(subVisiblePixels);
+                            gpuRectTarget = gpuRectScratch.data();
                         }
                     }
-                    else
+                    else if (!fullWidthDirect)
                     {
-                        gpuOk = engine.FinishGpuMovieFrame(subW, rh, dstPixels, nullptr);
+                        gpuRectScratch.resize(static_cast<size_t>(subW) * static_cast<size_t>(gpuBandRows));
                     }
-                }
-                if (gpuOk)
-                {
-                    completedPixels += static_cast<uint64_t>(rw) * static_cast<uint64_t>(rh);
-                    return true;
+
+                    bool gpuOk = true;
+                    uint64_t rectProgressDone = 0;
+                    for (int localRow = 0; localRow < rh && gpuOk; localRow += gpuBandRows)
+                    {
+                        if (cancel.load(std::memory_order_relaxed)) return false;
+                        const int rows = std::min(gpuBandRows, rh - localRow);
+                        const int globalRow = ry0 + localRow;
+                        const int topHalo = (globalRow > 0) ? 1 : 0;
+                        const int bottomHalo = (globalRow + rows < fullCamera.height) ? 1 : 0;
+                        const int firstGlobalY = globalRow - topHalo;
+                        const int bandHeight = rows + topHalo + bottomHalo;
+                        const BigFloat rowOffset((fullCamera.height - bandHeight) * 0.5 - firstGlobalY);
+
+                        auto band = subCam;
+                        band.height = bandHeight;
+                        band.SetCenter(subCenterX, fullCamera.hpCenterY + step.Mul(rowOffset));
+
+                        uint32_t* outBand = nullptr;
+                        if (!gpuFullRect)
+                        {
+                            outBand = fullWidthDirect
+                                ? (dstPixels + static_cast<size_t>(globalRow) * static_cast<size_t>(fullCamera.width))
+                                : gpuRectScratch.data();
+                        }
+                        else
+                        {
+                            outBand = gpuRectTarget + static_cast<size_t>(localRow) * static_cast<size_t>(subW);
+                        }
+
+                        gpuOk = engine.RenderGpuMovieBand(
+                            band, topHalo, rows, localRow,
+                            plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
+                            outBand, &cancel, keyframeOversampled, nullptr, &plan.lighting);
+                        if (cancel.load(std::memory_order_relaxed)) return false;
+
+                        if (gpuOk)
+                        {
+                            if (!gpuFullRect && !fullWidthDirect)
+                            {
+                                copySubRows(gpuRectScratch.data(), localRow, rows);
+                            }
+                            rectProgressDone += static_cast<uint64_t>(rw) * static_cast<uint64_t>(rows);
+                            if (progress && totalWorkPixels > 0)
+                            {
+                                progress(static_cast<float>(static_cast<double>(completedPixels + rectProgressDone) / static_cast<double>(totalWorkPixels)));
+                            }
+                        }
+                    }
+
+                    if (cancel.load(std::memory_order_relaxed)) return false;
+                    if (gpuOk)
+                    {
+                        if (gpuFullRect)
+                        {
+                            if (!gpuFrame.Finish(subW, rh, gpuRectTarget, nullptr))
+                            {
+                                gpuOk = false;
+                            }
+                            else if (!fullWidthDirect)
+                            {
+                                copySubRows(gpuRectTarget, 0, rh);
+                            }
+                        }
+                        else
+                        {
+                            gpuOk = gpuFrame.Finish(subW, rh, dstPixels, nullptr);
+                        }
+                    }
+                    if (gpuOk)
+                    {
+                        completedPixels += static_cast<uint64_t>(rw) * static_cast<uint64_t>(rh);
+                        return true;
+                    }
                 }
             }
 
@@ -588,63 +594,64 @@ namespace Mandelbrot
             histPtr = &frameHist;
         }
 
-        if (effectiveMode == ExecutionMode::Gpu &&
-            engine.CanUseGpu(camera) &&
-            engine.BeginGpuMovieFrame(plan.width, plan.height, hasShutter && gpuFullFrame))
+        if (effectiveMode == ExecutionMode::Gpu && engine.CanUseGpu(camera))
         {
-            const int gpuBandRows = ComputeGpuBandRows(camera, plan.width, plan.height, bandRows);
-
-            if (hasShutter && !gpuFullFrame)
+            if (ScopedGpuMovieFrame gpuFrame(engine, plan.width, plan.height, hasShutter && gpuFullFrame); gpuFrame)
             {
-                rawOutput.resize(totalPixels);
-            }
-            uint32_t* bandTargetBase = (hasShutter && !gpuFullFrame) ? rawOutput.data() : output.data();
+                const int gpuBandRows = ComputeGpuBandRows(camera, plan.width, plan.height, bandRows);
 
-            bool gpuOk = true;
-            engine.PrepareDeepReference(camera, &cancel);
-            if (cancel.load(std::memory_order_relaxed)) return {};
-
-            for (int row = 0; row < plan.height && gpuOk; row += gpuBandRows)
-            {
-                if (cancel.load(std::memory_order_relaxed)) return {};
-                const int rows = std::min(gpuBandRows, plan.height - row);
-                const int topHalo = row > 0 ? 1 : 0;
-                const int bottomHalo = (row + rows < plan.height) ? 1 : 0;
-                const int firstRow = row - topHalo;
-                const int bandHeight = rows + topHalo + bottomHalo;
-                const BigFloat rowOffset((plan.height - bandHeight) * .5 - firstRow);
-
-                auto band = camera;
-                band.height = bandHeight;
-                band.SetCenter(camera.hpCenterX,
-                    camera.hpCenterY + step.Mul(rowOffset));
-
-                uint32_t* outBand = bandTargetBase + static_cast<size_t>(row) * plan.width;
-                gpuOk = engine.RenderGpuMovieBand(
-                    band, topHalo, rows, row,
-                    plan.theme, plan.frequency, framePhase, plan.invert, plan.interior,
-                    outBand, &cancel, false, nullptr, &plan.lighting, histPtr);
-                if (cancel.load(std::memory_order_relaxed)) return {};
-
-                if (gpuOk && progress)
-                {
-                    progress(static_cast<float>(static_cast<double>(row + rows) / plan.height));
-                }
-            }
-
-            if (cancel.load(std::memory_order_relaxed)) return {};
-            if (gpuOk && engine.FinishGpuMovieFrame(
-                plan.width,
-                plan.height,
-                output.data(),
-                (hasShutter && gpuFullFrame) ? &shutter : nullptr))
-            {
                 if (hasShutter && !gpuFullFrame)
                 {
-                    ApplyCpuShutterBlur(rawOutput, output, plan.width, plan.height, shutter, colors, cancel);
-                    if (cancel.load(std::memory_order_relaxed)) return {};
+                    rawOutput.resize(totalPixels);
                 }
-                return output;
+                uint32_t* bandTargetBase = (hasShutter && !gpuFullFrame) ? rawOutput.data() : output.data();
+
+                bool gpuOk = true;
+                engine.PrepareDeepReference(camera, &cancel);
+                if (cancel.load(std::memory_order_relaxed)) return {};
+
+                for (int row = 0; row < plan.height && gpuOk; row += gpuBandRows)
+                {
+                    if (cancel.load(std::memory_order_relaxed)) return {};
+                    const int rows = std::min(gpuBandRows, plan.height - row);
+                    const int topHalo = row > 0 ? 1 : 0;
+                    const int bottomHalo = (row + rows < plan.height) ? 1 : 0;
+                    const int firstRow = row - topHalo;
+                    const int bandHeight = rows + topHalo + bottomHalo;
+                    const BigFloat rowOffset((plan.height - bandHeight) * .5 - firstRow);
+
+                    auto band = camera;
+                    band.height = bandHeight;
+                    band.SetCenter(camera.hpCenterX,
+                        camera.hpCenterY + step.Mul(rowOffset));
+
+                    uint32_t* outBand = bandTargetBase + static_cast<size_t>(row) * plan.width;
+                    gpuOk = engine.RenderGpuMovieBand(
+                        band, topHalo, rows, row,
+                        plan.theme, plan.frequency, framePhase, plan.invert, plan.interior,
+                        outBand, &cancel, false, nullptr, &plan.lighting, histPtr);
+                    if (cancel.load(std::memory_order_relaxed)) return {};
+
+                    if (gpuOk && progress)
+                    {
+                        progress(static_cast<float>(static_cast<double>(row + rows) / plan.height));
+                    }
+                }
+
+                if (cancel.load(std::memory_order_relaxed)) return {};
+                if (gpuOk && gpuFrame.Finish(
+                    plan.width,
+                    plan.height,
+                    output.data(),
+                    (hasShutter && gpuFullFrame) ? &shutter : nullptr))
+                {
+                    if (hasShutter && !gpuFullFrame)
+                    {
+                        ApplyCpuShutterBlur(rawOutput, output, plan.width, plan.height, shutter, colors, cancel);
+                        if (cancel.load(std::memory_order_relaxed)) return {};
+                    }
+                    return output;
+                }
             }
         }
 
