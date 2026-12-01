@@ -326,7 +326,8 @@ TEST_CASE(BackgroundRenderer, PixelValuesMatchSynchronousEngineForEveryFractal)
 TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
 {
     Notifications notifications;
-    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu);
+    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
+    ASSERT_TRUE(renderer.IsGpuAvailable());
 
     std::vector<float> displayed;
     std::vector<SubpixelSamples> displayedSamples;
@@ -376,7 +377,8 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
 TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAndCpuFallback)
 {
     Notifications notifications;
-    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu);
+    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
+    ASSERT_TRUE(renderer.IsGpuAvailable());
 
     auto colorReq = std::make_shared<RenderColorRequest>();
     colorReq->theme.SetPreset(PresetTheme::Inferno);
@@ -459,7 +461,7 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     ASSERT_TRUE(expectedPixels == displayedPixels);
 
     // 3. IsGpuAvailable reflects the worker's GPU state and ActiveRenderElapsedMs tracks in-flight work
-    ASSERT_EQ(MandelbrotEngine(ExecutionMode::Gpu).IsGpuAvailable(), renderer.IsGpuAvailable());
+    ASSERT_EQ(MandelbrotEngine(ExecutionMode::Gpu, true).IsGpuAvailable(), renderer.IsGpuAvailable());
     ASSERT_EQ(0.0, renderer.ActiveRenderElapsedMs());
     renderer.Stop();
 
@@ -473,7 +475,11 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     trackCfg.height = 8;
     tracked.Submit(trackCfg);
     ASSERT_TRUE(controlled.WaitStarted());
-    std::this_thread::sleep_for(5ms);
+    const auto elapsedDeadline = std::chrono::steady_clock::now() + 250ms;
+    while (tracked.ActiveRenderElapsedMs() <= 0.0 && std::chrono::steady_clock::now() < elapsedDeadline)
+    {
+        std::this_thread::sleep_for(1ms);
+    }
     ASSERT_GT(tracked.ActiveRenderElapsedMs(), 0.0);
     controlled.Release();
     ASSERT_TRUE(n2.Wait(1));

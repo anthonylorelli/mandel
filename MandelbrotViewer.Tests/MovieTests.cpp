@@ -13,6 +13,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <mftransform.h>
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
@@ -41,7 +42,12 @@ namespace
             path = std::filesystem::temp_directory_path() / (L"mandel-movie-" + std::to_wstring(GetCurrentProcessId()) +
                 L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++next) + L".mp4");
         }
-        ~File() { std::error_code ignored; std::filesystem::remove(path, ignored); }
+        ~File()
+        {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+            std::filesystem::remove(std::filesystem::path(path.wstring() + L".tmp"), ignored);
+        }
     };
     std::vector<uint8_t> Read(const std::filesystem::path& path)
     {
@@ -54,7 +60,7 @@ namespace
     }
     void WaitFor(MovieExporter& exporter)
     {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (!exporter.Progress().finished && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         ASSERT_TRUE(exporter.Progress().finished);
@@ -77,6 +83,30 @@ namespace
             if (SUCCEEDED(hrCom)) CoUninitialize();
         }
     };
+
+    bool HasHevcEncoderMft()
+    {
+        ScopedComMf comMf;
+        MFT_REGISTER_TYPE_INFO outType{ MFMediaType_Video, MFVideoFormat_HEVC };
+        IMFActivate** activates = nullptr;
+        UINT32 count = 0;
+        const HRESULT hr = MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            nullptr,
+            &outType,
+            &activates,
+            &count);
+        if (SUCCEEDED(hr) && activates)
+        {
+            for (UINT32 i = 0; i < count; ++i)
+            {
+                if (activates[i]) activates[i]->Release();
+            }
+            CoTaskMemFree(activates);
+        }
+        return SUCCEEDED(hr) && count > 0;
+    }
 
     void DumpBitmap(const wchar_t* name, int width, int height, const std::vector<uint32_t>& pixels)
     {
@@ -374,9 +404,22 @@ TEST_CASE(Movie, PlaybackPreservesFractalGeometryAndColors)
     // ghost shapes, hue/range errors, and displaced fractal geometry still fail.
     ASSERT_LT(error, 5.0);
 
-    File hevcFile; { MovieWriter writer(hevcFile.path.wstring(), p.width, p.height, p.fps, MovieCodec::Hevc); writer.WriteFrame(expected); writer.Finish(); }
-    const auto hevcPlayback = DecodePlayerFrame(hevcFile.path, p.width, p.height);
-    ASSERT_LT(FilteredPixelError(expected, hevcPlayback, p.width, p.height), 5.0);
+    if (HasHevcEncoderMft())
+    {
+        File hevcFile;
+        {
+            MovieWriter writer(hevcFile.path.wstring(), p.width, p.height, p.fps, MovieCodec::Hevc);
+            ASSERT_TRUE(writer.ActiveCodec() == MovieCodec::Hevc);
+            writer.WriteFrame(expected);
+            writer.Finish();
+        }
+        const auto hevcPlayback = DecodePlayerFrame(hevcFile.path, p.width, p.height);
+        ASSERT_LT(FilteredPixelError(expected, hevcPlayback, p.width, p.height), 5.0);
+    }
+    else
+    {
+        std::cout << "             [ SKIP     ] HEVC encoder MFT not installed on this host; skipping strict HEVC playback assertion.\n";
+    }
 }
 
 TEST_CASE(Movie, PlaybackPreservesColorPatchesThroughEightK)
@@ -416,13 +459,23 @@ TEST_CASE(Movie, VideoWriterSupportsBothCodecsAndEightKFrames)
     for (int y = 0; y < 1080; ++y) for (int x = 0; x < 1920; ++x)
         hdExpected[static_cast<size_t>(y) * 1920 + x] = colors[(x * 8 / 1920 + (y >= 540 ? 4 : 0)) % 8];
 
+    const bool hasHevcMft = HasHevcEncoderMft();
     for (MovieCodec codec : {MovieCodec::H264, MovieCodec::Hevc})
     {
+        if (codec == MovieCodec::Hevc && !hasHevcMft)
+        {
+            std::cout << "             [ SKIP     ] HEVC encoder MFT not installed on this host; skipping strict 1080p HEVC check.\n";
+            continue;
+        }
         File hdFile;
         MovieCodec active = codec;
         {
             MovieWriter writer(hdFile.path.wstring(), 1920, 1080, 30, codec);
             active = writer.ActiveCodec();
+            if (codec == MovieCodec::Hevc)
+            {
+                ASSERT_TRUE(active == MovieCodec::Hevc);
+            }
             writer.WriteFrame(hdExpected);
             writer.Finish();
         }

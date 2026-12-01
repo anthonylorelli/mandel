@@ -3,10 +3,10 @@
 
 namespace Mandelbrot
 {
-    BackgroundRenderer::BackgroundRenderer(NotifyReady notify, Compute compute, ExecutionMode executionMode)
+    BackgroundRenderer::BackgroundRenderer(NotifyReady notify, Compute compute, ExecutionMode executionMode, bool allowSoftwareGpu)
         : m_notify(std::move(notify))
         , m_compute(std::move(compute))
-        , m_engine(executionMode)
+        , m_engine(executionMode, allowSoftwareGpu)
         , m_worker([this] { Run(); })
     {
     }

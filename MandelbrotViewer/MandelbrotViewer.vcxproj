@@ -116,7 +116,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <OpenMPSupport>true</OpenMPSupport>
       <AdditionalIncludeDirectories>$(ProjectDir);$(IntermediateOutputPath);$(IntermediateOutputPath)Generated Files;$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;_WINDOWS;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;_WINDOWS;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -137,6 +137,9 @@
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <ClCompile>
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
     </ClCompile>
     <Link>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
@@ -306,6 +309,21 @@
       </PackagingOutputs>
     </ItemGroup>
     <Message Importance="high" Text="Bundling VC++ redist DLLs from '$(_ResolvedVcRedistDir)\$(Platform)': @(_VcRedistCandidate->'%(Filename)%(Extension)')" />
+  </Target>
+  <Target Name="_IncludeCliLauncherInMsix"
+          AfterTargets="GetPackagingOutputs"
+          Condition="'$(BuildMsix)' == 'true'">
+    <PropertyGroup>
+      <_CliLauncherPath>$(MSBuildThisFileDirectory)..\$(Platform)\$(Configuration)\MandelbrotViewer.com</_CliLauncherPath>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_CliLauncherPath)')">
+      <PackagingOutputs Include="$(_CliLauncherPath)">
+        <OutputGroup>ContentFilesProjectOutputGroup</OutputGroup>
+        <ProjectName>$(ProjectName)</ProjectName>
+        <TargetPath>MandelbrotViewer.com</TargetPath>
+      </PackagingOutputs>
+    </ItemGroup>
+    <Message Importance="high" Condition="Exists('$(_CliLauncherPath)')" Text="Bundling CLI console launcher into MSIX: $(_CliLauncherPath)" />
   </Target>
   <Target Name="_SyncLegacyProjectOutDir" AfterTargets="Build" Condition="'$(BuildMsix)' != 'true' and '$(OutDir)' != '$(ProjectDir)$(Platform)\$(Configuration)\'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)$(Platform)\$(Configuration)\" SkipUnchangedFiles="true" />

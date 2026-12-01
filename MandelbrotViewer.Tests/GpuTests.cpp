@@ -9,6 +9,7 @@
 #include "MoviePlan.h"
 #include "MovieZoomPyramid.h"
 #include <cstdlib>
+#include <limits>
 #include <thread>
 
 using namespace Mandelbrot;
@@ -2289,6 +2290,104 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
             ASSERT_TRUE(std::isfinite(v));
             ASSERT_GE(v, 0.0f);
         }
+    }
+}
+
+TEST_CASE(Gpu, CanSupportConfigMatrixCoversAllBranches)
+{
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    auto baseCfg = []()
+    {
+        FractalConfig c;
+        c.width = 64;
+        c.height = 48;
+        c.SetCenter(-0.5, 0.0);
+        c.zoom = 1.0;
+        c.maxIterations = 256;
+        return c;
+    };
+
+    // 1. Invalid dimensions, iteration counts, and zooms are always rejected.
+    {
+        auto c = baseCfg(); c.width = 0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.height = 0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.maxIterations = -1; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = 0.0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = -2.0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = std::numeric_limits<double>::quiet_NaN(); ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = std::numeric_limits<double>::infinity(); ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+
+    // 2. Shallow zoom (< GpuPerturbationThreshold): all 8 fractals supported; non-finite center rejected.
+    for (FractalType t : { FractalType::Mandelbrot, FractalType::BurningShip, FractalType::Tricorn,
+                           FractalType::Celtic, FractalType::Buffalo, FractalType::CubicMultibrot,
+                           FractalType::Phoenix, FractalType::Newton })
+    {
+        auto c = baseCfg();
+        c.fractalType = t;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+    }
+    {
+        auto c = baseCfg();
+        c.centerX = std::numeric_limits<double>::quiet_NaN();
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+
+    // 3. Julia set rules: only shallow Mandelbrot & BurningShip with finite bounded bailout.
+    {
+        auto c = baseCfg();
+        c.juliaSet = true;
+        c.juliaX = BigFloat(-0.75);
+        c.juliaY = BigFloat(0.11);
+        c.fractalType = FractalType::Mandelbrot;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::BurningShip;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::Tricorn;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::Newton;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::Mandelbrot;
+        c.zoom = 20.0;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.zoom = 1.0;
+        c.juliaX = BigFloat(1e20);
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+
+    // 4. Deep perturbation rules (>= GpuPerturbationThreshold).
+    {
+        auto c = baseCfg();
+        c.zoom = 200.0;
+        for (FractalType supported : { FractalType::Mandelbrot, FractalType::Tricorn,
+                                       FractalType::BurningShip, FractalType::Buffalo })
+        {
+            c.fractalType = supported;
+            ASSERT_TRUE(gpu.CanUseGpu(c));
+        }
+        for (FractalType cpuOnly : { FractalType::Celtic, FractalType::CubicMultibrot,
+                                     FractalType::Phoenix, FractalType::Newton })
+        {
+            c.fractalType = cpuOnly;
+            ASSERT_FALSE(gpu.CanUseGpu(c));
+        }
+
+        // Tricorn rejects extreme zoom > kGpuTricornMaxZoom (1e20).
+        c.fractalType = FractalType::Tricorn;
+        c.zoom = 1e25;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+
+        // Ultra-deep Mandelbrot supports EscapeTime but rejects orbit-trap / stripe coloring modes.
+        c.fractalType = FractalType::Mandelbrot;
+        c.zoom = 1e35;
+        c.coloringMode = ColoringMode::EscapeTime;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+        c.coloringMode = ColoringMode::StripeAverage;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.coloringMode = ColoringMode::OrbitTrapPoint;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
     }
 }
 

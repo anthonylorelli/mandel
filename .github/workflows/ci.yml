@@ -26,10 +26,12 @@ jobs:
             configuration: Release
             os: windows-latest
             run_tests: true
+            use_ccache: true
           - platform: ARM64
             configuration: Release
             os: windows-latest
             run_tests: false
+            use_ccache: false
 
     steps:
       - name: Checkout repository
@@ -56,6 +58,7 @@ jobs:
         run: nuget restore MandelbrotViewer.sln -PackagesDirectory packages
 
       - name: Setup ccache
+        if: matrix.use_ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ runner.os }}-${{ matrix.platform }}-${{ matrix.configuration }}
@@ -114,51 +117,51 @@ jobs:
             }
           }
 
-          # Prepare ccache masquerade directory (not in PATH) pointing to the real target-arch cl.exe.
+          # Prepare ccache masquerade directory (not in PATH) when matrix.use_ccache is enabled.
+          # ARM64 intentionally builds with UseCompilerCache=false so PCH and /GL LTCG stay CI-verified on every PR.
           $ccacheArgs = @()
-          $ccacheCmd = Get-Command ccache.exe -ErrorAction SilentlyContinue
-          $archSub = if ('${{ matrix.platform }}' -eq 'ARM64') { 'arm64' } else { 'x64' }
-          $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
-          $realCl = $null
-          if (Test-Path $msvcRoot) {
-            $realCl = Get-ChildItem -Path $msvcRoot -Directory |
-              Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
-              Sort-Object { [version]$_.Name } -Descending |
-              ForEach-Object { Join-Path $_.FullName "bin\Hostx64\$archSub\cl.exe" } |
-              Where-Object { Test-Path $_ } |
-              Select-Object -First 1 |
-              ForEach-Object { Get-Item $_ }
-          }
-          if ($ccacheCmd -and $realCl) {
-            $ccacheClDir = Join-Path $env:RUNNER_TEMP "ccache-cl-${{ matrix.platform }}"
-            New-Item -ItemType Directory -Path $ccacheClDir -Force | Out-Null
-            Copy-Item $ccacheCmd.Source (Join-Path $ccacheClDir "cl.exe") -Force
-            $realClDir = $realCl.DirectoryName
-            $hostX64Dir = Join-Path (Split-Path $realClDir -Parent) "x64"
-            $env:CCACHE_PATH = $realClDir
-            if (Test-Path $hostX64Dir) {
-              $env:PATH = "$realClDir;$hostX64Dir;$env:PATH"
-            } else {
-              $env:PATH = "$realClDir;$env:PATH"
+          $ccacheCmd = $null
+          if ('${{ matrix.use_ccache }}' -eq 'true') {
+            $ccacheCmd = Get-Command ccache.exe -ErrorAction SilentlyContinue
+            $archSub = if ('${{ matrix.platform }}' -eq 'ARM64') { 'arm64' } else { 'x64' }
+            $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+            $realCl = $null
+            if (Test-Path $msvcRoot) {
+              $realCl = Get-ChildItem -Path $msvcRoot -Directory |
+                Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+                Sort-Object { [version]$_.Name } -Descending |
+                ForEach-Object { Join-Path $_.FullName "bin\Hostx64\$archSub\cl.exe" } |
+                Where-Object { Test-Path $_ } |
+                Select-Object -First 1 |
+                ForEach-Object { Get-Item $_ }
             }
-            $env:CCACHE_SLOPPINESS = "time_macros,include_file_mtime,include_file_ctime"
-            $ccacheArgs += "/p:UseCompilerCache=true"
-            $ccacheArgs += "/p:CcacheClDir=$ccacheClDir"
-            Write-Host "Compiler cache enabled: $($ccacheCmd.Source) -> $($realCl.FullName)"
+            if ($ccacheCmd -and $realCl) {
+              $ccacheClDir = Join-Path $env:RUNNER_TEMP "ccache-cl-${{ matrix.platform }}"
+              New-Item -ItemType Directory -Path $ccacheClDir -Force | Out-Null
+              Copy-Item $ccacheCmd.Source (Join-Path $ccacheClDir "cl.exe") -Force
+              $realClDir = $realCl.DirectoryName
+              $hostX64Dir = Join-Path (Split-Path $realClDir -Parent) "x64"
+              $env:CCACHE_PATH = $realClDir
+              if (Test-Path $hostX64Dir) {
+                $env:PATH = "$realClDir;$hostX64Dir;$env:PATH"
+              } else {
+                $env:PATH = "$realClDir;$env:PATH"
+              }
+              $env:CCACHE_SLOPPINESS = "time_macros,include_file_mtime,include_file_ctime"
+              $ccacheArgs += "/p:UseCompilerCache=true"
+              $ccacheArgs += "/p:CcacheClDir=$ccacheClDir"
+              $ccacheArgs += "/p:WholeProgramOptimization=false"
+              Write-Host "Compiler cache enabled: $($ccacheCmd.Source) -> $($realCl.FullName)"
+            } else {
+              Write-Host "Compiler cache unavailable; building directly with MSVC (PCH + LTCG enabled)."
+            }
           } else {
-            Write-Host "Compiler cache unavailable; building directly with MSVC."
+            Write-Host "Building directly with MSVC (PCH + LTCG enabled for full release parity)."
           }
 
-          # Skip building MandelbrotViewer.Tests on ARM64 where tests are not executed.
-          $targetArgs = @()
-          if ('${{ matrix.run_tests }}' -ne 'true') {
-            $targetArgs += '/t:MandelbrotViewer;MandelbrotViewer_Cli'
-          }
-
-          Write-Host "Building with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk (targets: $($targetArgs -join ' '))"
+          Write-Host "Building full solution (including MandelbrotViewer.Tests) with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
           msbuild MandelbrotViewer.sln `
             /m `
-            @targetArgs `
             @ccacheArgs `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
@@ -166,7 +169,6 @@ jobs:
             /p:WindowsTargetPlatformVersion=$targetSdk `
             /p:TargetPlatformVersion=$targetSdk `
             /p:MultiProcessorCompilation=true `
-            /p:WholeProgramOptimization=false `
             /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -188,12 +190,26 @@ jobs:
           & $testExe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          # Verify TestHarness strict CLI validation (empty filter and unknown flags must fail non-zero).
+          $ErrorActionPreference = 'Continue'
+          & $testExe --filter __NonExistentTestPattern__ | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Error "Expected non-zero exit code when --filter matches 0 tests"
+            exit 1
+          }
+          & $testExe --unknown-flag | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Error "Expected non-zero exit code for unknown CLI flag"
+            exit 1
+          }
+
       - name: Upload build artifacts (${{ matrix.platform }})
         uses: actions/upload-artifact@v7
         with:
           name: MandelbrotViewer-${{ matrix.platform }}-${{ matrix.configuration }}
           path: |
             ${{ matrix.platform }}/${{ matrix.configuration }}/MandelbrotViewer.exe
+            ${{ matrix.platform }}/${{ matrix.configuration }}/MandelbrotViewer.com
             ${{ matrix.platform }}/${{ matrix.configuration }}/*.dll
             ${{ matrix.platform }}/${{ matrix.configuration }}/*.pri
             ${{ matrix.platform }}/${{ matrix.configuration }}/*.winmd
