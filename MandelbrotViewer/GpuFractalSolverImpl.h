@@ -15,6 +15,7 @@
 #include "GpuSolverTypes.h"
 
 #include <array>
+#include <chrono>
 #include <mutex>
 #include <vector>
 
@@ -62,7 +63,10 @@ namespace Mandelbrot
 
         std::mutex mutex;
         std::atomic<bool> available{ false };
+        bool allowSoftwareAdapter{ false };
         bool usingSoftwareAdapter{ false };
+        std::chrono::steady_clock::time_point nextRecoveryAttempt{};
+        uint32_t recoveryBackoffSec{ 2 };
         bool multiPassSubpixelsEnabled{ true };
         size_t multiPassSubpixelBatchLimit{ detail::kMaxMultiPassSubRays };
         size_t fullFrameAccumMaxPixels{ detail::kMaxFullFrameAccumPixels };
@@ -100,6 +104,10 @@ namespace Mandelbrot
         ComPtr<ID3D11Buffer> activeStateBuf;
         ComPtr<ID3D11UnorderedAccessView> activeStateUav;
         size_t activeStateCapElems{ 0 };
+
+        ComPtr<ID3D11Buffer> activeCycleBuf;
+        ComPtr<ID3D11UnorderedAccessView> activeCycleUav;
+        size_t activeCycleCapElems{ 0 };
 
         ComPtr<ID3D11Buffer> activeIdxBuf[2];
         ComPtr<ID3D11UnorderedAccessView> activeIdxUav[2];
@@ -210,6 +218,10 @@ namespace Mandelbrot
         std::vector<float> hostSubFloats;
 
         explicit Impl(bool allowSoftwareAdapter);
+
+        bool InitializeDeviceLocked() noexcept;
+        void ReleaseDeviceResourcesLocked() noexcept;
+        bool TryRecoverDeviceLocked() noexcept;
 
         bool CanSupportConfig(const FractalConfig& config) const noexcept;
         void CheckDeviceLost() noexcept;

@@ -26,7 +26,10 @@ namespace Mandelbrot
         const double cx = config.juliaX.ToDouble(), cy = config.juliaY.ToDouble();
         if (!std::isfinite(cx) || !std::isfinite(cy)) throw std::invalid_argument("Invalid Julia parameter.");
         const double zoom = std::clamp(config.zoom, 1e-12, MaxZoom);
-        const double step = 3.0 / zoom / config.width;
+        int spanExp = 0;
+        const double stepMant = std::frexp(3.0 / zoom, &spanExp) / static_cast<double>(config.width);
+        const double step = std::ldexp(stepMant, spanExp);
+        const bool subDoubleStep = (step < 1e-290);
         const ColoringMode coloringMode = config.coloringMode;
         const bool useOrbitColor = (coloringMode != ColoringMode::EscapeTime);
         // R >= 4 and R^2 >= 4|c| guarantees escape, including parameters outside Mandelbrot/Burning Ship.
@@ -55,8 +58,10 @@ namespace Mandelbrot
         };
         auto seed = [&](double px, double py)
         {
-            return std::pair{ centerX + BigFloat((px + 0.5 - config.width * 0.5) * step),
-                centerY + BigFloat((config.height * 0.5 - py - 0.5) * step) };
+            return std::pair{
+                centerX + BigFloat::FromMantExp((px + 0.5 - config.width * 0.5) * stepMant, spanExp),
+                centerY + BigFloat::FromMantExp((config.height * 0.5 - py - 0.5) * stepMant, spanExp)
+            };
         };
         auto stepBigFloatJulia = [&](BigFloat& zr, BigFloat& zi, const BigFloat& r2, const BigFloat& i2)
         {
@@ -145,8 +150,8 @@ namespace Mandelbrot
         auto extendedPixel = [&](double px, double py) -> float
         {
             ensurePreciseOrbit();
-            BigFloat dx((px + 0.5 - config.width * 0.5) * step);
-            BigFloat dy((config.height * 0.5 - py - 0.5) * step);
+            BigFloat dx = BigFloat::FromMantExp((px + 0.5 - config.width * 0.5) * stepMant, spanExp);
+            BigFloat dy = BigFloat::FromMantExp((config.height * 0.5 - py - 0.5) * stepMant, spanExp);
             const BigFloat limit(bailout2);
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
             for (int iter = 0; iter < config.maxIterations; ++iter)
@@ -183,6 +188,10 @@ namespace Mandelbrot
         auto evalPixel = [&](double px, double py) -> float
         {
             if (canceled()) return -1.0f;
+            if (deep && subDoubleStep)
+            {
+                return extendedPixel(px, py);
+            }
             const double ox = (px + 0.5 - config.width * 0.5) * step;
             const double oy = (config.height * 0.5 - py - 0.5) * step;
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
@@ -199,7 +208,7 @@ namespace Mandelbrot
                     {
                         orbitColor.Sample(zr, zi, mag);
                     }
-                    if (mag > bailout2) return finish(zr, zi, iter, orbitColor);
+                    if (!std::isfinite(mag) || mag > bailout2) return finish(zr, zi, iter, orbitColor);
                     const double nextR = zr * zr - zi * zi + cx;
                     zi = burningShip ? (-2.0 * std::abs(zr * zi) + cy) : (2.0 * zr * zi + cy);
                     zr = nextR;
@@ -228,8 +237,28 @@ namespace Mandelbrot
                 const auto& ref = orbit[iter];
                 const double zr = ref.x + dx, zi = ref.y + dy;
                 const double mag = zr * zr + zi * zi;
+                if (!std::isfinite(mag)) return exactPixel(px, py);
+
+                bool cancellationRisk = false;
+                if (iter > 0)
+                {
+                    const double maxComp = std::max({ std::abs(ref.x), std::abs(ref.y), std::abs(dx), std::abs(dy) });
+                    if (maxComp > 0.0 && maxComp < 1e-150)
+                    {
+                        int e = 0;
+                        (void)std::frexp(maxComp, &e);
+                        const double srx = std::ldexp(ref.x, -e), sry = std::ldexp(ref.y, -e);
+                        const double sdx = std::ldexp(dx, -e), sdy = std::ldexp(dy, -e);
+                        const double szr = srx + sdx, szi = sry + sdy;
+                        cancellationRisk = (szr * szr + szi * szi) < 1e-12 * (srx * srx + sry * sry + sdx * sdx + sdy * sdy);
+                    }
+                    else
+                    {
+                        cancellationRisk = mag < 1e-12 * (ref.x * ref.x + ref.y * ref.y + dx * dx + dy * dy);
+                    }
+                }
                 if (std::abs(mag - bailout2) < 1e-12 * bailout2 ||
-                    (iter > 0 && mag < 1e-12 * (ref.x * ref.x + ref.y * ref.y + dx * dx + dy * dy)) ||
+                    cancellationRisk ||
                     (burningShip && iter > 0 &&
                         (std::abs(zr) < 1e-6 * (std::abs(ref.x) + std::abs(dx)) ||
                          std::abs(zi) < 1e-6 * (std::abs(ref.y) + std::abs(dy)))))

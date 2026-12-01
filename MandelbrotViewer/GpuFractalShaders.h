@@ -11,6 +11,27 @@ namespace Mandelbrot::detail
     const char* GetMovieShutterShaderSource() noexcept;
 }
 
+#define MANDEL_HLSL_NEWTON_HELPERS \
+"\nfloat EncodeNewtonIteration(int root, float iter)\n" \
+"{\n" \
+"    float clamped = isfinite(iter) ? max(0.0f, iter) : 0.0f;\n" \
+"    uint bits = asuint(clamped + 1.0f);\n" \
+"    uint basin = uint(clamp(root, 0, 2));\n" \
+"    return asfloat((bits & ~3u) | basin);\n" \
+"}\n\n" \
+"int NewtonBasin(float encoded)\n" \
+"{\n" \
+"    if (encoded < 0.0f) return -1;\n" \
+"    uint basin = asuint(encoded) & 3u;\n" \
+"    return int(min(basin, 2u));\n" \
+"}\n\n" \
+"float DecodeNewtonSteps(float encoded)\n" \
+"{\n" \
+"    if (encoded < 0.0f) return -1.0f;\n" \
+"    uint bits = asuint(encoded);\n" \
+"    return max(0.0f, asfloat(bits & ~3u) - 1.0f);\n" \
+"}\n"
+
 #define MANDEL_HLSL_ORBIT_COLOR_HELPERS \
 "\nfloat EncodeTrapPotential(float smoothPhase)\n" \
 "{\n" \
@@ -51,11 +72,11 @@ namespace Mandelbrot::detail
 "        float curAvg = stripeSum / float(stripeCount);\n" \
 "        float avg = curAvg;\n" \
 "        float t = 1.0f;\n" \
-"        if (smoothFlag != 0u && stripeCount >= 2u && escapeMod2 > 1.0f && effBailout2 > 1.0f)\n" \
+"        if (smoothFlag != 0u && stripeCount >= 2u && isfinite(escapeMod2) && escapeMod2 > 1.0f && effBailout2 > 1.0f)\n" \
 "        {\n" \
 "            float logZn = 0.5f * log(escapeMod2);\n" \
 "            float logR = 0.5f * log(effBailout2);\n" \
-"            if (logZn > 0.0f && logR > 0.0f)\n" \
+"            if (isfinite(logZn) && logZn > 0.0f && logR > 0.0f)\n" \
 "            {\n" \
 "                float invLnDeg = (fType == 5u) ? 0.9102392266f : 1.4426950409f;\n" \
 "                t = saturate(1.0f - log(max(logZn / logR, 1e-12f)) * invLnDeg);\n" \

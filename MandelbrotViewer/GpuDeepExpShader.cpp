@@ -59,6 +59,13 @@ struct GpuPerturbState
     uint iter;
 };
 
+struct GpuPerturbCycleState
+{
+    float chkX, chkY;
+    int chkExp;
+    uint periodAndSince;
+};
+
 Buffer<float2> OrbitFast : register(t0);
 StructuredBuffer<GpuOrbitPointExp> OrbitFull : register(t1);
 StructuredBuffer<GpuCoordExp> ColCoordsExp : register(t2);
@@ -73,6 +80,7 @@ RWStructuredBuffer<float> OutSubpixelsFlat : register(u1);
 RWStructuredBuffer<GpuPerturbState> ActiveState : register(u2);
 RWBuffer<uint> OutActiveIndices : register(u3);
 RWBuffer<uint> OutActiveCount : register(u4);
+RWStructuredBuffer<GpuPerturbCycleState> ActiveCycle : register(u5);
 
 groupshared float2 s_orbitFast[DEEP_LDS_FAST_SIZE];
 groupshared float2 s_orbitRm[DEEP_LDS_EXP_SIZE];
@@ -82,6 +90,13 @@ groupshared uint s_groupBase;
 
 void Renorm2(inout float mx, inout float my, inout int e)
 {
+    if (!isfinite(mx) || !isfinite(my))
+    {
+        mx = 0.5f;
+        my = 0.0f;
+        e = 1073741824;
+        return;
+    }
     float a = max(abs(mx), abs(my));
     if (!(a > 0.0f)) { mx = 0.0f; my = 0.0f; e = -1073741824; return; }
     if (a < 1.1754944e-38f)
@@ -94,7 +109,7 @@ void Renorm2(inout float mx, inout float my, inout int e)
     }
     uint bits = asuint(a);
     int biasedExp = int((bits >> 23) & 255u);
-    if (biasedExp >= 255) { mx = 0.0f; my = 0.0f; e = -1073741824; return; }
+    if (biasedExp >= 255) { mx = 0.5f; my = 0.0f; e = 1073741824; return; }
     if (biasedExp >= 253)
     {
         mx *= 0.25f;
@@ -112,6 +127,7 @@ void Renorm2(inout float mx, inout float my, inout int e)
 
 void FloatExpAdd(float ax, float ay, int ae, float bx, float by, int be, out float ox, out float oy, out int oe)
 {
+    if (ae >= 100000000 || be >= 100000000) { ox = 0.5f; oy = 0.0f; oe = 1073741824; return; }
     if (ae <= -100000000) { ox = bx; oy = by; oe = be; Renorm2(ox, oy, oe); return; }
     if (be <= -100000000) { ox = ax; oy = ay; oe = ae; Renorm2(ox, oy, oe); return; }
     if (ae >= be)
@@ -135,6 +151,7 @@ bool FloatExpLess(float dmx, float dmy, int de, float radMant, int radExp)
 {
     if (radExp <= -100000000) return false;
     if (de <= -100000000) return true;
+    if (de >= 100000000) return false;
     int diff = de - radExp;
     if (diff < -1) return true;
     if (diff > 1) return false;
@@ -145,6 +162,7 @@ bool FloatExpLess(float dmx, float dmy, int de, float radMant, int radExp)
 bool StepDeepExp(
     GpuCoordExp cx, GpuCoordExp cy, uint fastLim, uint expLim, uint iterLimit,
     inout float dmx, inout float dmy, inout int dExp, inout uint m, inout uint iter,
+    inout float chkMx, inout float chkMy, inout int chkExp, inout uint rebasePeriod, inout uint rebasesSince,
     out float outResult)
 {
     outResult = -1.0f;
@@ -174,11 +192,7 @@ bool StepDeepExp(
     float escZx = 0.0f, escZy = 0.0f;
     int escExp = 0;
     bool escaped = false;
-
-    // Exact cycle check on m == 0 rebases (zero instructions inside tight inner loops)
-    float chkMx = 2.0f, chkMy = 2.0f;
-    int chkExp = -1073741823;
-    uint rebasePeriod = 4u, rebasesSince = 0u;
+    bool overflowEscaped = false;
 
     [loop]
     while (iter < stopIter)
@@ -199,7 +213,7 @@ bool StepDeepExp(
                 float zx = rx + dx;
                 float zy = ry + dy;
                 float mod2 = zx * zx + zy * zy;
-                if (mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
+                if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
                 float dz2 = dx * dx + dy * dy;
                 if (m == refLen || (m > 0u && mod2 < dz2))
                 {
@@ -255,21 +269,49 @@ bool StepDeepExp(
             rExp = op.rExp;
         }
 
-        if (dExp > 10)
+        if (dExp >= 100000000)
         {
-            escZx = dmx;
-            escZy = dmy;
-            escExp = dExp;
             escaped = true;
+            overflowEscaped = true;
             break;
         }
-        if (rExp >= 1 || dExp >= 1)
+        if (dExp > 10 || rExp > 10)
         {
-            float rScale = (rExp >= -125 && rExp <= 10) ? asfloat(uint(127 + rExp) << 23) : 0.0f;
-            float dScale = (dExp >= -125 && dExp <= 10) ? asfloat(uint(127 + dExp) << 23) : 0.0f;
+            float emx, emy;
+            int eExp;
+            FloatExpAdd(rmx, rmy, rExp, dmx, dmy, dExp, emx, emy, eExp);
+            if (eExp >= 100000000)
+            {
+                escaped = true;
+                overflowEscaped = true;
+                break;
+            }
+            bool didEscape = (eExp >= 4);
+            if (!didEscape && eExp >= 2)
+            {
+                float sc = asfloat(uint(127 + eExp) << 23);
+                float ezx = emx * sc;
+                float ezy = emy * sc;
+                float emod2 = ezx * ezx + ezy * ezy;
+                didEscape = (!isfinite(emod2) || emod2 > 16.0f);
+            }
+            if (didEscape)
+            {
+                escZx = emx;
+                escZy = emy;
+                escExp = eExp;
+                escaped = true;
+                break;
+            }
+        }
+        else if (rExp >= 1 || dExp >= 1)
+        {
+            float rScale = (rExp >= -125) ? asfloat(uint(127 + rExp) << 23) : 0.0f;
+            float dScale = (dExp >= -125) ? asfloat(uint(127 + dExp) << 23) : 0.0f;
             float zx = rmx * rScale + dmx * dScale;
             float zy = rmy * rScale + dmy * dScale;
-            if (zx * zx + zy * zy > 16.0f) { escZx = zx; escZy = zy; escExp = 0; escaped = true; break; }
+            float mod2 = zx * zx + zy * zy;
+            if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escExp = 0; escaped = true; break; }
         }
 
         bool doRebase = (m == refLen);
@@ -281,7 +323,7 @@ bool StepDeepExp(
             if (!doRebase && m > 0u)
             {
                 int cExp = max(zExp, dExp);
-                if (cExp > -100000000)
+                if (cExp > -100000000 && cExp < 100000000)
                 {
                     float zs = (zExp > -100000000 && (cExp - zExp) < 30) ? asfloat(uint(127 - (cExp - zExp)) << 23) : 0.0f;
                     float ds = (dExp > -100000000 && (cExp - dExp) < 30) ? asfloat(uint(127 - (cExp - dExp)) << 23) : 0.0f;
@@ -295,6 +337,12 @@ bool StepDeepExp(
         {
             dmx = zmx; dmy = zmy; dExp = zExp; m = 0u;
             rmx = 0.0f; rmy = 0.0f; rExp = -1073741824;
+            if (dExp >= 100000000)
+            {
+                escaped = true;
+                overflowEscaped = true;
+                break;
+            }
             if (dExp == chkExp && dmx == chkMx && dmy == chkMy)
             {
                 iter = maxIter;
@@ -360,7 +408,7 @@ bool StepDeepExp(
         return false;
     }
 
-    if (smoothFlag == 0u)
+    if (smoothFlag == 0u || overflowEscaped)
     {
         outResult = float(iter);
         return true;
@@ -370,14 +418,15 @@ bool StepDeepExp(
     {
         float log2Mod = float(escExp) + 0.5f * log2(max(escZx * escZx + escZy * escZy, 1e-30f));
         float logZ = max(log2Mod * 0.69314718f, 1e-6f);
-        outResult = max(0.0f, float(iter) + 1.0f - log2(logZ));
+        float nu = float(iter) + 1.0f - log2(logZ);
+        outResult = isfinite(nu) ? max(0.0f, nu) : float(iter);
         return true;
     }
 
     float zr = escZx, zi = escZy;
     float zr2 = zr * zr, zi2 = zi * zi;
     uint sIter = iter;
-    for (uint extra = 0u; extra < 3u && (zr2 + zi2) < 1e18f; ++extra)
+    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
     {
         zi = 2.0f * zr * zi + refCy;
         zr = zr2 - zi2 + refCx;
@@ -385,7 +434,12 @@ bool StepDeepExp(
         zi2 = zi * zi;
         ++sIter;
     }
-    outResult = max(0.0f, float(sIter) + 1.0f - log2(log(zr2 + zi2) * 0.5f));
+    float m2 = zr2 + zi2;
+    if (!isfinite(m2) || m2 <= 1.0f) { outResult = float(sIter); return true; }
+    float logZn = log(m2) * 0.5f;
+    if (!isfinite(logZn) || logZn <= 0.0f) { outResult = float(sIter); return true; }
+    float nu = float(sIter) + 1.0f - log2(logZn);
+    outResult = isfinite(nu) ? max(0.0f, nu) : float(sIter);
     return true;
 }
 
@@ -394,8 +448,12 @@ float EvalDeepExp(GpuCoordExp cx, GpuCoordExp cy, uint fastLim, uint expLim)
     float dmx = 0.0f, dmy = 0.0f;
     int dExp = -1073741824;
     uint m = 0u, iter = 0u;
+    float chkMx = 2.0f, chkMy = 2.0f;
+    int chkExp = -1073741823;
+    uint rebasePeriod = 4u, rebasesSince = 0u;
     float res = -1.0f;
-    StepDeepExp(cx, cy, fastLim, expLim, maxIter, dmx, dmy, dExp, m, iter, res);
+    StepDeepExp(cx, cy, fastLim, expLim, maxIter, dmx, dmy, dExp, m, iter,
+        chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
     return res;
 }
 
@@ -445,8 +503,12 @@ void CSPrimaryStage0(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
         float dmx = 0.0f, dmy = 0.0f;
         int dExp = -1073741824;
         uint m = 0u, iter = 0u;
+        float chkMx = 2.0f, chkMy = 2.0f;
+        int chkExp = -1073741823;
+        uint rebasePeriod = 4u, rebasesSince = 0u;
         float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[tid.x * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim, stageIterLimit, dmx, dmy, dExp, m, iter, res);
+        bool done = StepDeepExp(ColCoordsExp[tid.x * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim, stageIterLimit,
+            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutIters[fullIdx] = res;
@@ -456,6 +518,10 @@ void CSPrimaryStage0(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
             GpuPerturbState st;
             st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
             ActiveState[fullIdx] = st;
+            GpuPerturbCycleState cyc;
+            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[fullIdx] = cyc;
             keepAlive = true;
         }
     }
@@ -499,11 +565,17 @@ void CSPrimaryResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint py = pix / width;
         uint px = pix - py * width;
         GpuPerturbState st = ActiveState[pix];
+        GpuPerturbCycleState cyc = ActiveCycle[pix];
         float dmx = st.x, dmy = st.y;
         int dExp = st.exp;
         uint m = st.m, iter = st.iter;
+        float chkMx = cyc.chkX, chkMy = cyc.chkY;
+        int chkExp = cyc.chkExp;
+        uint rebasePeriod = max(4u, cyc.periodAndSince >> 16);
+        uint rebasesSince = cyc.periodAndSince & 0xFFFFu;
         float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[px * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim, stageIterLimit, dmx, dmy, dExp, m, iter, res);
+        bool done = StepDeepExp(ColCoordsExp[px * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim, stageIterLimit,
+            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutIters[pix] = res;
@@ -512,6 +584,9 @@ void CSPrimaryResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         {
             st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
             ActiveState[pix] = st;
+            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[pix] = cyc;
             keepAlive = true;
         }
     }
@@ -584,8 +659,12 @@ void CSSubpixelsStage0(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         float dmx = 0.0f, dmy = 0.0f;
         int dExp = -1073741824;
         uint m = 0u, iter = 0u;
+        float chkMx = 2.0f, chkMy = 2.0f;
+        int chkExp = -1073741823;
+        uint rebasePeriod = 4u, rebasesSince = 0u;
         float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim, stageIterLimit, dmx, dmy, dExp, m, iter, res);
+        bool done = StepDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim, stageIterLimit,
+            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutSubpixelsFlat[sIdx] = res;
@@ -595,6 +674,10 @@ void CSSubpixelsStage0(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             GpuPerturbState st;
             st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
             ActiveState[localIdx] = st;
+            GpuPerturbCycleState cyc;
+            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[localIdx] = cyc;
             keepAlive = true;
         }
     }
@@ -643,11 +726,17 @@ void CSSubpixelsResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint kx = (corner & 1u) ? 2u : 0u;
         uint ky = (corner & 2u) ? 2u : 0u;
         GpuPerturbState st = ActiveState[localIdx];
+        GpuPerturbCycleState cyc = ActiveCycle[localIdx];
         float dmx = st.x, dmy = st.y;
         int dExp = st.exp;
         uint m = st.m, iter = st.iter;
+        float chkMx = cyc.chkX, chkMy = cyc.chkY;
+        int chkExp = cyc.chkExp;
+        uint rebasePeriod = max(4u, cyc.periodAndSince >> 16);
+        uint rebasesSince = cyc.periodAndSince & 0xFFFFu;
         float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim, stageIterLimit, dmx, dmy, dExp, m, iter, res);
+        bool done = StepDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim, stageIterLimit,
+            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutSubpixelsFlat[sIdx] = res;
@@ -656,6 +745,9 @@ void CSSubpixelsResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         {
             st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
             ActiveState[localIdx] = st;
+            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[localIdx] = cyc;
             keepAlive = true;
         }
     }

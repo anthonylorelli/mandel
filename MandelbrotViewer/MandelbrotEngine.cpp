@@ -111,7 +111,9 @@ namespace Mandelbrot
             BigFloat hpX;
             BigFloat hpY;
             config.ResolveHpCenter(hpX, hpY);
-            return ComputeDeepZoom(config, hpX, hpY, outIterations, cancelToken, subpixelSamples);
+            return ComputeDeepZoomFrame(
+                config, hpX, hpY, cpuMode, m_deepCache,
+                m_sampleWeights, outIterations, cancelToken, subpixelSamples);
         }
 
         const auto startTime = std::chrono::high_resolution_clock::now();
@@ -147,7 +149,6 @@ namespace Mandelbrot
             return detail::EvalStandardPoint(type, cx, cy, maxIter, smooth, coloringMode);
         };
 
-#if defined(_M_ARM64)
         if (cpuMode == ExecutionMode::Automatic &&
             type == FractalType::Mandelbrot &&
             coloringMode == ColoringMode::EscapeTime &&
@@ -166,6 +167,24 @@ namespace Mandelbrot
                 float* row = outIterations.data() + static_cast<size_t>(py) * width;
                 const double cy = config.centerY + (halfH - (static_cast<double>(py) + 0.5)) * dy;
                 int px = pxStart;
+                auto tryCertifyRemainder = [&]() noexcept
+                {
+                    auto tryCertify = [&](int count) noexcept -> bool
+                    {
+                        const int firstP = px, lastP = px + count - 1;
+                        const double midCx = config.centerX + ((0.5 * (firstP + lastP) + 0.5) - halfW) * dx;
+                        const double halfSpan = 0.5 * static_cast<double>(lastP - firstP) * dx;
+                        if (!detail::CertifyMandelbrotStandardInteriorStrip(midCx, cy, halfSpan, maxIter)) return false;
+                        std::fill(row + firstP, row + lastP + 1, -1.0f);
+                        px += count;
+                        return true;
+                    };
+                    if (tryCertify(std::min(16, pxEnd - px)) && px + 8 <= pxEnd)
+                    {
+                        tryCertify(pxEnd - px);
+                    }
+                };
+#if defined(_M_ARM64)
                 while (px + 3 < pxEnd)
                 {
                     if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
@@ -181,20 +200,7 @@ namespace Mandelbrot
                     px += 4;
                     if (allInterior && px + 8 <= pxEnd && quadSteps * ((pxEnd - px) / 4) >= maxIter * 2)
                     {
-                        auto tryCertify = [&](int count) noexcept -> bool
-                        {
-                            const int firstP = px, lastP = px + count - 1;
-                            const double midCx = config.centerX + ((0.5 * (firstP + lastP) + 0.5) - halfW) * dx;
-                            const double halfSpan = 0.5 * static_cast<double>(lastP - firstP) * dx;
-                            if (!detail::CertifyMandelbrotStandardInteriorStrip(midCx, cy, halfSpan, maxIter)) return false;
-                            std::fill(row + firstP, row + lastP + 1, -1.0f);
-                            px += count;
-                            return true;
-                        };
-                        if (tryCertify(std::min(16, pxEnd - px)) && px + 8 <= pxEnd)
-                        {
-                            tryCertify(pxEnd - px);
-                        }
+                        tryCertifyRemainder();
                     }
                 }
                 for (; px + 1 < pxEnd; px += 2)
@@ -205,10 +211,32 @@ namespace Mandelbrot
                     detail::EvalMandelbrotPair(x0, x1, cy, maxIter, smooth, row + px);
                 }
                 if (px < pxEnd) row[px] = evalStandardPixel(px, py);
+#else
+                int consecutiveInterior = 0;
+                while (px < pxEnd)
+                {
+                    if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
+                    const float val = evalStandardPixel(px, py);
+                    row[px] = val;
+                    ++px;
+                    if (val < 0.0f)
+                    {
+                        ++consecutiveInterior;
+                        if (consecutiveInterior >= 4 && maxIter >= 64 && px + 8 <= pxEnd)
+                        {
+                            tryCertifyRemainder();
+                            consecutiveInterior = 0;
+                        }
+                    }
+                    else
+                    {
+                        consecutiveInterior = 0;
+                    }
+                }
+#endif
             }
         }
         else
-#endif
         {
             detail::ExecuteRenderPass(
                 width,

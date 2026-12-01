@@ -64,7 +64,7 @@ float FinishPerturbSmooth(uint fType, uint iter, float zr, float zi, float cxApp
     uint sIter = iter;
 
     [loop]
-    for (uint extra = 0u; extra < 3u && (zr2 + zi2) < 1e18f; ++extra)
+    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
     {
         if (fType == 0u)
         {
@@ -91,8 +91,12 @@ float FinishPerturbSmooth(uint fType, uint iter, float zr, float zi, float cxApp
         ++sIter;
     }
 
-    float logZn = log(zr2 + zi2) * 0.5f;
-    return max(0.0f, float(sIter) + 1.0f - log2(logZn));
+    float m2 = zr2 + zi2;
+    if (!isfinite(m2) || m2 <= 1.0f) return float(sIter);
+    float logZn = log(m2) * 0.5f;
+    if (!isfinite(logZn) || logZn <= 0.0f) return float(sIter);
+    float nu = float(sIter) + 1.0f - log2(logZn);
+    return isfinite(nu) ? max(0.0f, nu) : float(sIter);
 }
 
 float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
@@ -133,7 +137,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                     float zy = r.y + dy;
                     float mod2 = zx * zx + zy * zy;
                     float dz2 = dx * dx + dy * dy;
-                    if (mod2 > 16.0f || mod2 < dz2) break;
+                    if (!isfinite(mod2) || mod2 > 16.0f || mod2 < dz2) break;
                     float sx = r.x + zx;
                     float sy = r.y + zy;
                     float nextDx = sx * dx - sy * dy + dcx;
@@ -154,7 +158,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             {
                 SampleOrbitColor(zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
-            if (mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+            if (!isfinite(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
 
             bool doRebase = (m == refLen);
             if (!doRebase && m > 0u)
@@ -192,7 +196,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                         float2 r = s_orbit[m];
                         float zx = r.x + dx, zy = r.y + dy;
                         float mod2 = zx * zx + zy * zy;
-                        if (mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        if (!isfinite(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
                         float sx = r.x + zx, sy = r.y + zy;
                         float daX = DiffAbsF(r.x, dx), daY = DiffAbsF(r.y, dy);
                         float nextDx = sx * dx - sy * dy + dcx;
@@ -209,7 +213,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                         float2 r = s_orbit[m];
                         float zx = r.x + dx, zy = r.y + dy;
                         float mod2 = zx * zx + zy * zy;
-                        if (mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        if (!isfinite(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
                         float sx = r.x + zx, sy = r.y + zy;
                         float nextDx = sx * dx - sy * dy + dcx;
                         dy = -(sx * dy + sy * dx) + dcy;
@@ -225,7 +229,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                         float2 r = s_orbit[m];
                         float zx = r.x + dx, zy = r.y + dy;
                         float mod2 = zx * zx + zy * zy;
-                        if (mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        if (!isfinite(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
                         float sx = r.x + zx, sy = r.y + zy;
                         float daX = DiffAbsF(r.x, dx), daY = DiffAbsF(r.y, dy);
                         float nextDx = DiffAbsF((r.x - r.y) * (r.x + r.y), sx * dx - sy * dy) + dcx;
@@ -246,7 +250,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             {
                 SampleOrbitColor(zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
-            if (mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+            if (!isfinite(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
 
             bool doRebase = (m == refLen);
             if (!doRebase && m > 0u)
@@ -369,6 +373,13 @@ struct GpuPerturbState
     uint iter;
 };
 
+struct GpuPerturbCycleState
+{
+    float chkX, chkY;
+    int chkExp;
+    uint periodAndSince;
+};
+
 Buffer<float2> OrbitFast : register(t0);
 Buffer<float> ColCoords : register(t1);
 Buffer<float> RowCoords : register(t2);
@@ -382,6 +393,7 @@ RWStructuredBuffer<float> OutSubpixelsFlat : register(u1);
 RWStructuredBuffer<GpuPerturbState> ActiveState : register(u2);
 RWBuffer<uint> OutActiveIndices : register(u3);
 RWBuffer<uint> OutActiveCount : register(u4);
+RWStructuredBuffer<GpuPerturbCycleState> ActiveCycle : register(u5);
 
 groupshared float2 s_orbit[LDS_ORBIT_SIZE];
 groupshared uint s_groupCount;
@@ -390,6 +402,7 @@ groupshared uint s_groupBase;
 bool StepPerturbLdsBla(
     float dcx, float dcy, uint sharedLim, uint iterLimit,
     inout float dx, inout float dy, inout uint m, inout uint iter,
+    inout float chkDx, inout float chkDy, inout uint rebasePeriod, inout uint rebasesSince,
     out float outResult)
 {
     outResult = -1.0f;
@@ -410,10 +423,6 @@ bool StepPerturbLdsBla(
     float blaBurstFloor = max(blaMaxRadius, 1e-15f);
     uint stopIter = min(iterLimit, maxIter);
 
-    // Exact cycle check on m == 0 rebases (zero instructions inside tight inner loops)
-    float chkDx = 1e30f, chkDy = 1e30f;
-    uint rebasePeriod = 4u, rebasesSince = 0u;
-
     [loop]
     while (iter < stopIter)
     {
@@ -429,7 +438,7 @@ bool StepPerturbLdsBla(
                 float zy = r.y + dy;
                 float mod2 = zx * zx + zy * zy;
                 float dz2 = dx * dx + dy * dy;
-                if (mod2 > 16.0f || mod2 < dz2 || dz2 < 1e-30f) break;
+                if (!isfinite(mod2) || mod2 > 16.0f || mod2 < dz2 || dz2 < 1e-30f) break;
                 float sx = r.x + zx;
                 float sy = r.y + zy;
                 float nextDx = sx * dx - sy * dy + dcx;
@@ -447,7 +456,7 @@ bool StepPerturbLdsBla(
         float zx = rx + dx;
         float zy = ry + dy;
         float mod2 = zx * zx + zy * zy;
-        if (mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
+        if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
 
         bool doRebase = (m == refLen);
         if (!doRebase && m > 0u && max(abs(rx), abs(ry)) < 3.0f * maxD && maxD > 0.0f)
@@ -494,6 +503,7 @@ bool StepPerturbLdsBla(
                 if (!(maxD * 1.41421356f < blk.radius)) continue;
                 float nx = (blk.ar * dx - blk.ai * dy) + (blk.br * dcx - blk.bi * dcy);
                 float ny = (blk.ar * dy + blk.ai * dx) + (blk.br * dcy + blk.bi * dcx);
+                if (!isfinite(nx) || !isfinite(ny)) continue;
                 dx = nx; dy = ny;
                 skipped = len;
                 break;
@@ -532,7 +542,7 @@ bool StepPerturbLdsBla(
     float zr = escZx, zi = escZy;
     float zr2 = zr * zr, zi2 = zi * zi;
     uint sIter = iter;
-    for (uint extra = 0u; extra < 3u && (zr2 + zi2) < 1e18f; ++extra)
+    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
     {
         zi = 2.0f * zr * zi + cyApprox;
         zr = zr2 - zi2 + cxApprox;
@@ -540,7 +550,12 @@ bool StepPerturbLdsBla(
         zi2 = zi * zi;
         ++sIter;
     }
-    outResult = max(0.0f, float(sIter) + 1.0f - log2(log(zr2 + zi2) * 0.5f));
+    float m2 = zr2 + zi2;
+    if (!isfinite(m2) || m2 <= 1.0f) { outResult = float(sIter); return true; }
+    float logZn = log(m2) * 0.5f;
+    if (!isfinite(logZn) || logZn <= 0.0f) { outResult = float(sIter); return true; }
+    float nu = float(sIter) + 1.0f - log2(logZn);
+    outResult = isfinite(nu) ? max(0.0f, nu) : float(sIter);
     return true;
 }
 
@@ -548,8 +563,10 @@ float EvalPerturbLdsBla(float dcx, float dcy, uint sharedLim)
 {
     float dx = 0.0f, dy = 0.0f;
     uint m = 0u, iter = 0u;
+    float chkDx = 1e30f, chkDy = 1e30f;
+    uint rebasePeriod = 4u, rebasesSince = 0u;
     float res = -1.0f;
-    StepPerturbLdsBla(dcx, dcy, sharedLim, maxIter, dx, dy, m, iter, res);
+    StepPerturbLdsBla(dcx, dcy, sharedLim, maxIter, dx, dy, m, iter, chkDx, chkDy, rebasePeriod, rebasesSince, res);
     return res;
 }
 
@@ -586,8 +603,11 @@ void CSPrimaryStage0(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
     {
         float dx = 0.0f, dy = 0.0f;
         uint m = 0u, iter = 0u;
+        float chkDx = 1e30f, chkDy = 1e30f;
+        uint rebasePeriod = 4u, rebasesSince = 0u;
         float res = -1.0f;
-        bool done = StepPerturbLdsBla(ColCoords[tid.x * 3u + 1u], RowCoords[py * 3u + 1u], sharedLim, stageIterLimit, dx, dy, m, iter, res);
+        bool done = StepPerturbLdsBla(ColCoords[tid.x * 3u + 1u], RowCoords[py * 3u + 1u], sharedLim, stageIterLimit,
+            dx, dy, m, iter, chkDx, chkDy, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutIters[fullIdx] = res;
@@ -597,6 +617,10 @@ void CSPrimaryStage0(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
             GpuPerturbState st;
             st.x = dx; st.y = dy; st.exp = 0; st.m = m; st.iter = iter;
             ActiveState[fullIdx] = st;
+            GpuPerturbCycleState cyc;
+            cyc.chkX = chkDx; cyc.chkY = chkDy; cyc.chkExp = 0;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[fullIdx] = cyc;
             keepAlive = true;
         }
     }
@@ -641,10 +665,15 @@ void CSPrimaryResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint py = pix / width;
         uint px = pix - py * width;
         GpuPerturbState st = ActiveState[pix];
+        GpuPerturbCycleState cyc = ActiveCycle[pix];
         float dx = st.x, dy = st.y;
         uint m = st.m, iter = st.iter;
+        float chkDx = cyc.chkX, chkDy = cyc.chkY;
+        uint rebasePeriod = max(4u, cyc.periodAndSince >> 16);
+        uint rebasesSince = cyc.periodAndSince & 0xFFFFu;
         float res = -1.0f;
-        bool done = StepPerturbLdsBla(ColCoords[px * 3u + 1u], RowCoords[py * 3u + 1u], sharedLim, stageIterLimit, dx, dy, m, iter, res);
+        bool done = StepPerturbLdsBla(ColCoords[px * 3u + 1u], RowCoords[py * 3u + 1u], sharedLim, stageIterLimit,
+            dx, dy, m, iter, chkDx, chkDy, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutIters[pix] = res;
@@ -653,6 +682,9 @@ void CSPrimaryResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         {
             st.x = dx; st.y = dy; st.m = m; st.iter = iter;
             ActiveState[pix] = st;
+            cyc.chkX = chkDx; cyc.chkY = chkDy; cyc.chkExp = 0;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[pix] = cyc;
             keepAlive = true;
         }
     }
@@ -726,8 +758,11 @@ void CSSubpixelsStage0(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint ky = (corner & 2u) ? 2u : 0u;
         float dx = 0.0f, dy = 0.0f;
         uint m = 0u, iter = 0u;
+        float chkDx = 1e30f, chkDy = 1e30f;
+        uint rebasePeriod = 4u, rebasesSince = 0u;
         float res = -1.0f;
-        bool done = StepPerturbLdsBla(ColCoords[px * 3u + kx], RowCoords[py * 3u + ky], sharedLim, stageIterLimit, dx, dy, m, iter, res);
+        bool done = StepPerturbLdsBla(ColCoords[px * 3u + kx], RowCoords[py * 3u + ky], sharedLim, stageIterLimit,
+            dx, dy, m, iter, chkDx, chkDy, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutSubpixelsFlat[sIdx] = res;
@@ -737,6 +772,10 @@ void CSSubpixelsStage0(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             GpuPerturbState st;
             st.x = dx; st.y = dy; st.exp = 0; st.m = m; st.iter = iter;
             ActiveState[localIdx] = st;
+            GpuPerturbCycleState cyc;
+            cyc.chkX = chkDx; cyc.chkY = chkDy; cyc.chkExp = 0;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[localIdx] = cyc;
             keepAlive = true;
         }
     }
@@ -786,10 +825,15 @@ void CSSubpixelsResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint kx = (corner & 1u) ? 2u : 0u;
         uint ky = (corner & 2u) ? 2u : 0u;
         GpuPerturbState st = ActiveState[localIdx];
+        GpuPerturbCycleState cyc = ActiveCycle[localIdx];
         float dx = st.x, dy = st.y;
         uint m = st.m, iter = st.iter;
+        float chkDx = cyc.chkX, chkDy = cyc.chkY;
+        uint rebasePeriod = max(4u, cyc.periodAndSince >> 16);
+        uint rebasesSince = cyc.periodAndSince & 0xFFFFu;
         float res = -1.0f;
-        bool done = StepPerturbLdsBla(ColCoords[px * 3u + kx], RowCoords[py * 3u + ky], sharedLim, stageIterLimit, dx, dy, m, iter, res);
+        bool done = StepPerturbLdsBla(ColCoords[px * 3u + kx], RowCoords[py * 3u + ky], sharedLim, stageIterLimit,
+            dx, dy, m, iter, chkDx, chkDy, rebasePeriod, rebasesSince, res);
         if (done)
         {
             OutSubpixelsFlat[sIdx] = res;
@@ -798,6 +842,9 @@ void CSSubpixelsResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         {
             st.x = dx; st.y = dy; st.m = m; st.iter = iter;
             ActiveState[localIdx] = st;
+            cyc.chkX = chkDx; cyc.chkY = chkDy; cyc.chkExp = 0;
+            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
+            ActiveCycle[localIdx] = cyc;
             keepAlive = true;
         }
     }

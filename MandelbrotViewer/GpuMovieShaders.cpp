@@ -27,6 +27,7 @@ cbuffer PostParams : register(b0)
     float histMin, histInvSpan;
     uint histEnabled;
     float histCycles;
+    uint filterPaletteFlag, pad0, pad1, pad2;
 };
 
 struct GpuPixelSubInfo
@@ -44,7 +45,7 @@ RWBuffer<uint> OutSubCounter : register(u2);
 
 groupshared uint s_groupCount;
 groupshared uint s_groupBase;
-
+)" MANDEL_HLSL_NEWTON_HELPERS R"(
 [numthreads(16, 16, 1)]
 void CSDetectBoundaries(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
 {
@@ -87,7 +88,7 @@ void CSDetectBoundaries(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex
         {
             float variation = 0.0f;
             bool boundary = false;
-            float a = (fractalType == 7u) ? fmod(center, 1000000.0f) : center;
+            float a = (fractalType == 7u) ? DecodeNewtonSteps(center) : center;
             [loop]
             for (uint ny = y0; ny <= y1; ++ny)
             {
@@ -98,12 +99,12 @@ void CSDetectBoundaries(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex
                     if (nx == x && ny == y) continue;
                     float neighbor = InIters[rowBase + nx];
                     if (neighbor < 0.0f) { boundary = true; continue; }
-                    bool sameBasin = (fractalType != 7u) || (int(center / 1000000.0f) == int(neighbor / 1000000.0f));
+                    bool sameBasin = (fractalType != 7u) || (NewtonBasin(center) == NewtonBasin(neighbor));
                     if (!sameBasin || (smoothFlag == 0u && center != neighbor))
                     {
                         boundary = true;
                     }
-                    float b = (fractalType == 7u) ? fmod(neighbor, 1000000.0f) : neighbor;
+                    float b = (fractalType == 7u) ? DecodeNewtonSteps(neighbor) : neighbor;
                     variation = max(variation, abs(a - b) / (10.0f + min(a, b)));
                 }
             }
@@ -206,6 +207,7 @@ cbuffer PostParams : register(b0)
     float histMin, histInvSpan;
     uint histEnabled;
     float histCycles;
+    uint filterPaletteFlag, pad0, pad1, pad2;
 };
 
 struct GpuPixelSubInfo
@@ -221,7 +223,7 @@ Buffer<uint> PaletteLut : register(t3);
 Buffer<float> HistCdf : register(t4);
 
 RWStructuredBuffer<uint> OutAccumPixels : register(u0);
-
+)" MANDEL_HLSL_NEWTON_HELPERS R"(
 float LookupHistCdf(float rawVal)
 {
     float norm = saturate((rawVal - histMin) * histInvSpan);
@@ -244,12 +246,7 @@ float MapIterToPhase(float iterVal)
 float HeightFromIterGpu(float value)
 {
     if (value < 0.0f) return -1.0f;
-    float iter = value;
-    if (fractalType == 7u)
-    {
-        int root = int(value / 1000000.0f);
-        iter = max(0.0f, value - float(root) * 1000000.0f);
-    }
+    float iter = (fractalType == 7u) ? DecodeNewtonSteps(value) : value;
     return 1.6f * log(1.0f + iter * 0.1f);
 }
 
@@ -302,8 +299,8 @@ uint ColorIterationGpu(float value)
     if (value < 0.0f) return interiorColor;
     if (fractalType == 7u)
     {
-        int root = int(value / 1000000.0f);
-        float iter = value - float(root) * 1000000.0f;
+        int root = NewtonBasin(value);
+        float iter = DecodeNewtonSteps(value);
         float rootBase = float(root % 3) * (1.0f / 3.0f);
         float compressedIter = 12.0f * log(1.0f + iter * (1.0f / 12.0f));
         float rawRing = (histEnabled != 0u)
@@ -341,11 +338,40 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    uint fullIdx = (tid.y + topHalo) * width + tid.x;
+    uint yRow = tid.y + topHalo;
+    uint fullIdx = yRow * width + tid.x;
     float centerIter = InIters[fullIdx];
-    uint centerColor = ColorIterationGpu(centerIter);
+    uint centerColor;
+    if (filterPaletteFlag != 0u && fractalType != 7u && centerIter >= 0.0f)
+    {
+        float basePhase = MapIterToPhase(centerIter);
+        float deltaU = 0.0f;
+        float rIter = (tid.x + 1u < width) ? InIters[fullIdx + 1u] : -1.0f;
+        if (rIter >= 0.0f)
+        {
+            deltaU = max(deltaU, abs(MapIterToPhase(rIter) - basePhase));
+        }
+        else if (tid.x > 0u)
+        {
+            float lIter = InIters[fullIdx - 1u];
+            if (lIter >= 0.0f) deltaU = max(deltaU, abs(basePhase - MapIterToPhase(lIter)));
+        }
+        uint nyRow = (yRow + 1u < bandHeight) ? (yRow + 1u) : ((yRow > 0u) ? (yRow - 1u) : yRow);
+        if (nyRow != yRow)
+        {
+            float vIter = InIters[nyRow * width + tid.x];
+            if (vIter >= 0.0f) deltaU = max(deltaU, abs(MapIterToPhase(vIter) - basePhase));
+        }
+        centerColor = ColorAtPhaseGpu(basePhase, deltaU);
+    }
+    else
+    {
+        centerColor = ColorIterationGpu(centerIter);
+    }
+
     uint resolvedColor = centerColor;
-    float lightCenterH = (lightStrength > 0.0f) ? HeightFromIterGpu(centerIter) : -1.0f;
+    float safeLightStrength = isfinite(lightStrength) ? clamp(lightStrength, 0.0f, 2.5f) : 0.0f;
+    float lightCenterH = (safeLightStrength > 0.0f) ? HeightFromIterGpu(centerIter) : -1.0f;
     float lightEscapedFrac = (centerIter >= 0.0f) ? 1.0f : 0.0f;
 
     GpuPixelSubInfo info = InPixelSubInfo[tid.y * width + tid.x];
@@ -364,11 +390,11 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
             (centerColor == interiorColor || weight >= 1.0f))
         {
             resolvedColor = interiorColor;
-            lightEscapedFrac = 0.0f;
+            lightEscapedFrac = (centerIter < 0.0f || weight >= 1.0f) ? 0.0f : (1.0f - weight);
         }
         else
         {
-            if (lightStrength > 0.0f)
+            if (safeLightStrength > 0.0f)
             {
                 float hSum = 0.0f;
                 uint escapedCount = 0u;
@@ -391,7 +417,9 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
                 }
                 else
                 {
-                    lightEscapedFrac = (1.0f - weight) + (float(escapedCount) * 0.25f) * weight;
+                    lightEscapedFrac = (escapedCount == 0u && weight >= 1.0f)
+                        ? 0.0f
+                        : ((1.0f - weight) + (float(escapedCount) * 0.25f) * weight);
                 }
             }
 
@@ -453,10 +481,10 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    if (lightStrength > 0.0f && lightEscapedFrac > 0.0f)
+    if (safeLightStrength > 0.0f && lightEscapedFrac > 0.0f)
     {
         int x = int(tid.x);
-        int y = int(tid.y + topHalo);
+        int y = int(yRow);
         float hTL = SampleHeightGpu(x - 1, y - 1, lightCenterH);
         float hT  = SampleHeightGpu(x,     y - 1, lightCenterH);
         float hTR = SampleHeightGpu(x + 1, y - 1, lightCenterH);
@@ -469,7 +497,7 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
         float gx = ((hTR + 2.0f * hR + hBR) - (hTL + 2.0f * hL + hBL)) * 0.125f;
         float gy = ((hBL + 2.0f * hB + hBR) - (hTL + 2.0f * hT + hTR)) * 0.125f;
 
-        float reliefScale = lightStrength * 2.5f;
+        float reliefScale = safeLightStrength * 2.5f;
         float nx0 = -gx * reliefScale;
         float ny0 =  gy * reliefScale;
         float invLen = rsqrt(nx0 * nx0 + ny0 * ny0 + 1.0f);
@@ -477,7 +505,9 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
         float ny = ny0 * invLen;
         float nz = invLen;
 
-        float3 halfVec = normalize(float3(lightDirX, lightDirY, lightDirZ + 1.0f));
+        float3 hRaw = float3(lightDirX, lightDirY, lightDirZ + 1.0f);
+        float hLenSq = dot(hRaw, hRaw);
+        float3 halfVec = (hLenSq > 1e-12f) ? (hRaw * rsqrt(hLenSq)) : float3(0.0f, 0.0f, 1.0f);
         float ndotl = max(0.0f, nx * lightDirX + ny * lightDirY + nz * lightDirZ);
         float ndoth = max(0.0f, nx * halfVec.x + ny * halfVec.y + nz * halfVec.z);
         float slopeMask = min(1.0f, sqrt(nx * nx + ny * ny) * 2.5f);

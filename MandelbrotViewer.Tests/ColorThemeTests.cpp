@@ -127,9 +127,9 @@ TEST_CASE(ColorTheme, Recolor_NewtonMultiBasin)
     ColorTheme theme(PresetTheme::Inferno);
 
     // 3 points corresponding to Root 0, Root 1, and Root 2 with iteration 10
-    float root0Point = 0 * 1000000.0f + 10.0f;
-    float root1Point = 1 * 1000000.0f + 10.0f;
-    float root2Point = 2 * 1000000.0f + 10.0f;
+    float root0Point = EncodeNewtonIteration(0, 10.0f);
+    float root1Point = EncodeNewtonIteration(1, 10.0f);
+    float root2Point = EncodeNewtonIteration(2, 10.0f);
 
     std::vector<float> iterBuffer = { root0Point, root1Point, root2Point };
     std::vector<uint32_t> pixels(3, 0);
@@ -351,7 +351,7 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
     ASSERT_GT(redOf(litSE[bottomRightSlope]), redOf(litSE[topLeftSlope]) + 30);
     ASSERT_NEAR(redOf(litNW[topLeftSlope]), redOf(litSE[bottomRightSlope]), 1);
 
-    // Newton multi-basin values (root * 1000000 + iter) shade cleanly without overflow.
+    // Newton multi-basin values (bit-packed basin + iter) shade cleanly without overflow.
     std::vector<float> newton(W * H);
     for (int y = 0; y < H; ++y)
     {
@@ -359,7 +359,7 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
         {
             const int root = (x < W / 2) ? 0 : 1;
             const float iter = 4.0f + static_cast<float>(x + y) * 1.5f;
-            newton[static_cast<size_t>(y) * W + x] = static_cast<float>(root) * NewtonRootStride + iter;
+            newton[static_cast<size_t>(y) * W + x] = EncodeNewtonIteration(root, iter);
         }
     }
     std::vector<uint32_t> newtonFlat(W * H), newtonLit(W * H);
@@ -501,7 +501,7 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
         {
             const int root = x % 3;
             const float iter = 100.0f + static_cast<float>(y * W + x) * 0.1f;
-            newton[static_cast<size_t>(y) * W + x] = static_cast<float>(root) * NewtonRootStride + iter;
+            newton[static_cast<size_t>(y) * W + x] = EncodeNewtonIteration(root, iter);
         }
     }
     const HistogramCdf newtonCdf = ColorTheme::BuildHistogramCdf(newton, newton.size(), FractalType::Newton);

@@ -99,6 +99,9 @@ namespace Mandelbrot
             EnsureStructuredUavBuffer(
                 totalPixels, sizeof(GpuPerturbState),
                 activeStateBuf, activeStateUav, activeStateCapElems) &&
+            EnsureStructuredUavBuffer(
+                totalPixels, sizeof(GpuPerturbCycleState),
+                activeCycleBuf, activeCycleUav, activeCycleCapElems) &&
             EnsureTypedUavSrvBuffer(
                 totalPixels, sizeof(uint32_t), DXGI_FORMAT_R32_UINT,
                 activeIdxBuf[0], activeIdxUav[0], activeIdxSrv[0], activeIdxCapElems[0]) &&
@@ -117,14 +120,15 @@ namespace Mandelbrot
             context->ClearUnorderedAccessViewUint(activeCountUav[0].Get(), zeros);
 
             BindFractalSrvs(mode, nullptr, nullptr);
-            ID3D11UnorderedAccessView* stage0Uavs[5]{
+            ID3D11UnorderedAccessView* stage0Uavs[6]{
                 outItersUav.Get(),
                 nullptr,
                 activeStateUav.Get(),
                 activeIdxUav[0].Get(),
-                activeCountUav[0].Get()
+                activeCountUav[0].Get(),
+                activeCycleUav.Get()
             };
-            context->CSSetUnorderedAccessViews(0, 5, stage0Uavs, nullptr);
+            context->CSSetUnorderedAccessViews(0, 6, stage0Uavs, nullptr);
             context->CSSetShader(csStage0, nullptr, 0);
 
             if (!UploadFractalCb(
@@ -201,13 +205,13 @@ namespace Mandelbrot
         double& outElapsedMs)
     {
         outElapsedMs = 0.0;
-        if (!m_impl || !m_impl->CanSupportConfig(config))
+        if (!m_impl)
         {
             return false;
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->available.load(std::memory_order_acquire))
+        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(config))
         {
             return false;
         }

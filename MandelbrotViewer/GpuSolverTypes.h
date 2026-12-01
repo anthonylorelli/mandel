@@ -6,7 +6,8 @@
 
 namespace Mandelbrot::detail
 {
-    inline constexpr double kGpuDeepExpThreshold = 1e30;
+    inline constexpr double kGpuDeepExpThreshold = 1e22;
+    inline constexpr double kGpuDeepExpStepThreshold = 1e-26;
     inline constexpr double kGpuTricornMaxZoom = 1e20;
     inline constexpr size_t kMaxPrimaryChunkPixels = 16ULL * 1024 * 1024;
     inline constexpr size_t kMaxSingleSyncInteractivePixels = 4ULL * 1024 * 1024;
@@ -22,6 +23,17 @@ namespace Mandelbrot::detail
     inline constexpr size_t kHistogramCdfSize = 1025;
     inline constexpr int kZeroExpSentinel = -1073741824;
     inline constexpr uint32_t kMultiPassMinMaxIter = 2048;
+
+    inline bool NeedsGpuDeepExp(double zoom, int width) noexcept
+    {
+        if (zoom >= kGpuDeepExpThreshold) return true;
+        if (width > 0 && std::isfinite(zoom) && zoom > 0.0)
+        {
+            const double step = (3.0 / zoom) / static_cast<double>(width);
+            if (step < kGpuDeepExpStepThreshold) return true;
+        }
+        return false;
+    }
 
     enum class GpuShaderMode
     {
@@ -46,6 +58,16 @@ namespace Mandelbrot::detail
         uint32_t iter;
     };
     static_assert(sizeof(GpuPerturbState) == 20);
+
+    // Companion Brent cycle checkpoint persisted across multi-pass resume stages (4M * 16 B = 64 MiB <= 128 MiB).
+    struct GpuPerturbCycleState
+    {
+        float chkX, chkY;
+        int32_t chkExp;
+        uint32_t periodAndSince; // (rebasePeriod << 16) | rebasesSince
+    };
+    static_assert(sizeof(GpuPerturbCycleState) == 16);
+    static_assert(kMaxMultiPassSubRays * sizeof(GpuPerturbCycleState) <= kD3D11SafeMaxBufferBytes);
 
     struct GpuBlaBlockF32
     {
@@ -141,8 +163,9 @@ namespace Mandelbrot::detail
         float histMin, histInvSpan;
         uint32_t histEnabled;
         float histCycles;
+        uint32_t filterPaletteFlag, pad0, pad1, pad2;
     };
-    static_assert(sizeof(PostProcessCb) == 112 && sizeof(PostProcessCb) <= kGpuConstantBufferBytes);
+    static_assert(sizeof(PostProcessCb) == 128 && sizeof(PostProcessCb) <= kGpuConstantBufferBytes);
 
     struct GpuShutterTap
     {

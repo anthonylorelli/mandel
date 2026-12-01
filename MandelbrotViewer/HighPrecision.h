@@ -127,6 +127,54 @@ namespace Mandelbrot
             isZero = false;
         }
 
+        static BigFloat FromMantExp(double mant, int64_t bitExp) noexcept
+        {
+            BigFloat res;
+            if (mant == 0.0 || !std::isfinite(mant)) return res;
+            if (mant < 0.0)
+            {
+                res.sign = true;
+                mant = -mant;
+            }
+            int mExp = 0;
+            const double normM = std::frexp(mant, &mExp);
+            bitExp += mExp;
+            const uint64_t sig = static_cast<uint64_t>(std::ldexp(normM, 53));
+            const int64_t bExp = bitExp - 1;
+            const int64_t q = (bExp >= 0) ? (bExp / 64) : ((bExp - 63) / 64);
+            res.exp = q + 1;
+            const int s = static_cast<int>(bitExp - 64 * res.exp) + 11;
+            if (s >= 0)
+            {
+                res.limbs[0] = sig << s;
+                res.limbs[1] = 0;
+            }
+            else
+            {
+                res.limbs[0] = sig >> (-s);
+                res.limbs[1] = sig << (64 + s);
+            }
+            res.isZero = false;
+            return res;
+        }
+
+        void ToFrexp(double& outMant, int64_t& outExp2) const noexcept
+        {
+            if (isZero)
+            {
+                outMant = 0.0;
+                outExp2 = 0;
+                return;
+            }
+            constexpr double INV_BASE1 = 5.42101086242752217003726400434970855712890625e-20; // 2^-64
+            const double mant = static_cast<double>(limbs[0])
+                              + static_cast<double>(limbs[1]) * INV_BASE1;
+            int e = 0;
+            const double m = std::frexp(mant, &e);
+            outMant = sign ? -m : m;
+            outExp2 = 64 * (exp - 1) + e;
+        }
+
         double ToDouble() const noexcept
         {
             if (isZero) return 0.0;

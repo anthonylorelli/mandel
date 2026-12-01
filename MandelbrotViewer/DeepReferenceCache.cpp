@@ -474,7 +474,7 @@ namespace Mandelbrot
                                 const double zx = rx + dx;
                                 const double zy = ry + dy;
                                 const double mod2 = zx * zx + zy * zy;
-                                if (mod2 > bailoutRadius2) break;
+                                if (!std::isfinite(mod2) || mod2 > bailoutRadius2) break;
                                 if (m == curRefLen)
                                 {
                                     if (mod2 < 4.0)
@@ -485,8 +485,7 @@ namespace Mandelbrot
                                     }
                                     break;
                                 }
-                                const double dz2 = dx * dx + dy * dy;
-                                if (m > 0 && mod2 < dz2)
+                                if (m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy))
                                 {
                                     dx = zx;
                                     dy = zy;
@@ -519,7 +518,7 @@ namespace Mandelbrot
                                 const double zy = ry + dy;
                                 const double mod2 = zx * zx + zy * zy;
 
-                                if (mod2 > bailoutRadius2)
+                                if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
                                 {
                                     break;
                                 }
@@ -535,8 +534,7 @@ namespace Mandelbrot
                                     break;
                                 }
 
-                                const double dz2 = dx * dx + dy * dy;
-                                if (type != FractalType::Phoenix && m > 0 && mod2 < dz2)
+                                if (type != FractalType::Phoenix && m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy))
                                 {
                                     dx = zx;
                                     dy = zy;

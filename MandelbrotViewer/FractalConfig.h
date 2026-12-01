@@ -1,15 +1,57 @@
 #pragma once
 #include "FractalCatalog.h"
 #include "HighPrecision.h"
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace Mandelbrot
 {
     inline constexpr double DeepZoomThreshold = 1e11;
     inline constexpr double MaxZoom = 1e300;
     inline constexpr double MinZoom = 0.15;
-    inline constexpr float NewtonRootStride = 1000000.0f;
+
+    // Packs Newton root basin index (0..2) into the lowest 2 mantissa bits of (iter + 1.0f).
+    // Biasing by +1.0f guarantees exponent >= 127 (immune to D3D11 FTZ) and preserves
+    // identical 21-bit fractional precision (~5e-7) across all three roots without overflow.
+    // Negative values (< 0.0f) remain reserved for unconverged interior pixels.
+    inline float EncodeNewtonIteration(int root, float iter) noexcept
+    {
+        const float clamped = (std::isfinite(iter) && iter > 0.0f) ? iter : 0.0f;
+        const uint32_t bits = std::bit_cast<uint32_t>(clamped + 1.0f);
+        const uint32_t basin = static_cast<uint32_t>(std::clamp(root, 0, 2));
+        return std::bit_cast<float>((bits & ~3u) | basin);
+    }
+
+    inline int NewtonBasin(float encoded) noexcept
+    {
+        if (encoded < 0.0f) return -1;
+        const uint32_t basin = std::bit_cast<uint32_t>(encoded) & 3u;
+        return static_cast<int>(basin < 3u ? basin : 2u);
+    }
+
+    inline float DecodeNewtonSteps(float encoded) noexcept
+    {
+        if (encoded < 0.0f) return -1.0f;
+        const uint32_t bits = std::bit_cast<uint32_t>(encoded);
+        return std::max(0.0f, std::bit_cast<float>(bits & ~3u) - 1.0f);
+    }
+
+    inline void DecodeNewtonIteration(float encoded, int& outRoot, float& outIter) noexcept
+    {
+        if (encoded < 0.0f)
+        {
+            outRoot = -1;
+            outIter = -1.0f;
+            return;
+        }
+        const uint32_t bits = std::bit_cast<uint32_t>(encoded);
+        const uint32_t basin = bits & 3u;
+        outRoot = static_cast<int>(basin < 3u ? basin : 2u);
+        outIter = std::max(0.0f, std::bit_cast<float>(bits & ~3u) - 1.0f);
+    }
 
     // Exterior orbit coloring style. EscapeTime is the classic smooth iteration coloring;
     // StripeAverage and OrbitTrap* evaluate geometric properties along each escaped orbit.

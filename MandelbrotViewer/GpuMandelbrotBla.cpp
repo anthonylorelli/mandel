@@ -388,38 +388,49 @@ namespace Mandelbrot::detail
         {
             blocksF32.reserve(totalBlocks);
             double localMaxRadF32 = 0.0;
+            bool allValidBlocksFitF32 = true;
             for (uint32_t lv = 2; lv < numLevels; ++lv)
             {
                 for (const auto& b : levels[lv])
                 {
                     GpuBlaBlockF32 bf{};
-                    if (b.radExp >= -113 && b.radExp <= 113 &&
-                        b.aExp >= -21 && b.aExp <= 113 &&
-                        b.bExp <= 113)
+                    const bool hasValidBlock = (b.radExp > -100000000);
+                    if (hasValidBlock)
                     {
-                        const double ar = std::ldexp(b.ar, b.aExp);
-                        const double ai = std::ldexp(b.ai, b.aExp);
-                        const double br = (b.bExp > -100000000) ? std::ldexp(b.br, b.bExp) : 0.0;
-                        const double bi = (b.bExp > -100000000) ? std::ldexp(b.bi, b.bExp) : 0.0;
-                        const double rad = std::ldexp(b.radMant, b.radExp);
-                        const double maxCoeff = std::max({ std::abs(ar), std::abs(ai), std::abs(br), std::abs(bi) });
-                        const double aAmp = std::hypot(ar, ai);
-                        if (maxCoeff <= 1e34 && aAmp >= 1e-6 && rad >= 1e-34)
+                        bool blockFit = false;
+                        if (b.radExp >= -113 && b.radExp <= 113 &&
+                            b.aExp >= -21 && b.aExp <= 113 &&
+                            b.bExp <= 113)
                         {
-                            bf.ar = static_cast<float>(ar);
-                            bf.ai = static_cast<float>(ai);
-                            bf.br = static_cast<float>(br);
-                            bf.bi = static_cast<float>(bi);
-                            bf.radius = static_cast<float>(rad);
-                            localMaxRadF32 = std::max(localMaxRadF32, rad);
+                            const double ar = std::ldexp(b.ar, b.aExp);
+                            const double ai = std::ldexp(b.ai, b.aExp);
+                            const double br = (b.bExp > -100000000) ? std::ldexp(b.br, b.bExp) : 0.0;
+                            const double bi = (b.bExp > -100000000) ? std::ldexp(b.bi, b.bExp) : 0.0;
+                            const double rad = std::ldexp(b.radMant, b.radExp);
+                            const double maxCoeff = std::max({ std::abs(ar), std::abs(ai), std::abs(br), std::abs(bi) });
+                            const double aAmp = std::hypot(ar, ai);
+                            if (maxCoeff <= 1e34 && aAmp >= 1e-6 && rad >= 1e-34)
+                            {
+                                bf.ar = static_cast<float>(ar);
+                                bf.ai = static_cast<float>(ai);
+                                bf.br = static_cast<float>(br);
+                                bf.bi = static_cast<float>(bi);
+                                bf.radius = static_cast<float>(rad);
+                                localMaxRadF32 = std::max(localMaxRadF32, rad);
+                                blockFit = true;
+                            }
+                        }
+                        if (!blockFit)
+                        {
+                            allValidBlocksFitF32 = false;
                         }
                     }
                     blocksF32.push_back(bf);
                 }
             }
 
-            maxRadD = localMaxRadF32;
-            fitsFloat32 = (localMaxRadF32 > 0.0);
+            maxRadD = allValidBlocksFitF32 ? localMaxRadF32 : 0.0;
+            fitsFloat32 = (localMaxRadF32 > 0.0 && allValidBlocksFitF32);
             if (!fitsFloat32)
             {
                 blocksF32.clear();
