@@ -49,6 +49,10 @@ namespace Mandelbrot
     void DeepReferenceCache::Invalidate() noexcept
     {
         m_hasCachedOrbit = false;
+        m_cachedRefLen = 0;
+        m_cachedMaxIter = 0;
+        m_cachedSearchZoom = 0.0;
+        m_cachedEscaped = false;
         m_cachedMandelbrotBla = {};
         m_cachedBlaVersion = 0;
         m_cachedBlaRefLen = 0;
@@ -103,6 +107,10 @@ namespace Mandelbrot
         const int height = config.height;
         const int maxIter = config.maxIterations;
         const FractalType type = config.fractalType;
+        if (width <= 0 || height <= 0 || maxIter < 0)
+        {
+            return false;
+        }
 
         const double aspect = static_cast<double>(height) / static_cast<double>(width);
         const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
@@ -224,6 +232,15 @@ namespace Mandelbrot
             return std::max(iterBudget + 256, iterBudget + iterBudget / 8);
         };
 
+        auto computeEffectiveRefLen = [maxIter](int orbitLen, bool escaped) noexcept -> int
+        {
+            if (!escaped && orbitLen >= maxIter && orbitLen <= maxIter * 4 + 1024)
+            {
+                return orbitLen;
+            }
+            return std::min(orbitLen, maxIter);
+        };
+
         double refPosX = centerPosX;
         double refPosY = centerPosY;
         int bestRefLen = 0;
@@ -272,7 +289,7 @@ namespace Mandelbrot
                     }
                     m_cachedMaxIter = targetExtendIter;
                     m_cachedEscaped = escapedNow;
-                    if (escapedNow) m_cachedSearchZoom = clampedZoom;
+                    if (escapedNow) m_cachedSearchZoom = 0.0;
                     ++m_cachedOrbitVersion;
                 }
 
@@ -280,19 +297,18 @@ namespace Mandelbrot
                 {
                     refPosX = centerPosX + diffX / stepX;
                     refPosY = centerPosY - diffY / stepY;
-                    bestRefLen = (!m_cachedEscaped && m_cachedRefLen >= maxIter && m_cachedRefLen <= maxIter * 4 + 1024)
-                        ? m_cachedRefLen
-                        : maxIter;
+                    bestRefLen = computeEffectiveRefLen(m_cachedRefLen, m_cachedEscaped);
                     reusedUnescapedCache = true;
                 }
             }
             else if (m_cachedEscaped &&
                      std::abs(diffX) <= maxReuseDiffX &&
                      std::abs(diffY) <= maxReuseDiffY &&
-                     (samePreparedGrid ||
+                     (m_cachedRefLen >= maxIter ||
                       (m_cachedSearchZoom > 0.0 &&
-                       clampedZoom >= m_cachedSearchZoom * 0.50 &&
-                       clampedZoom <= m_cachedSearchZoom * 2.00)))
+                       (samePreparedGrid ||
+                        (clampedZoom >= m_cachedSearchZoom * 0.50 &&
+                         clampedZoom <= m_cachedSearchZoom * 2.00)))))
             {
                 // Reuse the best reference orbit already found for this exterior neighborhood across consecutive
                 // zoom frames and bands so we don't re-run the 8x8 search and 1024-bit BigFloat orbits.
@@ -309,7 +325,9 @@ namespace Mandelbrot
             BigFloat bestRefCy = centerY;
             BigFloat bestEndZx(0.0);
             BigFloat bestEndZy(0.0);
+            int bestOrbitLen = 0;
             bool bestEscaped = false;
+            double bestSearchZoom = 0.0;
             const bool hasZoomHint = (m_minActiveLimbs > 0 || m_hasPreferredAnchor);
             const int initTargetMaxIter = (hasZoomHint && maxIter >= 64)
                 ? extendTarget(maxIter)
@@ -351,20 +369,20 @@ namespace Mandelbrot
                         return false;
                     }
                     m_cachedMaxIter = targetExtendIter;
+                    if (m_cachedEscaped) m_cachedSearchZoom = 0.0;
                     ++m_cachedOrbitVersion;
                 }
                 bestRefCx = m_cachedRefX;
                 bestRefCy = m_cachedRefY;
                 refPosX = centerPosX + cachedDiffX / stepX;
                 refPosY = centerPosY - cachedDiffY / stepY;
-                bestRefLen = (!m_cachedEscaped && m_cachedRefLen >= maxIter && m_cachedRefLen <= maxIter * 4 + 1024)
-                    ? m_cachedRefLen
-                    : std::min(m_cachedRefLen, maxIter);
+                bestOrbitLen = m_cachedRefLen;
                 bestEndZx = m_cachedEndZx;
                 bestEndZy = m_cachedEndZy;
-                bestEscaped = (bestRefLen < maxIter) && m_cachedEscaped;
+                bestEscaped = m_cachedEscaped;
                 bestComputedMaxIter = m_cachedMaxIter;
                 bestActiveLimbs = m_cachedActiveLimbs;
+                bestSearchZoom = m_cachedSearchZoom;
             }
             else
             {
@@ -388,7 +406,7 @@ namespace Mandelbrot
                 m_hasCachedOrbit = false;
                 bestEndZx.SetZero();
                 bestEndZy.SetZero();
-                bestRefLen = stepBigFloatOrbit(
+                bestOrbitLen = stepBigFloatOrbit(
                     bestRefCx,
                     bestRefCy,
                     0,
@@ -401,6 +419,7 @@ namespace Mandelbrot
                 ++m_cachedOrbitVersion;
                 bestComputedMaxIter = initTargetMaxIter;
                 bestActiveLimbs = freshLimbs;
+                bestSearchZoom = 0.0;
             }
 
             if (cancelToken && cancelToken->load(std::memory_order_relaxed))
@@ -410,14 +429,14 @@ namespace Mandelbrot
             }
 
             // If the center reference orbit escaped before maxIter, probe an 8x8 sample grid across the viewport
-            // (up to 2 upgrades) to find a reference pixel genuinely inside the |z| < 2 disk (mod2 < 4.0) at m == bestRefLen.
-            if (bestRefLen < maxIter && width >= 4 && height >= 4)
+            // (up to 2 upgrades) to find a reference pixel genuinely inside the |z| < 2 disk (mod2 < 4.0) at m == bestOrbitLen.
+            if (bestOrbitLen < maxIter && width >= 4 && height >= 4)
             {
                 std::vector<ComplexOrbitPoint> candidateOrbit(static_cast<size_t>(initTargetMaxIter) + 1);
                 constexpr int gridN = 8;
                 constexpr int gridTotal = gridN * gridN;
 
-                for (int attempt = 0; attempt < 2 && bestRefLen < maxIter; ++attempt)
+                for (int attempt = 0; attempt < 2 && bestOrbitLen < maxIter; ++attempt)
                 {
                     double candMod2[gridTotal];
                     int candPxArr[gridTotal];
@@ -429,7 +448,7 @@ namespace Mandelbrot
                         candPyArr[g] = -1;
                     }
                     const ComplexOrbitPoint* orbitPtr = m_cachedOrbit.data();
-                    const int curRefLen = bestRefLen;
+                    const int curRefLen = bestOrbitLen;
 
                     #pragma omp parallel for schedule(dynamic, 1)
                     for (int g = 0; g < gridTotal; ++g)
@@ -583,12 +602,12 @@ namespace Mandelbrot
                         return false;
                     }
 
-                    if (candLen > bestRefLen)
+                    if (candLen > bestOrbitLen)
                     {
                         m_hasCachedOrbit = false;
                         m_cachedOrbit.swap(candidateOrbit);
                         ++m_cachedOrbitVersion;
-                        bestRefLen = candLen;
+                        bestOrbitLen = candLen;
                         refPosX = static_cast<double>(nextCandPx);
                         refPosY = static_cast<double>(nextCandPy);
                         bestRefCx = candCx;
@@ -604,6 +623,10 @@ namespace Mandelbrot
                         break;
                     }
                 }
+                // Only record searchZoom when the 8x8 search exhausted the neighborhood without
+                // reaching maxIter; overshoot escapes (>= maxIter) must still allow a fresh
+                // 8x8 search if a later frame raises maxIter above bestOrbitLen.
+                bestSearchZoom = (bestEscaped && bestOrbitLen < maxIter) ? clampedZoom : 0.0;
             }
 
             m_hasCachedOrbit = true;
@@ -613,10 +636,11 @@ namespace Mandelbrot
             m_cachedEndZx = bestEndZx;
             m_cachedEndZy = bestEndZy;
             m_cachedActiveLimbs = bestActiveLimbs;
-            m_cachedRefLen = bestRefLen;
+            m_cachedRefLen = bestOrbitLen;
             m_cachedMaxIter = bestComputedMaxIter;
-            m_cachedSearchZoom = clampedZoom;
+            m_cachedSearchZoom = bestSearchZoom;
             m_cachedEscaped = bestEscaped;
+            bestRefLen = computeEffectiveRefLen(m_cachedRefLen, m_cachedEscaped);
         }
 
         if (executionMode == ExecutionMode::Automatic && type == FractalType::Mandelbrot)

@@ -374,8 +374,22 @@ namespace Mandelbrot
     {
         const int outW = outputCamera.width;
         const int outH = outputCamera.height;
-        if (outW <= 0 || outH <= 0 || primaryKf.width <= 0 || primaryKf.height <= 0 ||
-            primaryPixels.size() < static_cast<size_t>(primaryKf.width) * static_cast<size_t>(primaryKf.height) ||
+        const bool hasSecondaryInput = (secondaryPixels != nullptr && secondaryKf != nullptr);
+        const float clampedWeight = std::isfinite(blendWeight) ? std::clamp(blendWeight, 0.0f, 1.0f) : 0.0f;
+        const bool secondaryOnly = (hasSecondaryInput && clampedWeight >= 1.0f - 1e-4f);
+        const bool hasCrossfade = (hasSecondaryInput && clampedWeight > 1e-4f && clampedWeight < 1.0f - 1e-4f);
+
+        const auto isKeyframeValid = [](const std::vector<uint32_t>& pixels, const FractalConfig& kf) noexcept
+        {
+            return kf.width > 0 && kf.height > 0 &&
+                pixels.size() >= static_cast<size_t>(kf.width) * static_cast<size_t>(kf.height);
+        };
+
+        const std::vector<uint32_t>& activePrimaryPixels = secondaryOnly ? *secondaryPixels : primaryPixels;
+        const FractalConfig& activePrimaryKf = secondaryOnly ? *secondaryKf : primaryKf;
+        if (outW <= 0 || outH <= 0 ||
+            !isKeyframeValid(activePrimaryPixels, activePrimaryKf) ||
+            (hasCrossfade && !isKeyframeValid(*secondaryPixels, *secondaryKf)) ||
             cancel.load(std::memory_order_relaxed))
         {
             outPixels.clear();
@@ -385,24 +399,31 @@ namespace Mandelbrot
         outPixels.resize(totalPixels);
 
         const auto& colors = detail::LinearSrgbTables::Instance();
-        const bool hasCrossfade =
-            (secondaryPixels != nullptr && secondaryKf != nullptr &&
-             blendWeight > 1e-4f && blendWeight < 1.0f - 1e-4f);
         const bool hasShutter = (shutter != nullptr && shutter->tapCount > 1);
 
         if (!hasShutter)
         {
             std::vector<float> linA;
-            ResampleRectLinear(primaryPixels, primaryKf, outputCamera, 0, 0, outW, outH, linA, cancel);
+            ResampleRectLinear(activePrimaryPixels, activePrimaryKf, outputCamera, 0, 0, outW, outH, linA, cancel);
             if (cancel.load(std::memory_order_relaxed)) return;
+            if (linA.size() < totalPixels * 3)
+            {
+                outPixels.clear();
+                return;
+            }
 
             if (hasCrossfade)
             {
                 std::vector<float> linB;
                 ResampleRectLinear(*secondaryPixels, *secondaryKf, outputCamera, 0, 0, outW, outH, linB, cancel);
                 if (cancel.load(std::memory_order_relaxed)) return;
+                if (linB.size() < totalPixels * 3)
+                {
+                    outPixels.clear();
+                    return;
+                }
 
-                const float wB = blendWeight;
+                const float wB = clampedWeight;
                 const float wA = 1.0f - wB;
                 #pragma omp parallel for schedule(static)
                 for (int y = 0; y < outH; ++y)
@@ -438,9 +459,9 @@ namespace Mandelbrot
         }
 
         // Fused shutter blur directly from keyframe(s) in linear light with zero edge clipping.
-        const auto tA = ComputeCameraToKeyframe(primaryKf, outputCamera);
-        const float kfHalfWA = static_cast<float>(primaryKf.width) * 0.5f;
-        const float kfHalfHA = static_cast<float>(primaryKf.height) * 0.5f;
+        const auto tA = ComputeCameraToKeyframe(activePrimaryKf, outputCamera);
+        const float kfHalfWA = static_cast<float>(activePrimaryKf.width) * 0.5f;
+        const float kfHalfHA = static_cast<float>(activePrimaryKf.height) * 0.5f;
         const float offXA = static_cast<float>(tA.offsetX);
         const float offYA = static_cast<float>(tA.offsetY);
         const float rhoA = static_cast<float>(tA.rho);
@@ -465,7 +486,7 @@ namespace Mandelbrot
         const float halfH = static_cast<float>(outH) * 0.5f;
         const float firstSx = shutter->shiftX[0], firstSy = shutter->shiftY[0], firstSc = shutter->scale[0];
         const float lastSx = shutter->shiftX[tapCount - 1], lastSy = shutter->shiftY[tapCount - 1], lastSc = shutter->scale[tapCount - 1];
-        const float wB = hasCrossfade ? blendWeight : 0.0f;
+        const float wB = hasCrossfade ? clampedWeight : 0.0f;
         const float wA = 1.0f - wB;
 
         #pragma omp parallel for schedule(static)
@@ -486,7 +507,7 @@ namespace Mandelbrot
                 {
                     float mbA = 0.0f, mgA = 0.0f, mrA = 0.0f;
                     SampleMitchellLinear(
-                        primaryPixels.data(), primaryKf.width, primaryKf.height,
+                        activePrimaryPixels.data(), activePrimaryKf.width, activePrimaryKf.height,
                         kfHalfWA + offXA + rhoA * relX - 0.5f,
                         kfHalfHA + offYA + rhoA * relY - 0.5f,
                         rhoA, colors, mbA, mgA, mrA);
@@ -519,7 +540,7 @@ namespace Mandelbrot
 
                     float tbA = 0.0f, tgA = 0.0f, trA = 0.0f;
                     SampleKeyframeTapLinear(
-                        primaryPixels.data(), primaryKf.width, primaryKf.height,
+                        activePrimaryPixels.data(), activePrimaryKf.width, activePrimaryKf.height,
                         kfHalfWA + offXA + rhoA * tapRelX - 0.5f,
                         kfHalfHA + offYA + rhoA * tapRelY - 0.5f,
                         boxOffA, colors, tbA, tgA, trA);

@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 #include "ViewState.h"
-#include "FrameTiming.h"
 #include "FramePresentation.h"
 #include "JuliaView.h"
 #include "resource.h"
@@ -729,9 +728,13 @@ namespace winrt::MandelbrotViewer::implementation
             m_zoomTargetY,
             std::exp2((m_zoomInDirection ? 1.0 : -1.0) * probeSpeed * dt),
             panBlend);
-        const double span = 3.0 / m_config.zoom;
-        const bool jump = std::abs((probeCamera.hpCenterX - m_config.hpCenterX).ToDouble()) > span * 2.0 ||
-            std::abs((probeCamera.hpCenterY - m_config.hpCenterY).ToDouble()) > span * 2.0;
+        const double spanX = 3.0 / m_config.zoom;
+        const double aspect = (m_config.width > 0 && m_config.height > 0)
+            ? (static_cast<double>(m_config.height) / static_cast<double>(m_config.width))
+            : 1.0;
+        const double spanY = spanX * aspect;
+        const bool jump = std::abs((probeCamera.hpCenterX - m_config.hpCenterX).ToDouble()) > spanX * 2.0 ||
+            std::abs((probeCamera.hpCenterY - m_config.hpCenterY).ToDouble()) > spanY * 2.0;
 
         const double brake = jump ? 1.0 : Mandelbrot::DirectionalFrameBrake(m_displayedConfig, m_config, probeCamera);
         const double inFlightMs = m_renderer ? m_renderer->ActiveRenderElapsedMs() : 0.0;

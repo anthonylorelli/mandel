@@ -320,10 +320,10 @@ namespace Mandelbrot::detail
         {
             double rx = orbit[m].x, ry = orbit[m].y;
             const double zx = rx + dx, zy = ry + dy;
-            const double zNorm = std::sqrt(zx * zx + zy * zy);
+            const double zNorm = std::hypot(zx, zy);
             if (!(zNorm + rho <= 3.999999)) return false;
 
-            const double dNorm = std::sqrt(dx * dx + dy * dy);
+            const double dNorm = std::hypot(dx, dy);
             double activeDNorm = dNorm;
             if (m > 0)
             {

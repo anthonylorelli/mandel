@@ -23,7 +23,7 @@ namespace Mandelbrot
 
     bool GpuFractalSolver::IsAvailable() const noexcept
     {
-        return m_impl && m_impl->available;
+        return m_impl && m_impl->available.load(std::memory_order_acquire);
     }
 
     bool GpuFractalSolver::IsUsingSoftwareAdapter() const noexcept
@@ -207,6 +207,10 @@ namespace Mandelbrot
         }
 
         std::lock_guard lock(m_impl->mutex);
+        if (!m_impl->available.load(std::memory_order_acquire))
+        {
+            return false;
+        }
         const auto startTime = std::chrono::high_resolution_clock::now();
         auto canceled = [&] { return cancelToken && cancelToken->load(std::memory_order_relaxed); };
 
@@ -487,7 +491,11 @@ namespace Mandelbrot
         m_impl->BindFractalSrvs(mode, nullptr, nullptr);
         ID3D11UnorderedAccessView* primUavs[3]{ m_impl->outItersUav.Get(), nullptr, nullptr };
         m_impl->context->CSSetUnorderedAccessViews(0, 3, primUavs, nullptr);
-        m_impl->SetPrimaryShader(mode);
+        if (!m_impl->SetPrimaryShader(mode))
+        {
+            m_impl->UnbindComputeResources();
+            return false;
+        }
 
         const UINT groupX = (mode == GpuShaderMode::PerturbLds || mode == GpuShaderMode::PerturbLdsBla)
             ? static_cast<UINT>((width + 31) / 32)

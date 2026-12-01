@@ -322,3 +322,145 @@ TEST_CASE(Bla, QuadPerturbationEarlierBlaAndInteriorStripCertifierMatchReference
     ASSERT_TRUE(detail::CertifyMandelbrotDeepInteriorStrip(nucleusOrbit.data(), nucleusLen, 600, 1e-20, -1e-20, 5e-21));
     ASSERT_FALSE(detail::CertifyMandelbrotDeepInteriorStrip(orbit.data(), 1000, 1000, 1e-16, 1e-16, 1e-15));
 }
+
+TEST_CASE(Bla, DeepReferenceCachePreservesEscapedStateAndReEnablesSearchAfterOvershoot)
+{
+    // 1. Reusing an escaped cached orbit at a different zoom with smaller maxIter must not
+    //    corrupt m_cachedEscaped / m_cachedRefLen and expose uncomputed orbit tail entries.
+    {
+        DeepReferenceCache cache;
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 2;
+        cfg.height = 2;
+        cfg.SetCenter(0.26, 0.0); // Escapes in ~30 iterations
+        cfg.zoom = 1e12;
+        cfg.maxIterations = 1000;
+
+        DeepReferenceState st1{};
+        ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st1));
+        ASSERT_GT(st1.refLen, 5);
+        ASSERT_LT(st1.refLen, 100);
+        const int trueEscapeLen = st1.refLen;
+        const double escMod2 = st1.orbit[trueEscapeLen].x * st1.orbit[trueEscapeLen].x +
+            st1.orbit[trueEscapeLen].y * st1.orbit[trueEscapeLen].y;
+        ASSERT_GT(escMod2, 16.0);
+
+        // Smaller maxIter outside the [0.5x, 2.0x] search zoom window.
+        cfg.zoom = 5e12;
+        cfg.maxIterations = 10;
+        DeepReferenceState st2{};
+        ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st2));
+        ASSERT_EQ(10, st2.refLen);
+
+        // Larger maxIter must still recognize the orbit escaped at trueEscapeLen (not return uncomputed tail).
+        cfg.maxIterations = 500;
+        DeepReferenceState st3{};
+        ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st3));
+        ASSERT_EQ(trueEscapeLen, st3.refLen);
+        const double st3Mod2 = st3.orbit[st3.refLen].x * st3.orbit[st3.refLen].x +
+            st3.orbit[st3.refLen].y * st3.orbit[st3.refLen].y;
+        ASSERT_GT(st3Mod2, 16.0);
+    }
+
+    // 2. When overshoot extension (either fresh with movie hint or incremental extension) escapes
+    //    at m >= maxIter without running the 8x8 search, m_cachedSearchZoom must stay unset so a
+    //    subsequent render with maxIter > m runs the 8x8 search and upgrades the reference orbit.
+    {
+        double lo = 1e-6, hi = 1e-2;
+        for (int iter = 0; iter < 40; ++iter)
+        {
+            const double mid = 0.5 * (lo + hi);
+            double zr = 0.0, zi = 0.0;
+            int n = 0;
+            for (; n < 400 && zr * zr + zi * zi <= 16.0; ++n)
+            {
+                const double nz = zr * zr - zi * zi + (0.25 + mid);
+                zi = 2.0 * zr * zi;
+                zr = nz;
+            }
+            if (n > 120) lo = mid;
+            else hi = mid;
+        }
+
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 64;
+        cfg.height = 64;
+        cfg.SetCenter(0.25 + hi, 0.0);
+        cfg.zoom = 20000.0;
+
+        // 2a. Fresh overshoot escape (SetMovieHint triggers extendTarget(80) -> escapes around 120 >= 80).
+        {
+            DeepReferenceCache cache;
+            cache.SetMovieHint(1e12);
+            cfg.maxIterations = 80;
+
+            DeepReferenceState st1{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st1));
+            ASSERT_EQ(80, st1.refLen);
+
+            cfg.maxIterations = 300;
+            DeepReferenceState st2{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st2));
+            ASSERT_GT(st2.orbitVersion, st1.orbitVersion);
+            ASSERT_GT(st2.refLen, 120);
+        }
+
+        // 2b. Incremental-extend overshoot escape (start unescaped at 50, extend for 80 -> escapes around 120 >= 80).
+        {
+            DeepReferenceCache cache;
+            cfg.maxIterations = 50;
+
+            DeepReferenceState st0{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st0));
+            ASSERT_EQ(50, st0.refLen);
+
+            cfg.maxIterations = 80;
+            DeepReferenceState st1{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st1));
+            ASSERT_EQ(80, st1.refLen);
+
+            cfg.maxIterations = 300;
+            DeepReferenceState st2{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Scalar, st2));
+            ASSERT_GT(st2.orbitVersion, st1.orbitVersion);
+            ASSERT_GT(st2.refLen, 120);
+        }
+
+        // 2c. Prepared-grid overshoot escape: Prepare() records m_preparedStepX without running
+        //     the 8x8 search (m_cachedSearchZoom == 0). Raising maxIter on the same grid must still
+        //     run the 8x8 search rather than reusing the short orbit via samePreparedGrid.
+        {
+            DeepReferenceCache cache;
+            cache.SetMovieHint(1e12);
+            cfg.maxIterations = 80;
+
+            cache.Prepare(cfg, ExecutionMode::Gpu);
+
+            DeepReferenceState st1{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Gpu, st1));
+            ASSERT_EQ(80, st1.refLen);
+
+            cfg.maxIterations = 300;
+            DeepReferenceState st2{};
+            ASSERT_TRUE(cache.Ensure(cfg, cfg.hpCenterX, cfg.hpCenterY, ExecutionMode::Gpu, st2));
+            ASSERT_GT(st2.orbitVersion, st1.orbitVersion);
+            ASSERT_GT(st2.refLen, 120);
+        }
+    }
+}
+
+TEST_CASE(Bla, DeepInteriorStripCertifierHandlesUltraDeepUnderflow)
+{
+    const auto nucleus = ParameterRoot(-.12256, .74486, 1);
+    const auto nucleusOrbit = HighReference(nucleus, 600);
+    const int nucleusLen = static_cast<int>(nucleusOrbit.size()) - 1;
+    // At 1e-200 scale, dx*dx + dy*dy underflows to 0.0 in IEEE double; std::hypot preserves exact norms.
+    ASSERT_TRUE(detail::CertifyMandelbrotDeepInteriorStrip(nucleusOrbit.data(), nucleusLen, 600, 1e-200, -1e-200, 5e-201));
+
+    // A strip around an escaping reference at ultra-deep offset must still be rejected.
+    const auto escapingOrbit = ReferenceAtI(1000);
+    ASSERT_FALSE(detail::CertifyMandelbrotDeepInteriorStrip(escapingOrbit.data(), 1000, 1000, 1e-200, 1e-200, 1e-199));
+}
+

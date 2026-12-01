@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 #include "FramePresentation.h"
-#include "FrameTiming.h"
 #include "JuliaView.h"
 #include "ViewState.h"
 
@@ -342,14 +341,14 @@ namespace winrt::MandelbrotViewer::implementation
         if (delta == 0) return;
         const auto pos = e.GetCurrentPoint(FractalSurface()).Position();
         const double factor = (delta > 0) ? 1.25 : 0.8;
-        ApplyZoom(factor, pos.X, pos.Y);
+        ApplyZoom(factor, pos.X - 0.5, pos.Y - 0.5);
         e.Handled(true);
     }
 
     void MainWindow::OnViewportDoubleTapped(IInspectable const&, Input::DoubleTappedRoutedEventArgs const& e)
     {
         const auto pos = e.GetPosition(FractalSurface());
-        ApplyZoom(2.0, pos.X, pos.Y);
+        ApplyZoom(2.0, pos.X - 0.5, pos.Y - 0.5);
     }
 
     void MainWindow::OnZoomInClick(IInspectable const&, RoutedEventArgs const&)

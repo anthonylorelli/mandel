@@ -274,12 +274,12 @@ namespace Mandelbrot
             return;
         }
 
-        available = true;
+        available.store(true, std::memory_order_release);
     }
 
     bool GpuFractalSolver::Impl::CanSupportConfig(const FractalConfig& config) const noexcept
     {
-        if (!available || config.width <= 0 || config.height <= 0 || config.maxIterations < 0 ||
+        if (!available.load(std::memory_order_acquire) || config.width <= 0 || config.height <= 0 || config.maxIterations < 0 ||
             !std::isfinite(config.zoom) || !(config.zoom > 0.0))
         {
             return false;
@@ -355,7 +355,11 @@ namespace Mandelbrot
         }
 
         ComPtr<ID3D11Buffer> newBuf;
-        if (FAILED(device->CreateBuffer(&desc, nullptr, &newBuf))) return false;
+        if (FAILED(device->CreateBuffer(&desc, nullptr, &newBuf)))
+        {
+            CheckDeviceLost();
+            return false;
+        }
 
         const DXGI_FORMAT viewFormat = structured ? DXGI_FORMAT_UNKNOWN : format;
 
@@ -366,7 +370,11 @@ namespace Mandelbrot
             uavDesc.Format = viewFormat;
             uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
             uavDesc.Buffer.NumElements = static_cast<UINT>(allocElems);
-            if (FAILED(device->CreateUnorderedAccessView(newBuf.Get(), &uavDesc, &newUav))) return false;
+            if (FAILED(device->CreateUnorderedAccessView(newBuf.Get(), &uavDesc, &newUav)))
+            {
+                CheckDeviceLost();
+                return false;
+            }
         }
 
         ComPtr<ID3D11ShaderResourceView> newSrv;
@@ -376,7 +384,11 @@ namespace Mandelbrot
             srvDesc.Format = viewFormat;
             srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
             srvDesc.Buffer.NumElements = static_cast<UINT>(allocElems);
-            if (FAILED(device->CreateShaderResourceView(newBuf.Get(), &srvDesc, &newSrv))) return false;
+            if (FAILED(device->CreateShaderResourceView(newBuf.Get(), &srvDesc, &newSrv)))
+            {
+                CheckDeviceLost();
+                return false;
+            }
         }
 
         buf = std::move(newBuf);
@@ -456,7 +468,11 @@ namespace Mandelbrot
         stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 
         ComPtr<ID3D11Buffer> newStaging;
-        if (FAILED(device->CreateBuffer(&stageDesc, nullptr, &newStaging))) return false;
+        if (FAILED(device->CreateBuffer(&stageDesc, nullptr, &newStaging)))
+        {
+            CheckDeviceLost();
+            return false;
+        }
 
         stagingBuf = std::move(newStaging);
         capBytes = allocBytes;
@@ -467,7 +483,7 @@ namespace Mandelbrot
     {
         if (device && FAILED(device->GetDeviceRemovedReason()))
         {
-            available = false;
+            available.store(false, std::memory_order_release);
         }
     }
 

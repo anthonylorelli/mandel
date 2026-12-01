@@ -12,12 +12,16 @@ namespace Mandelbrot
 
     bool GpuFractalSolver::BeginMovieFrame(int width, int height, bool enableShutterBlur, bool allowFullFrameAccum)
     {
-        if (!m_impl || !m_impl->available || width <= 0 || height <= 0)
+        if (!m_impl || !m_impl->available.load(std::memory_order_acquire) || width <= 0 || height <= 0)
         {
             return false;
         }
 
         std::lock_guard lock(m_impl->mutex);
+        if (!m_impl->available.load(std::memory_order_acquire))
+        {
+            return false;
+        }
         m_impl->movieFullFrameAccum = false;
         m_impl->lastMovieFrameUsedFullAccum = false;
         m_impl->movieShutterBlur = false;
@@ -77,6 +81,10 @@ namespace Mandelbrot
         }
 
         std::lock_guard lock(m_impl->mutex);
+        if (!m_impl->available.load(std::memory_order_acquire))
+        {
+            return false;
+        }
         if (!m_impl->movieFullFrameAccum && !ioBandPixels)
         {
             return false;
@@ -298,21 +306,13 @@ namespace Mandelbrot
         uint32_t* outFramePixels,
         const GpuMovieShutterParams* shutterParams)
     {
-        if (!m_impl || !m_impl->available || width <= 0 || height <= 0)
+        if (!m_impl)
         {
             return false;
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->movieFullFrameAccum)
-        {
-            return true;
-        }
-        if (!outFramePixels)
-        {
-            return false;
-        }
-
+        const bool wasFullAccum = m_impl->movieFullFrameAccum;
         const bool useShutter = m_impl->movieShutterBlur;
         const int expectedW = m_impl->movieFrameWidth;
         const int expectedH = m_impl->movieFrameHeight;
@@ -320,6 +320,19 @@ namespace Mandelbrot
         m_impl->movieShutterBlur = false;
         m_impl->movieFrameWidth = 0;
         m_impl->movieFrameHeight = 0;
+
+        if (!m_impl->available.load(std::memory_order_acquire) || width <= 0 || height <= 0)
+        {
+            return false;
+        }
+        if (!wasFullAccum)
+        {
+            return true;
+        }
+        if (!outFramePixels)
+        {
+            return false;
+        }
 
         const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
         const size_t totalBytes = totalPixels * sizeof(uint32_t);
@@ -382,6 +395,19 @@ namespace Mandelbrot
             readbackSrc, m_impl->accumPixelsStaging.Get(), outFramePixels, totalBytes);
     }
 
+    void GpuFractalSolver::AbortMovieFrame() noexcept
+    {
+        if (!m_impl)
+        {
+            return;
+        }
+        std::lock_guard lock(m_impl->mutex);
+        m_impl->movieFullFrameAccum = false;
+        m_impl->movieShutterBlur = false;
+        m_impl->movieFrameWidth = 0;
+        m_impl->movieFrameHeight = 0;
+    }
+
     bool GpuFractalSolver::TryRenderInteractiveFrame(
         const FractalConfig& config,
         const BigFloat& centerX,
@@ -409,7 +435,7 @@ namespace Mandelbrot
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (m_impl->movieFullFrameAccum)
+        if (!m_impl->available.load(std::memory_order_acquire) || m_impl->movieFullFrameAccum)
         {
             return false;
         }

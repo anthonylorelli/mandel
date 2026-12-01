@@ -905,6 +905,10 @@ namespace Mandelbrot
         }
 
         std::lock_guard lock(m_impl->mutex);
+        if (!m_impl->available.load(std::memory_order_acquire))
+        {
+            return;
+        }
 
         BigFloat hpX;
         BigFloat hpY;
