@@ -210,6 +210,7 @@
     <ClInclude Include="Mp4Muxer.h" />
     <ClInclude Include="MovieWriter.h" />
     <ClInclude Include="MovieFrameRenderer.h" />
+    <ClInclude Include="ImageExport.h" />
     <ClInclude Include="MovieExport.h" />
     <ClInclude Include="ConsoleAscii.h" />
     <ClInclude Include="ViewStateJson.h" />

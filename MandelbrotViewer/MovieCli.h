@@ -1,5 +1,6 @@
 #pragma once
 #include "ConsoleAscii.h"
+#include "ImageExport.h"
 #include "MoviePlan.h"
 #include <atomic>
 #include <iosfwd>
@@ -16,6 +17,7 @@ namespace Mandelbrot
         LaunchGui,
         ShowHelp,
         ExportMovie,
+        ExportImage,
         ConsoleAscii,
         Error
     };
@@ -27,10 +29,18 @@ namespace Mandelbrot
         bool quiet{ false };
     };
 
+    struct ImageCliOptions
+    {
+        ImagePlan plan;
+        std::wstring outputPath;
+        bool quiet{ false };
+    };
+
     struct CliParseResult
     {
         CliAction action{ CliAction::LaunchGui };
         MovieCliOptions options;
+        ImageCliOptions imageOptions;
         ConsoleAsciiOptions consoleOptions;
         std::wstring errorMessage;
     };
@@ -40,6 +50,9 @@ namespace Mandelbrot
 
     // Formats a single console progress status line showing frames, percentage, zoom level, and elapsed time.
     std::wstring FormatMovieCliProgressLine(const MovieProgress& progress, const MoviePlan& plan);
+
+    // Formats a single console progress status line showing rendered rows, percentage, and elapsed time.
+    std::wstring FormatImageCliProgressLine(const ImageProgress& progress, const ImagePlan& plan);
 
     // Loads view, coordinates, and palette settings from a JSON document produced by SerializeViewState().
     // Throws std::invalid_argument on malformed JSON or invalid values.
@@ -52,6 +65,15 @@ namespace Mandelbrot
     // Returns 0 on success, 1 on failure, or 130 if canceled via `externalCancel`.
     int RunMovieExportCli(
         const MovieCliOptions& options,
+        std::wostream& out,
+        std::wostream& err,
+        const std::atomic<bool>* externalCancel = nullptr,
+        bool interactiveTerminal = false);
+
+    // Runs a headless high-resolution PNG still export, reporting progress to `out` and errors to `err`.
+    // Returns 0 on success, 1 on failure, or 130 if canceled via `externalCancel`.
+    int RunImageExportCli(
+        const ImageCliOptions& options,
         std::wostream& out,
         std::wostream& err,
         const std::atomic<bool>* externalCancel = nullptr,

@@ -10,7 +10,7 @@ namespace Mandelbrot
 {
     using namespace detail;
 
-    bool GpuFractalSolver::BeginMovieFrame(int width, int height, bool enableShutterBlur)
+    bool GpuFractalSolver::BeginMovieFrame(int width, int height, bool enableShutterBlur, bool allowFullFrameAccum)
     {
         if (!m_impl || !m_impl->available || width <= 0 || height <= 0)
         {
@@ -24,7 +24,7 @@ namespace Mandelbrot
         m_impl->movieFrameWidth = 0;
         m_impl->movieFrameHeight = 0;
         const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
-        if (totalPixels <= m_impl->fullFrameAccumMaxPixels)
+        if (allowFullFrameAccum && totalPixels <= m_impl->fullFrameAccumMaxPixels)
         {
             if (!m_impl->EnsureStructuredUavSrvBuffer(
                     totalPixels, sizeof(uint32_t),
@@ -298,7 +298,7 @@ namespace Mandelbrot
         uint32_t* outFramePixels,
         const GpuMovieShutterParams* shutterParams)
     {
-        if (!m_impl || !m_impl->available || !outFramePixels || width <= 0 || height <= 0)
+        if (!m_impl || !m_impl->available || width <= 0 || height <= 0)
         {
             return false;
         }
@@ -307,6 +307,10 @@ namespace Mandelbrot
         if (!m_impl->movieFullFrameAccum)
         {
             return true;
+        }
+        if (!outFramePixels)
+        {
+            return false;
         }
 
         const bool useShutter = m_impl->movieShutterBlur;

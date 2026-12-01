@@ -119,7 +119,7 @@ namespace Mandelbrot
         // Fused GPU-resident movie frame pipeline: keeps iteration, boundary detection,
         // DispatchIndirect 4x subpixel evaluation, palette coloring, and optional radial
         // shutter motion blur entirely on the GPU with a single final BGRA readback.
-        bool BeginMovieFrame(int width, int height, bool enableShutterBlur = false);
+        bool BeginMovieFrame(int width, int height, bool enableShutterBlur = false, bool allowFullFrameAccum = true);
 
         bool RenderMovieBand(
             const FractalConfig& bandConfig,

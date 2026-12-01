@@ -88,7 +88,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::StartZoomAnimation()
     {
-        if (m_movieExporter || m_movieSetup) return;
+        if (IsBlockingExportActive() || IsExportDialogOpen()) return;
         StopJuliaTravel(false);
         StartShaderWarmup();
         if (m_autoPickInterestingTarget && m_zoomInDirection)
@@ -474,15 +474,15 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::OnFullScreenAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_movieSetup || m_movieExporter) return;
+        if (IsExportDialogOpen() || IsBlockingExportActive()) return;
         SetFullScreen(!IsFullScreen());
         e.Handled(true);
     }
 
     void MainWindow::OnEscapeAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_movieSetup) return;
-        if (m_movieExporter) { OnMovieCancelClick(nullptr, nullptr); e.Handled(true); return; }
+        if (IsExportDialogOpen()) return;
+        if (IsBlockingExportActive()) { OnMovieCancelClick(nullptr, nullptr); e.Handled(true); return; }
         // Esc leaves full screen first; otherwise it toggles the controls panel
         if (IsFullScreen())
         {

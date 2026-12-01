@@ -34,10 +34,10 @@ namespace winrt::MandelbrotViewer::implementation
 
     IAsyncAction MainWindow::OnExportMovieClick(IInspectable const&, RoutedEventArgs const&)
     {
-        if (m_isClosed || m_movieExporter || m_movieSetup || !m_hasPresentation) co_return;
+        if (m_isClosed || IsBlockingExportActive() || IsExportDialogOpen() || !m_hasPresentation) co_return;
         auto lifetime = get_strong();
         m_movieSetup = true;
-        ExportMovieButton().IsEnabled(false);
+        UpdateExportButtonsEnabled();
         try
         {
             Mandelbrot::MoviePlan plan;
@@ -248,11 +248,14 @@ namespace winrt::MandelbrotViewer::implementation
                     m_movieFps = plan.fps;
                     m_movieExporter = std::make_unique<Mandelbrot::MovieExporter>(std::move(plan), std::wstring(path.get()));
                     ViewportLayout().Visibility(Visibility::Collapsed); SidebarBorder().Visibility(Visibility::Collapsed);
+                    ExportOverlayTitleText().Text(L"Exporting Zoom Movie");
                     MoviePreviewImage().Source(nullptr);
+                    Automation::AutomationProperties::SetName(MoviePreviewImage(), L"Recent movie frame");
                     MoviePreviewText().Text(L"The first rendered frame will appear here. Preview refreshes about every 15 seconds.");
                     MovieCancelButton().Content(box_value(L"Cancel Export")); MovieCancelButton().IsEnabled(true);
                     MovieElapsedText().Text(L"Elapsed time: 00:00:00.0");
                     MovieStatusText().Text(L"Rendering..."); MovieProgressBar().Value(0);
+                    Automation::AutomationProperties::SetName(MovieProgressBar(), L"Movie export progress");
                     MovieProgressOverlay().Visibility(Visibility::Visible);
                     MovieCancelButton().Focus(FocusState::Programmatic);
                     if (!m_movieProgressTimer)
@@ -270,8 +273,8 @@ namespace winrt::MandelbrotViewer::implementation
         m_movieSetup = false;
         if (!m_isClosed)
         {
-            ExportMovieButton().IsEnabled(m_movieExporter == nullptr);
-            if (!m_movieExporter) { RenderFractal(); if (m_juliaVisible) RenderJulia(); }
+            UpdateExportButtonsEnabled();
+            if (!IsBlockingExportActive()) { RenderFractal(); if (m_juliaVisible) RenderJulia(); }
         }
     }
 
@@ -322,6 +325,11 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::OnMovieCancelClick(IInspectable const&, RoutedEventArgs const&)
     {
+        if (m_imageExporter)
+        {
+            HandleImageCancelClick();
+            return;
+        }
         if (!m_movieExporter) return;
         if (!m_movieExporter->Progress().finished)
         {
@@ -330,10 +338,11 @@ namespace winrt::MandelbrotViewer::implementation
         else
         {
             m_movieExporter.reset();
+            MoviePreviewImage().Source(nullptr);
             MovieProgressOverlay().Visibility(Visibility::Collapsed);
             ViewportLayout().Visibility(Visibility::Visible);
             SidebarBorder().Visibility(m_isSidebarVisible ? Visibility::Visible : Visibility::Collapsed);
-            ExportMovieButton().IsEnabled(true);
+            UpdateExportButtonsEnabled();
             RenderFractal(); if (m_juliaVisible) RenderJulia();
         }
     }
