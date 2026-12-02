@@ -106,6 +106,11 @@ namespace Mandelbrot
             const size_t grown = std::max(neededBytes, currentBytes + (currentBytes >> 1) + 4096);
             return std::min(grown, kD3D11SafeMaxBufferBytes);
         }
+
+        int64_t ToSteadyNs(std::chrono::steady_clock::time_point tp) noexcept
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count();
+        }
     }
 
     GpuFractalSolver::Impl::Impl(bool allowSoftware)
@@ -114,13 +119,14 @@ namespace Mandelbrot
         if (!InitializeDeviceLocked())
         {
             nextRecoveryAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(recoveryBackoffSec);
+            nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
         }
     }
 
     void GpuFractalSolver::Impl::ReleaseDeviceResourcesLocked() noexcept
     {
         available.store(false, std::memory_order_release);
-        usingSoftwareAdapter = false;
+        usingSoftwareAdapter.store(false, std::memory_order_release);
 
         for (auto& s : shaders) s.Reset();
         constantBuffer.Reset();
@@ -221,7 +227,7 @@ namespace Mandelbrot
                 &flOut,
                 &context)))
             {
-                usingSoftwareAdapter = false;
+                usingSoftwareAdapter.store(false, std::memory_order_release);
                 return true;
             }
             return false;
@@ -269,7 +275,7 @@ namespace Mandelbrot
                 &flOut,
                 &context)))
             {
-                usingSoftwareAdapter = true;
+                usingSoftwareAdapter.store(true, std::memory_order_release);
             }
         }
 
@@ -404,6 +410,8 @@ namespace Mandelbrot
         }
 
         recoveryBackoffSec = 2;
+        nextRecoveryAttempt = {};
+        nextRecoverySteadyNs.store(0, std::memory_order_release);
         available.store(true, std::memory_order_release);
         return true;
     }
@@ -415,8 +423,21 @@ namespace Mandelbrot
         if (now < nextRecoveryAttempt) return false;
         if (InitializeDeviceLocked()) return true;
         nextRecoveryAttempt = now + std::chrono::seconds(recoveryBackoffSec);
+        nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
         recoveryBackoffSec = std::min<uint32_t>(30u, recoveryBackoffSec * 2u);
         return false;
+    }
+
+    bool GpuFractalSolver::Impl::EnsureAvailableWithRecovery() noexcept
+    {
+        if (available.load(std::memory_order_acquire)) return true;
+        const int64_t nowNs = ToSteadyNs(std::chrono::steady_clock::now());
+        if (nowNs < nextRecoverySteadyNs.load(std::memory_order_acquire))
+        {
+            return false;
+        }
+        std::lock_guard lock(mutex);
+        return TryRecoverDeviceLocked();
     }
 
     bool GpuFractalSolver::Impl::CanSupportConfig(const FractalConfig& config) const noexcept
@@ -625,9 +646,10 @@ namespace Mandelbrot
     {
         if (device && FAILED(device->GetDeviceRemovedReason()))
         {
-            ReleaseDeviceResourcesLocked();
             nextRecoveryAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(recoveryBackoffSec);
+            nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
             recoveryBackoffSec = std::min<uint32_t>(30u, recoveryBackoffSec * 2u);
+            ReleaseDeviceResourcesLocked();
         }
     }
 
@@ -761,7 +783,7 @@ namespace Mandelbrot
     void GpuFractalSolver::PrecompileShaders(const std::atomic<bool>* cancelToken)
     {
         // Compile interactive compute shader bytecode in zoom-progression order so crossing
-        // zoom = 16, BLA activation, maxIter > 2048, or zoom = 1e30 never stalls live motion.
+        // zoom = 16, BLA activation, maxIter > 2048, or zoom = 1e22 never stalls live motion.
         static constexpr std::array<GpuShaderId, 20> kInteractiveOrder{ {
             GpuShaderId::PostDetect,
             GpuShaderId::PostBuildIndirect,

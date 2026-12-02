@@ -64,24 +64,20 @@ namespace Mandelbrot
         const std::atomic<bool>* cancelToken,
         const GpuBandSkipRect* bandSkip)
     {
-        if (!m_impl || !m_impl->CanSupportConfig(bandConfig))
-        {
-            return false;
-        }
-        if (bandConfig.maxIterations <= 0 || visibleRows <= 0 || topHalo < 0 || destRowOffset < 0)
+        if (!m_impl || bandConfig.maxIterations <= 0 || visibleRows <= 0 || topHalo < 0 || destRowOffset < 0)
         {
             return false;
         }
 
         const int width = bandConfig.width;
         const int bandHeight = bandConfig.height;
-        if (topHalo + visibleRows > bandHeight || !colorParams.lutData)
+        if (width <= 0 || bandHeight <= 0 || topHalo + visibleRows > bandHeight || !colorParams.lutData)
         {
             return false;
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->available.load(std::memory_order_acquire))
+        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(bandConfig))
         {
             return false;
         }

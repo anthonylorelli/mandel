@@ -23,17 +23,17 @@ namespace Mandelbrot
 
     bool GpuFractalSolver::IsAvailable() const noexcept
     {
-        return m_impl && m_impl->available.load(std::memory_order_acquire);
+        return m_impl && m_impl->EnsureAvailableWithRecovery();
     }
 
     bool GpuFractalSolver::IsUsingSoftwareAdapter() const noexcept
     {
-        return m_impl && m_impl->usingSoftwareAdapter;
+        return m_impl && m_impl->usingSoftwareAdapter.load(std::memory_order_acquire);
     }
 
     bool GpuFractalSolver::CanSupportConfig(const FractalConfig& config) const noexcept
     {
-        return m_impl && m_impl->CanSupportConfig(config);
+        return m_impl && m_impl->EnsureAvailableWithRecovery() && m_impl->CanSupportConfig(config);
     }
 
     void GpuFractalSolver::SetMultiPassSubpixelsEnabled(bool enabled) noexcept

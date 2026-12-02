@@ -688,7 +688,9 @@ namespace Mandelbrot
                 return false;
             }
             context->DispatchIndirect(indirectArgsBuf.Get(), 0);
-            if (isFinalStage || stageStep >= 8192u || (flushEveryStage && (stageIdx & 1u) == 0u))
+            if (isFinalStage ||
+                (flushEveryStage && ((stageIdx & 1u) == 0u || stageStep >= 8192u)) ||
+                (!flushEveryStage && stageStep >= 12288u))
             {
                 context->Flush();
             }
@@ -836,7 +838,7 @@ namespace Mandelbrot
                 }
                 context->DispatchIndirect(indirectArgsBuf.Get(), 0);
 
-                const bool flushEveryStage = (batchOffset == 0 || maxIterU >= 8192u);
+                const bool flushEveryStage = (batchOffset == 0);
                 if (!DispatchMultiPassResumeLoop(
                     mode, config, refState, juliaCx, juliaCy, juliaBailout2,
                     csActiveInd, csSubResume, stage0Limit, true, batchOffsetU,

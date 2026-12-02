@@ -4,7 +4,7 @@ namespace Mandelbrot::detail
 {
     namespace
     {
-        // Shader 4: Ultra-Deep FloatExp Perturbation + FloatExp BLA (zoom >= 1e30 .. 1e300).
+        // Shader 4: Ultra-Deep FloatExp Perturbation + FloatExp BLA (zoom >= 1e22 .. 1e300).
         constexpr const char* kPerturbDeepExpShaderSrc = R"(
 #define DEEP_LDS_FAST_SIZE 1024u
 #define DEEP_LDS_EXP_SIZE 512u

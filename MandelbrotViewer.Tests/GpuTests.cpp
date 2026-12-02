@@ -3,6 +3,7 @@
 #include "ColorTheme.h"
 #include "FramePresentation.h"
 #include "GpuFractalSolver.h"
+#include "GpuSolverTypes.h"
 #include "MandelbrotEngine.h"
 #include "MovieExport.h"
 #include "MoviePlan.h"
@@ -2177,8 +2178,11 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
     MandelbrotEngine gpu(ExecutionMode::Gpu, true);
     ASSERT_TRUE(gpu.IsGpuAvailable());
 
-    // 1. Threshold check: non-EscapeTime coloring mode rejects GPU at zoom >= 1e22 (new kGpuDeepExpThreshold),
-    //    while EscapeTime accepts both zoom = 1e21 (PerturbLdsBla) and zoom = 1e23 (PerturbDeepExp).
+    // 1. Threshold check: resolution-aware NeedsGpuDeepExp activates on zoom >= 1e22 OR step < 1e-26.
+    //    Non-EscapeTime coloring mode rejects GPU whenever NeedsGpuDeepExp is true, while EscapeTime accepts it.
+    ASSERT_FALSE(detail::NeedsGpuDeepExp(9e21, 1000));
+    ASSERT_TRUE(detail::NeedsGpuDeepExp(9e21, 40000));
+    ASSERT_TRUE(detail::NeedsGpuDeepExp(1e22, 64));
     {
         FractalConfig cfg;
         cfg.width = 48;
@@ -2193,6 +2197,18 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
         ASSERT_FALSE(gpu.CanUseGpu(cfg));
 
         cfg.coloringMode = ColoringMode::EscapeTime;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
+
+        // Resolution-aware step < 1e-26 routing even when zoom < 1e22 (3 / (9e21 * 40000) = 8.33e-27 < 1e-26).
+        cfg.zoom = 9e21;
+        cfg.width = 40000;
+        cfg.coloringMode = ColoringMode::OrbitTrapPoint;
+        ASSERT_FALSE(gpu.CanUseGpu(cfg));
+        cfg.coloringMode = ColoringMode::EscapeTime;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
+
+        cfg.width = 1000;
+        cfg.coloringMode = ColoringMode::OrbitTrapPoint;
         ASSERT_TRUE(gpu.CanUseGpu(cfg));
     }
 
@@ -2252,6 +2268,28 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
         BigFloat("0.131825904205311970493132056385139"),
         1e24,
         4500);
+
+    // 3. Extreme-zoom & escaping exterior PerturbDeepExp (zoom = 1e40 and zoom = 1e295 near MaxZoom):
+    //    escaped exterior pixels must remain finite and non-negative (never misclassified as interior).
+    for (double extremeZoom : { 1e40, 1e295 })
+    {
+        FractalConfig cfg;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(BigFloat(-2.0), BigFloat(0.5));
+        cfg.zoom = extremeZoom;
+        cfg.maxIterations = 200;
+        cfg.smooth = true;
+
+        std::vector<float> gpuIters;
+        gpu.Compute(cfg, gpuIters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), gpuIters.size());
+        for (float v : gpuIters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_GE(v, 0.0f);
+        }
+    }
 }
 
 

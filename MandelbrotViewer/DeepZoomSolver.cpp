@@ -842,81 +842,179 @@ namespace Mandelbrot
             }
             else if (type == FractalType::Phoenix)
             {
-                dx = dcy;
-                dy = dcx;
-                prevDx = 0.0;
-                prevDy = 0.0;
                 bool inPerturbation = true;
                 double zr = 0.0;
                 double zi = 0.0;
                 double prevZr = 0.0;
                 double prevZi = 0.0;
 
-                while (iter < maxIter)
+                if (useDeepExpCpu)
                 {
-                    if (inPerturbation)
-                    {
-                        const double rx = orbitPtr[m].x;
-                        const double ry = orbitPtr[m].y;
-                        const double zx = rx + dx;
-                        const double zy = ry + dy;
-                        const double mod2 = zx * zx + zy * zy;
+                    CpuComplexExp d = MakeComplexExp(
+                        (refPosY - static_cast<double>(py)) * stepYMant,
+                        (static_cast<double>(px) - refPosX) * stepXMant,
+                        spanExp);
+                    CpuComplexExp prevD{};
 
-                        if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                    while (iter < maxIter)
+                    {
+                        if (inPerturbation)
                         {
+                            const double rx = orbitPtr[m].x;
+                            const double ry = orbitPtr[m].y;
+                            const CpuComplexExp refZ = MakeComplexExp(rx, ry, 0);
+                            const CpuComplexExp z = AddExp(refZ, d);
+
+                            if (ExceedsBailoutExp(z, bailoutRadius2, escapedZx, escapedZy))
+                            {
+                                if (useOrbitColor && iter > 0)
+                                {
+                                    orbitColor.Sample(escapedZx, escapedZy, escapedZx * escapedZx + escapedZy * escapedZy);
+                                }
+                                if (m > 0)
+                                {
+                                    ToDoubleExp(
+                                        AddExp(MakeComplexExp(orbitPtr[m - 1].x, orbitPtr[m - 1].y, 0), prevD),
+                                        escapedPrevZx, escapedPrevZy);
+                                }
+                                else
+                                {
+                                    escapedPrevZx = 0.0;
+                                    escapedPrevZy = 0.0;
+                                }
+                                break;
+                            }
+
+                            if (m == refLen)
+                            {
+                                inPerturbation = false;
+                                ToDoubleExp(z, zr, zi);
+                                if (m > 0)
+                                {
+                                    ToDoubleExp(
+                                        AddExp(MakeComplexExp(orbitPtr[m - 1].x, orbitPtr[m - 1].y, 0), prevD),
+                                        prevZr, prevZi);
+                                }
+                                else
+                                {
+                                    prevZr = 0.0;
+                                    prevZi = 0.0;
+                                }
+                                continue;
+                            }
+
+                            if (useOrbitColor && iter > 0)
+                            {
+                                double zxD = 0.0;
+                                double zyD = 0.0;
+                                ToDoubleExp(z, zxD, zyD);
+                                orbitColor.Sample(zxD, zyD, zxD * zxD + zyD * zyD);
+                            }
+
+                            const CpuComplexExp nextD = SubExp(MulExp(AddExp(refZ, z), d), ScaleExp(prevD, 0.5));
+                            prevD = d;
+                            d = nextD;
+                            ++m;
+                            ++iter;
+                        }
+                        else
+                        {
+                            const double mod2 = zr * zr + zi * zi;
+                            if (useOrbitColor && iter > 0)
+                            {
+                                orbitColor.Sample(zr, zi, mod2);
+                            }
+                            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                            {
+                                escapedZx = zr;
+                                escapedZy = zi;
+                                escapedPrevZx = prevZr;
+                                escapedPrevZy = prevZi;
+                                break;
+                            }
+                            const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
+                            const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
+                            prevZr = zr;
+                            prevZi = zi;
+                            zr = nextZr;
+                            zi = nextZi;
+                            ++iter;
+                        }
+                    }
+                }
+                else
+                {
+                    dx = dcy;
+                    dy = dcx;
+                    prevDx = 0.0;
+                    prevDy = 0.0;
+
+                    while (iter < maxIter)
+                    {
+                        if (inPerturbation)
+                        {
+                            const double rx = orbitPtr[m].x;
+                            const double ry = orbitPtr[m].y;
+                            const double zx = rx + dx;
+                            const double zy = ry + dy;
+                            const double mod2 = zx * zx + zy * zy;
+
+                            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                            {
+                                if (useOrbitColor && iter > 0)
+                                {
+                                    orbitColor.Sample(zx, zy, mod2);
+                                }
+                                escapedZx = zx;
+                                escapedZy = zy;
+                                escapedPrevZx = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
+                                escapedPrevZy = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
+                                break;
+                            }
+
+                            if (m == refLen)
+                            {
+                                inPerturbation = false;
+                                zr = zx;
+                                zi = zy;
+                                prevZr = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
+                                prevZi = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
+                                continue;
+                            }
+
                             if (useOrbitColor && iter > 0)
                             {
                                 orbitColor.Sample(zx, zy, mod2);
                             }
-                            escapedZx = zx;
-                            escapedZy = zy;
-                            escapedPrevZx = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
-                            escapedPrevZy = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
-                            break;
-                        }
 
-                        if (m == refLen)
-                        {
-                            inPerturbation = false;
-                            zr = zx;
-                            zi = zy;
-                            prevZr = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
-                            prevZi = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
-                            continue;
+                            detail::StepPerturbationDelta(
+                                FractalType::Phoenix, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
+                            m++;
+                            iter++;
                         }
-
-                        if (useOrbitColor && iter > 0)
+                        else
                         {
-                            orbitColor.Sample(zx, zy, mod2);
+                            const double mod2 = zr * zr + zi * zi;
+                            if (useOrbitColor && iter > 0)
+                            {
+                                orbitColor.Sample(zr, zi, mod2);
+                            }
+                            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                            {
+                                escapedZx = zr;
+                                escapedZy = zi;
+                                escapedPrevZx = prevZr;
+                                escapedPrevZy = prevZi;
+                                break;
+                            }
+                            const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
+                            const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
+                            prevZr = zr;
+                            prevZi = zi;
+                            zr = nextZr;
+                            zi = nextZi;
+                            iter++;
                         }
-
-                        detail::StepPerturbationDelta(
-                            FractalType::Phoenix, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
-                        m++;
-                        iter++;
-                    }
-                    else
-                    {
-                        const double mod2 = zr * zr + zi * zi;
-                        if (useOrbitColor && iter > 0)
-                        {
-                            orbitColor.Sample(zr, zi, mod2);
-                        }
-                        if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
-                        {
-                            escapedZx = zr;
-                            escapedZy = zi;
-                            escapedPrevZx = prevZr;
-                            escapedPrevZy = prevZi;
-                            break;
-                        }
-                        const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
-                        const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
-                        prevZr = zr;
-                        prevZi = zi;
-                        zr = nextZr;
-                        zi = nextZi;
-                        iter++;
                     }
                 }
             }

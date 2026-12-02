@@ -15,6 +15,7 @@
 #include "GpuSolverTypes.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <vector>
@@ -64,8 +65,9 @@ namespace Mandelbrot
         std::mutex mutex;
         std::atomic<bool> available{ false };
         bool allowSoftwareAdapter{ false };
-        bool usingSoftwareAdapter{ false };
+        std::atomic<bool> usingSoftwareAdapter{ false };
         std::chrono::steady_clock::time_point nextRecoveryAttempt{};
+        std::atomic<int64_t> nextRecoverySteadyNs{ 0 };
         uint32_t recoveryBackoffSec{ 2 };
         bool multiPassSubpixelsEnabled{ true };
         size_t multiPassSubpixelBatchLimit{ detail::kMaxMultiPassSubRays };
@@ -222,6 +224,7 @@ namespace Mandelbrot
         bool InitializeDeviceLocked() noexcept;
         void ReleaseDeviceResourcesLocked() noexcept;
         bool TryRecoverDeviceLocked() noexcept;
+        bool EnsureAvailableWithRecovery() noexcept;
 
         bool CanSupportConfig(const FractalConfig& config) const noexcept;
         void CheckDeviceLost() noexcept;

@@ -930,9 +930,9 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_DeepZoomNearOriginAndBoundary)
 {
     MandelbrotEngine engine(ExecutionMode::Automatic);
 
-    // 1. Deep Newton centered on (0, 0) at zoom = 1e40 (previously suffered |Z|^8 underflow)
-    //    and zoom = 1e165 (where Z_1 = 1/(3*Z_0^2) ~ 1e330 overflows IEEE double -> CpuComplexExp).
-    for (auto [zoom, maxIter] : std::vector<std::pair<double, int>>{ { 1e40, 700 }, { 1e165, 2500 } })
+    // 1. Deep Newton centered on (0, 0) at zoom = 1e40 (previously suffered |Z|^8 underflow),
+    //    zoom = 1e80 (mid-range scaling), and zoom = 1e165 (where Z_1 = 1/(3*Z_0^2) ~ 1e330 overflows IEEE double -> CpuComplexExp).
+    for (auto [zoom, maxIter] : std::vector<std::pair<double, int>>{ { 1e40, 700 }, { 1e80, 1200 }, { 1e165, 2500 } })
     {
         FractalConfig cfg;
         cfg.fractalType = FractalType::Newton;
@@ -1061,6 +1061,26 @@ TEST_CASE(MandelbrotEngine, Compute_DeepZoom_AllEscapeFractalsUltraDeepCpuAndSca
         cfg.SetCenter(BigFloat(0.0), BigFloat(0.0));
         cfg.width = 24;
         cfg.height = 18;
+        cfg.zoom = 1e295;
+        cfg.maxIterations = 250;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+        }
+    }
+
+    // 5. Ultra-deep CPU Phoenix (step < 1e-280 -> CpuComplexExp perturbation) at zoom = 1e295.
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Phoenix;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(BigFloat(0.0), BigFloat(0.0));
         cfg.zoom = 1e295;
         cfg.maxIterations = 250;
         cfg.smooth = true;
