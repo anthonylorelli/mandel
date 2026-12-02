@@ -16,6 +16,30 @@ namespace Mandelbrot::detail
         return std::abs(sum) - std::abs(A);
     }
 
+    // Checks |Z + dz|^2 < |dz|^2 without squaring underflow when |dz| < 1e-150.
+    inline bool ShouldRebaseScaled(double rx, double ry, double dx, double dy) noexcept
+    {
+        const double maxD = std::max(std::abs(dx), std::abs(dy));
+        if (!(maxD > 0.0)) return false;
+        if (maxD >= 1e-150)
+        {
+            const double zx = rx + dx;
+            const double zy = ry + dy;
+            return (zx * zx + zy * zy) < (dx * dx + dy * dy);
+        }
+        if (std::max(std::abs(rx), std::abs(ry)) >= 3.0 * maxD)
+        {
+            return false;
+        }
+        int e = 0;
+        (void)std::frexp(maxD, &e);
+        const double szx = std::ldexp(rx, -e) + std::ldexp(dx, -e);
+        const double szy = std::ldexp(ry, -e) + std::ldexp(dy, -e);
+        const double sdx = std::ldexp(dx, -e);
+        const double sdy = std::ldexp(dy, -e);
+        return (szx * szx + szy * szy) < (sdx * sdx + sdy * sdy);
+    }
+
     // Analytic interior check for the quadratic Mandelbrot set cardioid and period-2 bulb
     inline bool IsInMandelbrotCardioidOrBulb(double x, double y) noexcept
     {
@@ -234,7 +258,7 @@ namespace Mandelbrot::detail
                 const double curAvg = stripeSum / static_cast<double>(stripeCount);
                 double avg = curAvg;
                 double t = 1.0;
-                if (smooth && stripeCount >= 2 && escapeMod2 > 1.0 && bailout2 > 1.0)
+                if (smooth && stripeCount >= 2 && std::isfinite(escapeMod2) && escapeMod2 > 1.0 && bailout2 > 1.0)
                 {
                     const double logZn = 0.5 * std::log(escapeMod2);
                     const double logR = 0.5 * std::log(bailout2);
@@ -295,17 +319,14 @@ namespace Mandelbrot::detail
 
             while (iter < maxIter)
             {
-                const double zr2 = zr * zr;
-                const double zi2 = zi * zi;
-                const double r2 = zr2 + zi2;
-
-                if (r2 < 1e-140)
+                const double scale = std::max(std::abs(zr), std::abs(zi));
+                if (!(scale > 1e-150) || !std::isfinite(scale))
                 {
                     break;
                 }
 
                 // Check distance squared to Root 0: (1, 0)
-                const double d0 = (zr - 1.0) * (zr - 1.0) + zi2;
+                const double d0 = (zr - 1.0) * (zr - 1.0) + zi * zi;
                 if (d0 < TOLERANCE_SQ)
                 {
                     rootIndex = 0;
@@ -331,9 +352,16 @@ namespace Mandelbrot::detail
                     break;
                 }
 
-                const double invR4 = 1.0 / (r2 * r2);
-                const double nextZr = (2.0 / 3.0) * zr + (1.0 / 3.0) * (zr2 - zi2) * invR4;
-                const double nextZi = (2.0 / 3.0) * zi - (1.0 / 3.0) * (2.0 * zr * zi) * invR4;
+                // Normalize by max(|zr|, |zi|) so 1/(3*z^2) never suffers r^4 underflow or overflow.
+                const double invS = 1.0 / scale;
+                const double ur = zr * invS;
+                const double ui = zi * invS;
+                const double u2 = ur * ur + ui * ui;
+                const double invU2 = 1.0 / u2;
+                const double invU4 = invU2 * invU2;
+                const double invS2 = invS * invS;
+                const double nextZr = (2.0 / 3.0) * zr + (1.0 / 3.0) * ((ur * ur - ui * ui) * invU4) * invS2;
+                const double nextZi = (2.0 / 3.0) * zi - (1.0 / 3.0) * ((2.0 * ur * ui) * invU4) * invS2;
 
                 zr = nextZr;
                 zi = nextZi;
@@ -357,7 +385,7 @@ namespace Mandelbrot::detail
                     smoothVal = static_cast<float>(std::max(0.0, iter - frac));
                 }
             }
-            return rootIndex * NewtonRootStride + smoothVal;
+            return EncodeNewtonIteration(rootIndex, smoothVal);
         }
 
         double zr = 0.0;

@@ -34,8 +34,7 @@ namespace Mandelbrot
 
             if (type == FractalType::Newton)
             {
-                outBasin = std::clamp(static_cast<int>(v / NewtonRootStride), 0, 2);
-                outSteps = std::fmod(v, NewtonRootStride);
+                DecodeNewtonIteration(v, outBasin, outSteps);
             }
             else
             {

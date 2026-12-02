@@ -2,6 +2,7 @@
 #include "TestHarness.h"
 #include "MandelbrotEngine.h"
 #include "MandelbrotBla.h"
+#include "GpuMandelbrotBla.h"
 #include "MoviePlan.h"
 #include "MovieExport.h"
 #include <bit>
@@ -463,4 +464,32 @@ TEST_CASE(Bla, DeepInteriorStripCertifierHandlesUltraDeepUnderflow)
     const auto escapingOrbit = ReferenceAtI(1000);
     ASSERT_FALSE(detail::CertifyMandelbrotDeepInteriorStrip(escapingOrbit.data(), 1000, 1000, 1e-200, 1e-200, 1e-199));
 }
+
+TEST_CASE(Bla, GpuBla_RejectsPartialFloat32Underflow)
+{
+    // Synthetic orbit: normal points in [1..99] produce FP32-valid blocks, while a close critical pass
+    // at m = 101 produces a valid FloatExp block whose radius underflows FP32 (< 1e-34).
+    // GpuMandelbrotBlaBuilder must NOT claim fitsFloat32 == true with partially zeroed blocks.
+    std::vector<ComplexOrbitPoint> orbit(160, { 0.5, 0.5 });
+    orbit[0] = { 0.0, 0.0 };
+    orbit[101] = { 1e-28, 0.0 };
+
+    detail::GpuMandelbrotBlaBuilder builder;
+    builder.Build(orbit.data(), static_cast<int>(orbit.size()) - 1, 1e-60, nullptr, false);
+
+    ASSERT_GT(builder.numLevels, 2u);
+    ASSERT_FALSE(builder.fitsFloat32);
+    ASSERT_TRUE(builder.blocksF32.empty());
+    ASSERT_FALSE(builder.blocksExp.empty());
+
+    // Conversely, a well-conditioned orbit at moderate cMax must still fit cleanly in FP32.
+    std::vector<ComplexOrbitPoint> wellConditioned(160, { 0.5, 0.5 });
+    wellConditioned[0] = { 0.0, 0.0 };
+    detail::GpuMandelbrotBlaBuilder f32Builder;
+    f32Builder.Build(wellConditioned.data(), static_cast<int>(wellConditioned.size()) - 1, 1e-12, nullptr, false);
+    ASSERT_GT(f32Builder.numLevels, 2u);
+    ASSERT_TRUE(f32Builder.fitsFloat32);
+    ASSERT_FALSE(f32Builder.blocksF32.empty());
+}
+
 

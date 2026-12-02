@@ -10,6 +10,28 @@
 
 namespace Mandelbrot::detail
 {
+    inline bool CertifyMandelbrotStandardInteriorStrip(double cxMid, double cy,
+        double halfSpanX, int maxIter) noexcept
+    {
+        if (maxIter < 1 || !(halfSpanX >= 0.0)) return false;
+        constexpr double eps = std::numeric_limits<double>::epsilon();
+        const double cRadius = halfSpanX * (1.0 + 8.0 * eps) + 8.0 * eps * (std::abs(cxMid) + std::abs(cy));
+        if (!std::isfinite(cRadius)) return false;
+
+        double zr = 0.0, zi = 0.0, zr2 = 0.0, zi2 = 0.0, rho = 0.0;
+        for (int iter = 0; iter < maxIter; ++iter)
+        {
+            const double zNorm = std::sqrt(zr2 + zi2);
+            if (!(zNorm + rho <= 3.999999)) return false;
+            zi = 2.0 * zr * zi + cy;
+            zr = zr2 - zi2 + cxMid;
+            zr2 = zr * zr;
+            zi2 = zi * zi;
+            rho = (2.0 * zNorm + rho) * rho + cRadius + 64.0 * eps;
+        }
+        return std::isfinite(rho);
+    }
+
 #if defined(_M_ARM64)
     // Resume a diverging SIMD lane without repeating iterations or losing the
     // scalar renderer's periodicity checkpoints. Keep the arithmetic order exact.
@@ -37,28 +59,6 @@ namespace Mandelbrot::detail
         if (!smooth) return static_cast<float>(iter);
         constexpr double invLn2 = 1.44269504088896340736;
         return ComputeSmoothEscapeIteration(FractalType::Mandelbrot, iter, zr, zi, 0.0, 0.0, cx, cy, invLn2);
-    }
-
-    inline bool CertifyMandelbrotStandardInteriorStrip(double cxMid, double cy,
-        double halfSpanX, int maxIter) noexcept
-    {
-        if (maxIter < 1 || !(halfSpanX >= 0.0)) return false;
-        constexpr double eps = std::numeric_limits<double>::epsilon();
-        const double cRadius = halfSpanX * (1.0 + 8.0 * eps) + 8.0 * eps * (std::abs(cxMid) + std::abs(cy));
-        if (!std::isfinite(cRadius)) return false;
-
-        double zr = 0.0, zi = 0.0, zr2 = 0.0, zi2 = 0.0, rho = 0.0;
-        for (int iter = 0; iter < maxIter; ++iter)
-        {
-            const double zNorm = std::sqrt(zr2 + zi2);
-            if (!(zNorm + rho <= 3.999999)) return false;
-            zi = 2.0 * zr * zi + cy;
-            zr = zr2 - zi2 + cxMid;
-            zr2 = zr * zr;
-            zi2 = zi * zi;
-            rho = (2.0 * zNorm + rho) * rho + cRadius + 64.0 * eps;
-        }
-        return std::isfinite(rho);
     }
 
     inline int ResumeMandelbrotPair(double cx0, double cx1, double cy,

@@ -17,13 +17,20 @@ namespace Mandelbrot
         bool& outRunDeepExp)
     {
         const size_t orbitCount = static_cast<size_t>(refState.refLen) + 1;
-        const bool zoomDeepExp = (config.zoom >= kGpuDeepExpThreshold);
+        const bool zoomDeepExp = NeedsGpuDeepExp(config.zoom, config.width);
 
         if (cacheKey != uploadedCachePtr ||
             refState.orbitVersion != uploadedOrbitVersion ||
             refState.refLen > uploadedRefLen ||
             config.fractalType != uploadedType)
         {
+            // Invalidate keys BEFORE potential buffer reallocation so a failed upload
+            // cannot leave stale keys pointing to uninitialized VRAM.
+            uploadedCachePtr = nullptr;
+            uploadedOrbitVersion = 0;
+            uploadedRefLen = -1;
+            uploadedHasDeepExpOrbit = false;
+
             if (!EnsureTypedSrvBuffer(
                 orbitCount, 8, DXGI_FORMAT_R32G32_FLOAT, orbitFastBuf, orbitFastSrv, orbitFastCapElems))
             {
@@ -43,7 +50,6 @@ namespace Mandelbrot
             uploadedOrbitVersion = refState.orbitVersion;
             uploadedRefLen = refState.refLen;
             uploadedType = config.fractalType;
-            uploadedHasDeepExpOrbit = false;
         }
 
         if (config.fractalType == FractalType::Mandelbrot &&
@@ -119,6 +125,7 @@ namespace Mandelbrot
 
         if (outRunDeepExp && !uploadedHasDeepExpOrbit)
         {
+            uploadedHasDeepExpOrbit = false;
             if (!EnsureStructuredSrvBuffer(
                 orbitCount, sizeof(GpuOrbitPointExp), orbitFullBuf, orbitFullSrv, orbitFullCapElems))
             {
@@ -145,6 +152,7 @@ namespace Mandelbrot
             {
                 if (!uploadedHasBlaExp)
                 {
+                    uploadedHasBlaExp = false;
                     if (!EnsureStructuredSrvBuffer(
                         blaBuilder.blocksExp.size(), sizeof(GpuBlaBlockExp), blaExpBuf, blaExpSrv, blaExpCapElems))
                     {
@@ -164,6 +172,7 @@ namespace Mandelbrot
             {
                 if (!uploadedHasBlaF32)
                 {
+                    uploadedHasBlaF32 = false;
                     if (!EnsureStructuredSrvBuffer(
                         blaBuilder.blocksF32.size(), sizeof(GpuBlaBlockF32), blaF32Buf, blaF32Srv, blaF32CapElems))
                     {
@@ -227,6 +236,7 @@ namespace Mandelbrot
                 uploadedColOrigin == cx0 && uploadedColStep == step;
             if (!reuseCols)
             {
+                hasUploadedCols = false;
                 hostColCoords.resize(static_cast<size_t>(width) * 3);
                 for (int x = 0; x < width; ++x)
                 {
@@ -300,6 +310,7 @@ namespace Mandelbrot
                 uploadedColOrigin == outRefState.refPosX && uploadedColStep == step;
             if (!reuseCols)
             {
+                hasUploadedCols = false;
                 hostColCoordsExp.resize(static_cast<size_t>(width) * 3);
                 for (int x = 0; x < width; ++x)
                 {
@@ -366,6 +377,7 @@ namespace Mandelbrot
                 uploadedColOrigin == outRefState.refPosX && uploadedColStep == step;
             if (!reuseCols)
             {
+                hasUploadedCols = false;
                 hostColCoords.resize(static_cast<size_t>(width) * 3);
                 for (int x = 0; x < width; ++x)
                 {
@@ -478,7 +490,9 @@ namespace Mandelbrot
             cb.fractalType = static_cast<uint32_t>(config.fractalType);
             cb.smoothFlag = config.smooth ? 1u : 0u;
             cb.checkCardioid = (config.fractalType == FractalType::Mandelbrot && config.zoom < 1e6) ? 1u : 0u;
-            cb.needScaleCheck = (config.zoom >= 1e15) ? 1u : 0u;
+            const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
+            const double step = (config.width > 0) ? ((3.0 / clampedZoom) / static_cast<double>(config.width)) : 0.0;
+            cb.needScaleCheck = (step < 1e-16 || config.zoom >= 1e13) ? 1u : 0u;
             cb.rowOffset = rowOffset;
             cb.subpixelTotal = subTotal;
             cb.refCx = static_cast<float>(refState.refCxDouble);
@@ -616,6 +630,7 @@ namespace Mandelbrot
         int activeIn = 0;
         uint32_t prevLimit = stage0Limit;
         uint32_t stageStep = 3072u;
+        uint32_t stageIdx = 0u;
         while (prevLimit < maxIterU)
         {
             if (canceled())
@@ -634,8 +649,8 @@ namespace Mandelbrot
             {
                 return false;
             }
-            ID3D11UnorderedAccessView* indUavs[5]{ indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr };
-            context->CSSetUnorderedAccessViews(0, 5, indUavs, nullptr);
+            ID3D11UnorderedAccessView* indUavs[6]{ indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr, nullptr };
+            context->CSSetUnorderedAccessViews(0, 6, indUavs, nullptr);
             ID3D11ShaderResourceView* indSrvs[9]{};
             indSrvs[5] = activeCountSrv[activeIn].Get();
             context->CSSetShaderResources(0, 9, indSrvs);
@@ -654,14 +669,15 @@ namespace Mandelbrot
                 activeIdxSrv[activeIn].Get(),
                 activeCountSrv[activeIn].Get(),
                 isSubpixelPass ? gpuSubIdxSrv.Get() : nullptr);
-            ID3D11UnorderedAccessView* resumeUavs[5]{
+            ID3D11UnorderedAccessView* resumeUavs[6]{
                 isSubpixelPass ? nullptr : outItersUav.Get(),
                 isSubpixelPass ? subOutUav.Get() : nullptr,
                 activeStateUav.Get(),
                 isFinalStage ? nullptr : activeIdxUav[activeOut].Get(),
-                isFinalStage ? nullptr : activeCountUav[activeOut].Get()
+                isFinalStage ? nullptr : activeCountUav[activeOut].Get(),
+                activeCycleUav.Get()
             };
-            context->CSSetUnorderedAccessViews(0, 5, resumeUavs, nullptr);
+            context->CSSetUnorderedAccessViews(0, 6, resumeUavs, nullptr);
             context->CSSetShader(csResume, nullptr, 0);
 
             if (!UploadFractalCb(
@@ -672,7 +688,9 @@ namespace Mandelbrot
                 return false;
             }
             context->DispatchIndirect(indirectArgsBuf.Get(), 0);
-            if (flushEveryStage || isFinalStage || stageStep >= 8192u)
+            if (isFinalStage ||
+                (flushEveryStage && ((stageIdx & 1u) == 0u || stageStep >= 8192u)) ||
+                (!flushEveryStage && stageStep >= 12288u))
             {
                 context->Flush();
             }
@@ -680,6 +698,7 @@ namespace Mandelbrot
             activeIn = activeOut;
             prevLimit = nextLimit;
             stageStep = (stageStep < 8192u) ? 8192u : 12288u;
+            ++stageIdx;
         }
         return true;
     }
@@ -745,6 +764,9 @@ namespace Mandelbrot
             EnsureStructuredUavBuffer(
                 allocRays, sizeof(GpuPerturbState),
                 activeStateBuf, activeStateUav, activeStateCapElems) &&
+            EnsureStructuredUavBuffer(
+                allocRays, sizeof(GpuPerturbCycleState),
+                activeCycleBuf, activeCycleUav, activeCycleCapElems) &&
             EnsureTypedUavSrvBuffer(
                 allocRays, sizeof(uint32_t), DXGI_FORMAT_R32_UINT,
                 activeIdxBuf[0], activeIdxUav[0], activeIdxSrv[0], activeIdxCapElems[0]) &&
@@ -783,8 +805,8 @@ namespace Mandelbrot
                 {
                     return false;
                 }
-                ID3D11UnorderedAccessView* buildIndUavs[5]{ indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr };
-                context->CSSetUnorderedAccessViews(0, 5, buildIndUavs, nullptr);
+                ID3D11UnorderedAccessView* buildIndUavs[6]{ indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr, nullptr };
+                context->CSSetUnorderedAccessViews(0, 6, buildIndUavs, nullptr);
                 ID3D11ShaderResourceView* buildIndSrvs[9]{};
                 buildIndSrvs[5] = subCounterSrv.Get();
                 context->CSSetShaderResources(0, 9, buildIndSrvs);
@@ -796,14 +818,15 @@ namespace Mandelbrot
                 context->ClearUnorderedAccessViewUint(activeCountUav[0].Get(), zeros);
 
                 BindFractalSrvs(mode, gpuSubIdxSrv.Get(), subCounterSrv.Get(), nullptr);
-                ID3D11UnorderedAccessView* stage0Uavs[5]{
+                ID3D11UnorderedAccessView* stage0Uavs[6]{
                     nullptr,
                     subOutUav.Get(),
                     activeStateUav.Get(),
                     activeIdxUav[0].Get(),
-                    activeCountUav[0].Get()
+                    activeCountUav[0].Get(),
+                    activeCycleUav.Get()
                 };
-                context->CSSetUnorderedAccessViews(0, 5, stage0Uavs, nullptr);
+                context->CSSetUnorderedAccessViews(0, 6, stage0Uavs, nullptr);
                 context->CSSetShader(csSubStage0, nullptr, 0);
 
                 if (!UploadFractalCb(
@@ -898,14 +921,13 @@ namespace Mandelbrot
         DeepReferenceCache& referenceCache,
         const std::atomic<bool>* cancelToken)
     {
-        if (!m_impl || !m_impl->CanSupportConfig(config) ||
-            config.juliaSet || config.zoom < GpuPerturbationThreshold)
+        if (!m_impl || config.juliaSet || config.zoom < GpuPerturbationThreshold)
         {
             return;
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->available.load(std::memory_order_acquire))
+        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(config))
         {
             return;
         }

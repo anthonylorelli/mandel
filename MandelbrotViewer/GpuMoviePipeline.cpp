@@ -12,13 +12,13 @@ namespace Mandelbrot
 
     bool GpuFractalSolver::BeginMovieFrame(int width, int height, bool enableShutterBlur, bool allowFullFrameAccum)
     {
-        if (!m_impl || !m_impl->available.load(std::memory_order_acquire) || width <= 0 || height <= 0)
+        if (!m_impl || width <= 0 || height <= 0)
         {
             return false;
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->available.load(std::memory_order_acquire))
+        if (!m_impl->TryRecoverDeviceLocked())
         {
             return false;
         }
@@ -64,24 +64,20 @@ namespace Mandelbrot
         const std::atomic<bool>* cancelToken,
         const GpuBandSkipRect* bandSkip)
     {
-        if (!m_impl || !m_impl->CanSupportConfig(bandConfig))
-        {
-            return false;
-        }
-        if (bandConfig.maxIterations <= 0 || visibleRows <= 0 || topHalo < 0 || destRowOffset < 0)
+        if (!m_impl || bandConfig.maxIterations <= 0 || visibleRows <= 0 || topHalo < 0 || destRowOffset < 0)
         {
             return false;
         }
 
         const int width = bandConfig.width;
         const int bandHeight = bandConfig.height;
-        if (topHalo + visibleRows > bandHeight || !colorParams.lutData)
+        if (width <= 0 || bandHeight <= 0 || topHalo + visibleRows > bandHeight || !colorParams.lutData)
         {
             return false;
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->available.load(std::memory_order_acquire))
+        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(bandConfig))
         {
             return false;
         }
@@ -228,7 +224,10 @@ namespace Mandelbrot
         postCb.lightDirX = colorParams.lightDirX;
         postCb.lightDirY = colorParams.lightDirY;
         postCb.lightDirZ = colorParams.lightDirZ;
-        postCb.lightStrength = colorParams.lightStrength;
+        postCb.lightStrength = (std::isfinite(colorParams.lightStrength) && colorParams.lightStrength > 0.0f)
+            ? std::clamp(colorParams.lightStrength, 0.0f, DirectionalLightingParams::MaxStrength)
+            : 0.0f;
+        postCb.filterPaletteFlag = 0u;
         const bool useHist = (colorParams.histCdfData != nullptr &&
             std::isfinite(colorParams.histMin) &&
             std::isfinite(colorParams.histInvSpan) &&
@@ -421,7 +420,7 @@ namespace Mandelbrot
         double& outElapsedMs)
     {
         outElapsedMs = 0.0;
-        if (!m_impl || !m_impl->CanSupportConfig(config) || !colorParams.lutData)
+        if (!m_impl || !colorParams.lutData)
         {
             return false;
         }
@@ -435,7 +434,7 @@ namespace Mandelbrot
         }
 
         std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->available.load(std::memory_order_acquire) || m_impl->movieFullFrameAccum)
+        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(config) || m_impl->movieFullFrameAccum)
         {
             return false;
         }
@@ -544,7 +543,10 @@ namespace Mandelbrot
         postCb.lightDirX = colorParams.lightDirX;
         postCb.lightDirY = colorParams.lightDirY;
         postCb.lightDirZ = colorParams.lightDirZ;
-        postCb.lightStrength = colorParams.lightStrength;
+        postCb.lightStrength = (std::isfinite(colorParams.lightStrength) && colorParams.lightStrength > 0.0f)
+            ? std::clamp(colorParams.lightStrength, 0.0f, DirectionalLightingParams::MaxStrength)
+            : 0.0f;
+        postCb.filterPaletteFlag = 1u;
 
         // Optional histogram CDF build (only reads back iterations early when auto-contrast is enabled)
         bool iterationsReadBack = false;

@@ -2,6 +2,8 @@
 #include "TestHarness.h"
 #include "MandelbrotEngine.h"
 #include "DeepReferenceCache.h"
+#include "FractalFormulas.h"
+#include <bit>
 
 using namespace Mandelbrot;
 
@@ -222,7 +224,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_Roots)
     engine.Compute(config, iters);
     float val0 = iters[15 * 30 + 15];
     ASSERT_GE(val0, 0.0f);
-    int root0 = static_cast<int>(val0 / 1000000.0f);
+    int root0 = NewtonBasin(val0);
     ASSERT_EQ(0, root0);
 
     // Test Root 1: (-0.5, +0.866) -> Point (-0.5, 0.9) converges to Root 1
@@ -232,7 +234,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_Roots)
     engine.Compute(config, iters);
     float val1 = iters[15 * 30 + 15];
     ASSERT_GE(val1, 0.0f);
-    int root1 = static_cast<int>(val1 / 1000000.0f);
+    int root1 = NewtonBasin(val1);
     ASSERT_EQ(1, root1);
 
     // Test Root 2: (-0.5, -0.866) -> Point (-0.5, -0.9) converges to Root 2
@@ -242,7 +244,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_Roots)
     engine.Compute(config, iters);
     float val2 = iters[15 * 30 + 15];
     ASSERT_GE(val2, 0.0f);
-    int root2 = static_cast<int>(val2 / 1000000.0f);
+    int root2 = NewtonBasin(val2);
     ASSERT_EQ(2, root2);
 }
 
@@ -391,7 +393,7 @@ TEST_CASE(MandelbrotEngine, Compute_DeepZoom_AllFractals_NoPixelation)
         {
             if (v >= 0.0f)
             {
-                int r = static_cast<int>(v / 1000000.0f);
+                int r = NewtonBasin(v);
                 if (r >= 0 && r < 3) seenRoot[r] = true;
             }
         }
@@ -748,16 +750,18 @@ TEST_CASE(MandelbrotEngine, NewtonCoarseMidpointNeverCrossesRootBasinFloor)
     ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
 
     // Every converged Newton pixel must keep a valid root basin (0, 1, or 2) with a non-negative
-    // intra-basin iteration value strictly below the root stride.
+    // finite intra-basin iteration value after coarse-grid interpolation.
     for (float v : iters)
     {
         if (v < 0.0f) continue;
-        const int basin = static_cast<int>(v / NewtonRootStride);
+        int basin = -1;
+        float intra = -1.0f;
+        DecodeNewtonIteration(v, basin, intra);
         ASSERT_GE(basin, 0);
         ASSERT_LE(basin, 2);
-        const float intra = v - static_cast<float>(basin) * NewtonRootStride;
+        ASSERT_TRUE(std::isfinite(intra));
         ASSERT_GE(intra, 0.0f);
-        ASSERT_LT(intra, NewtonRootStride);
+        ASSERT_LE(intra, static_cast<float>(cfg.maxIterations) + 1.0f);
     }
 }
 
@@ -890,5 +894,260 @@ TEST_CASE(MandelbrotEngine, ColoringModes_StripeAndOrbitTrapsProduceDistinctFini
         ASSERT_TRUE(out0 == out1);
     }
 }
+
+TEST_CASE(MandelbrotEngine, NewtonBasinEncoding_SymmetricPrecisionAcrossAllRoots)
+{
+    ASSERT_EQ(-1, NewtonBasin(-1.0f));
+    ASSERT_EQ(-1.0f, DecodeNewtonSteps(-1.0f));
+
+    // All 3 roots must round-trip with identical 21-bit fractional precision (zero Root 1/2 quantization loss).
+    const float testIters[] = { 0.0f, 0.12345f, 3.75f, 42.125f, 1000.5f, 500000.25f, 2000000.0f };
+    for (float iter : testIters)
+    {
+        float decoded[3]{};
+        for (int root = 0; root < 3; ++root)
+        {
+            const float enc = EncodeNewtonIteration(root, iter);
+            ASSERT_GE(enc, 1.0f);
+            ASSERT_TRUE(std::isfinite(enc));
+            int outRoot = -1;
+            float outIter = -1.0f;
+            DecodeNewtonIteration(enc, outRoot, outIter);
+            ASSERT_EQ(root, outRoot);
+            ASSERT_EQ(root, NewtonBasin(enc));
+            ASSERT_EQ(outIter, DecodeNewtonSteps(enc));
+            const float tol = std::max(1e-5f, iter * 1e-5f);
+            ASSERT_NEAR(iter, outIter, tol);
+            decoded[root] = outIter;
+        }
+        // Decoded step value must be bit-identical across Root 0, Root 1, and Root 2.
+        ASSERT_EQ(std::bit_cast<uint32_t>(decoded[0]), std::bit_cast<uint32_t>(decoded[1]));
+        ASSERT_EQ(std::bit_cast<uint32_t>(decoded[0]), std::bit_cast<uint32_t>(decoded[2]));
+    }
+}
+
+TEST_CASE(MandelbrotEngine, Compute_Newton_DeepZoomNearOriginAndBoundary)
+{
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+
+    // 1. Deep Newton centered on (0, 0) at zoom = 1e40 (previously suffered |Z|^8 underflow),
+    //    zoom = 1e80 (mid-range scaling), and zoom = 1e165 (where Z_1 = 1/(3*Z_0^2) ~ 1e330 overflows IEEE double -> CpuComplexExp).
+    for (auto [zoom, maxIter] : std::vector<std::pair<double, int>>{ { 1e40, 700 }, { 1e80, 1200 }, { 1e165, 2500 } })
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Newton;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(0.0, 0.0);
+        cfg.zoom = zoom;
+        cfg.maxIterations = maxIter;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+
+        bool seenRoot[3]{ false, false, false };
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f)
+            {
+                const int r = NewtonBasin(v);
+                ASSERT_GE(r, 0);
+                ASSERT_LE(r, 2);
+                seenRoot[r] = true;
+            }
+        }
+        ASSERT_TRUE(seenRoot[0]);
+        ASSERT_TRUE(seenRoot[1]);
+        ASSERT_TRUE(seenRoot[2]);
+    }
+
+    // 2. Deep Newton away from origin near basin boundary (-0.5, 0.0) at zoom = 1e40.
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Newton;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(-0.5, 0.0);
+        cfg.zoom = 1e40;
+        cfg.maxIterations = 400;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        int converged = 0;
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f)
+            {
+                const int r = NewtonBasin(v);
+                ASSERT_GE(r, 0);
+                ASSERT_LE(r, 2);
+                ++converged;
+            }
+        }
+        ASSERT_GT(converged, 0);
+    }
+}
+
+TEST_CASE(MandelbrotEngine, Compute_DeepZoom_AllEscapeFractalsUltraDeepCpuAndScaledRebase)
+{
+    // 1. ShouldRebaseScaled must work accurately below 1e-150 (where dx^2 underflows double to 0).
+    ASSERT_TRUE(detail::ShouldRebaseScaled(-1e-170, 0.0, 1e-170, 0.0));
+    ASSERT_FALSE(detail::ShouldRebaseScaled(1e-170, 0.0, 1e-170, 0.0));
+    ASSERT_FALSE(detail::ShouldRebaseScaled(1e-100, 0.0, 1e-170, 0.0));
+    ASSERT_FALSE(detail::ShouldRebaseScaled(0.5, 0.5, 0.0, 0.0));
+
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+
+    // 2. Deep-zoom coverage for Celtic, Buffalo, CubicMultibrot, and Phoenix.
+    struct DeepScene { FractalType type; double cx; double cy; };
+    const DeepScene scenes[] = {
+        { FractalType::Celtic, -0.75, 0.1 },
+        { FractalType::Buffalo, -0.5, -0.5 },
+        { FractalType::CubicMultibrot, 0.0, 0.5 },
+        { FractalType::Phoenix, 0.0, 0.0 }
+    };
+    for (const auto& s : scenes)
+    {
+        FractalConfig cfg;
+        cfg.fractalType = s.type;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(s.cx, s.cy);
+        cfg.zoom = 1e16;
+        cfg.maxIterations = 250;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+        }
+    }
+
+    // 3. Ultra-deep CPU Mandelbrot (step < 1e-280 -> CpuComplexExp perturbation) at zoom = 1e298.
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(BigFloat("-0.743643887037158704752191506114774"), BigFloat("0.131825904205311970493132056385139"));
+        cfg.zoom = 1e298;
+        cfg.maxIterations = 1200;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+        }
+    }
+
+    // 4. Ultra-deep CPU Julia (step < 1e-290 -> FromMantExp pixel offsets + extended-exponent path) at zoom = 1e295.
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.juliaSet = true;
+        cfg.juliaX = BigFloat(-0.7436438870371587);
+        cfg.juliaY = BigFloat(0.1318259042053119);
+        cfg.SetCenter(BigFloat(0.0), BigFloat(0.0));
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.zoom = 1e295;
+        cfg.maxIterations = 250;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+        }
+    }
+
+    // 5. Ultra-deep CPU Phoenix (step < 1e-280 -> CpuComplexExp perturbation) at zoom = 1e295.
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Phoenix;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(BigFloat(0.0), BigFloat(0.0));
+        cfg.zoom = 1e295;
+        cfg.maxIterations = 250;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+        }
+    }
+}
+
+TEST_CASE(MandelbrotEngine, StandardAndDeepInteriorStripCertifiersMatchScalarBitExact)
+{
+    MandelbrotEngine scalar(ExecutionMode::Scalar);
+    MandelbrotEngine automatic(ExecutionMode::Automatic);
+
+    // 1. Standard Mandelbrot spanning main cardioid + period-2 bulb + exterior filaments (triggers standard strip certifier on x64 & ARM64).
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 128;
+        cfg.height = 64;
+        cfg.SetCenter(-0.5, 0.0);
+        cfg.zoom = 1.2;
+        cfg.maxIterations = 256;
+        cfg.smooth = true;
+
+        std::vector<float> expected, actual;
+        scalar.Compute(cfg, expected);
+        automatic.Compute(cfg, actual);
+        ASSERT_EQ(expected.size(), actual.size());
+        int interiorCount = 0;
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            if (expected[i] < 0.0f) ++interiorCount;
+            ASSERT_EQ(std::bit_cast<uint32_t>(expected[i]), std::bit_cast<uint32_t>(actual[i]));
+        }
+        ASSERT_GT(interiorCount, 500);
+    }
+
+    // 2. Deep Mandelbrot inside period-3 nucleus + boundary (triggers deep interior strip certifier on x64 & ARM64).
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 128;
+        cfg.height = 48;
+        cfg.SetCenter(BigFloat("-0.12256116687665361997524555186"), BigFloat("0.74486176661974423659317042860"));
+        cfg.zoom = 1e16;
+        cfg.maxIterations = 400;
+        cfg.smooth = true;
+
+        std::vector<float> expected, actual;
+        scalar.Compute(cfg, expected);
+        automatic.Compute(cfg, actual);
+        ASSERT_EQ(expected.size(), actual.size());
+        int interiorCount = 0;
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            if (expected[i] < 0.0f) ++interiorCount;
+            ASSERT_EQ(std::bit_cast<uint32_t>(expected[i]), std::bit_cast<uint32_t>(actual[i]));
+        }
+        ASSERT_GT(interiorCount, 500);
+    }
+}
+
 
 

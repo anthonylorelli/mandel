@@ -1,4 +1,5 @@
 #pragma once
+#include "FractalFormulas.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -386,7 +387,7 @@ namespace Mandelbrot::detail
                         const double zx = rx + dx, zy = ry + dy;
                         const double mod2 = zx * zx + zy * zy;
                         const double dz2 = dx * dx + dy * dy;
-                        if (mod2 > 16.0 || mod2 < dz2) break;
+                        if (!std::isfinite(mod2) || mod2 > 16.0 || mod2 < dz2 || dz2 < 1e-300) break;
                         const double sx = rx + zx, sy = ry + zy;
                         const double nextDx = sx * dx - sy * dy + dcx;
                         const double nextDy = sx * dy + sy * dx + dcy;
@@ -400,12 +401,12 @@ namespace Mandelbrot::detail
             double rx = orbit[m].x, ry = orbit[m].y;
             const double zx = rx + dx, zy = ry + dy;
             const double mod2 = zx * zx + zy * zy;
-            if (mod2 > 16.0) return {iter, zx, zy};
+            if (!std::isfinite(mod2) || mod2 > 16.0) return {iter, zx, zy};
 
-            const double dz2 = dx * dx + dy * dy;
+            const bool rebaseHit = (m > 0) && ShouldRebaseScaled(rx, ry, dx, dy);
             if constexpr (UseBla)
-                if (usedBla && m > 0 && mod2 < dz2) return {0, 0.0, 0.0, ReplayReason::Rebase};
-            if (m == refLength || (m > 0 && mod2 < dz2))
+                if (usedBla && rebaseHit) return {0, 0.0, 0.0, ReplayReason::Rebase};
+            if (m == refLength || rebaseHit)
             {
                 dx = zx; dy = zy; m = 0;
                 rx = 0.0; ry = 0.0;
@@ -449,6 +450,8 @@ namespace Mandelbrot::detail
         const float64x2_t dcx = vld1q_f64(dcxArr);
         const float64x2_t dcyVec = vdupq_n_f64(dcy);
         const float64x2_t limit = vdupq_n_f64(16.0);
+        const float64x2_t tinyDz2 = vdupq_n_f64(1e-300);
+        const uint64x2_t allOnes = vdupq_n_u64(~uint64_t(0));
         int loopSteps = 0;
 
         while (iter < maxIter)
@@ -466,7 +469,8 @@ namespace Mandelbrot::detail
                         const float64x2_t zy = vaddq_f64(ry, dy);
                         const float64x2_t mod2 = vaddq_f64(vmulq_f64(zx, zx), vmulq_f64(zy, zy));
                         const float64x2_t dz2 = vaddq_f64(vmulq_f64(dx, dx), vmulq_f64(dy, dy));
-                        const uint64x2_t stop = vorrq_u64(vcgtq_f64(mod2, limit), vcltq_f64(mod2, dz2));
+                        const uint64x2_t notBounded = veorq_u64(vcleq_f64(mod2, limit), allOnes);
+                        const uint64x2_t stop = vorrq_u64(notBounded, vorrq_u64(vcltq_f64(mod2, dz2), vcltq_f64(dz2, tinyDz2)));
                         if (vmaxvq_u32(vreinterpretq_u32_u64(stop))) break;
                         const float64x2_t sx = vaddq_f64(rx, zx);
                         const float64x2_t sy = vaddq_f64(ry, zy);
@@ -485,12 +489,13 @@ namespace Mandelbrot::detail
             const float64x2_t zx = vaddq_f64(rx, dx);
             const float64x2_t zy = vaddq_f64(ry, dy);
             const float64x2_t mod2 = vaddq_f64(vmulq_f64(zx, zx), vmulq_f64(zy, zy));
-            const uint64x2_t escaped = vcgtq_f64(mod2, limit);
+            const uint64x2_t escaped = veorq_u64(vcleq_f64(mod2, limit), allOnes);
             if (vmaxvq_u32(vreinterpretq_u32_u64(escaped))) break;
 
             const float64x2_t dz2 = vaddq_f64(vmulq_f64(dx, dx), vmulq_f64(dy, dy));
             if (m > 0)
             {
+                if (vmaxvq_u32(vreinterpretq_u32_u64(vcltq_f64(dz2, tinyDz2)))) break;
                 const uint64x2_t rebase = vcltq_f64(mod2, dz2);
                 if (vmaxvq_u32(vreinterpretq_u32_u64(rebase)))
                 {
@@ -576,6 +581,8 @@ namespace Mandelbrot::detail
         const float64x2_t dcyVec01 = vdupq_n_f64(dcy01);
         const float64x2_t dcyVec23 = vdupq_n_f64(dcy23);
         const float64x2_t limit = vdupq_n_f64(16.0);
+        const float64x2_t tinyDz2 = vdupq_n_f64(1e-300);
+        const uint64x2_t allOnes = vdupq_n_u64(~uint64_t(0));
         float64x2_t dx01 = vdupq_n_f64(0.0), dy01 = dx01;
         float64x2_t dx23 = dx01, dy23 = dx01;
         int m = 0, iter = 0, loopSteps = 0;
@@ -599,8 +606,10 @@ namespace Mandelbrot::detail
                         const float64x2_t mod2_23 = vaddq_f64(vmulq_f64(zx23, zx23), vmulq_f64(zy23, zy23));
                         const float64x2_t dz2_01 = vaddq_f64(vmulq_f64(dx01, dx01), vmulq_f64(dy01, dy01));
                         const float64x2_t dz2_23 = vaddq_f64(vmulq_f64(dx23, dx23), vmulq_f64(dy23, dy23));
-                        const uint64x2_t stop01 = vorrq_u64(vcgtq_f64(mod2_01, limit), vcltq_f64(mod2_01, dz2_01));
-                        const uint64x2_t stop23 = vorrq_u64(vcgtq_f64(mod2_23, limit), vcltq_f64(mod2_23, dz2_23));
+                        const uint64x2_t nb01 = veorq_u64(vcleq_f64(mod2_01, limit), allOnes);
+                        const uint64x2_t nb23 = veorq_u64(vcleq_f64(mod2_23, limit), allOnes);
+                        const uint64x2_t stop01 = vorrq_u64(nb01, vorrq_u64(vcltq_f64(mod2_01, dz2_01), vcltq_f64(dz2_01, tinyDz2)));
+                        const uint64x2_t stop23 = vorrq_u64(nb23, vorrq_u64(vcltq_f64(mod2_23, dz2_23), vcltq_f64(dz2_23, tinyDz2)));
                         if (vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(stop01, stop23)))) break;
                         const float64x2_t sx01 = vaddq_f64(rx, zx01), sy01 = vaddq_f64(ry, zy01);
                         const float64x2_t sx23 = vaddq_f64(rx, zx23), sy23 = vaddq_f64(ry, zy23);
@@ -622,14 +631,17 @@ namespace Mandelbrot::detail
             const float64x2_t zx23 = vaddq_f64(rx, dx23), zy23 = vaddq_f64(ry, dy23);
             const float64x2_t mod2_01 = vaddq_f64(vmulq_f64(zx01, zx01), vmulq_f64(zy01, zy01));
             const float64x2_t mod2_23 = vaddq_f64(vmulq_f64(zx23, zx23), vmulq_f64(zy23, zy23));
-            const uint64x2_t esc01 = vcgtq_f64(mod2_01, limit);
-            const uint64x2_t esc23 = vcgtq_f64(mod2_23, limit);
+            const uint64x2_t esc01 = veorq_u64(vcleq_f64(mod2_01, limit), allOnes);
+            const uint64x2_t esc23 = veorq_u64(vcleq_f64(mod2_23, limit), allOnes);
             if (vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(esc01, esc23)))) break;
 
             if (m > 0)
             {
                 const float64x2_t dz2_01 = vaddq_f64(vmulq_f64(dx01, dx01), vmulq_f64(dy01, dy01));
                 const float64x2_t dz2_23 = vaddq_f64(vmulq_f64(dx23, dx23), vmulq_f64(dy23, dy23));
+                const uint64x2_t tiny01 = vcltq_f64(dz2_01, tinyDz2);
+                const uint64x2_t tiny23 = vcltq_f64(dz2_23, tinyDz2);
+                if (vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(tiny01, tiny23)))) break;
                 const uint64x2_t reb01 = vcltq_f64(mod2_01, dz2_01);
                 const uint64x2_t reb23 = vcltq_f64(mod2_23, dz2_23);
                 if (vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(reb01, reb23))))

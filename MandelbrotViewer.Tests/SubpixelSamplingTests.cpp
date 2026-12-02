@@ -117,7 +117,12 @@ TEST_CASE(SubpixelSampling, NewtonBasinsAndLivePaletteSettingsAreColoredIndepend
 {
     ColorTheme theme(PresetTheme::Inferno);
     std::vector<float> centers{ -1.0f };
-    std::vector<SubpixelSamples> samples{ {0, 1.0f, {-1.0f,0.0f,1000000.0f,2000000.0f}} };
+    std::vector<SubpixelSamples> samples{ {0, 1.0f, {
+        -1.0f,
+        EncodeNewtonIteration(0, 0.0f),
+        EncodeNewtonIteration(1, 0.0f),
+        EncodeNewtonIteration(2, 0.0f)
+    }} };
     auto decode = [](double s) { s /= 255.0; return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4); };
     for (float phase : { 0.0f, 0.25f })
         for (bool invert : { false, true })

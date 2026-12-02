@@ -6,18 +6,281 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace Mandelbrot
 {
     namespace
     {
+        // Extended-exponent complex number: (mx + i*my) * 2^e, with max(|mx|, |my|) in [0.5, 1.0) or both 0 with e = 0.
+        // Used when Newton orbits or ultra-deep perturbation deltas (zoom near 1e300) exceed IEEE-754 double exponent range.
+        constexpr int kCpuExpOverflow = 1073741824;
+        constexpr int kCpuExpOverflowGuard = 1000000000;
+
+        struct CpuComplexExp
+        {
+            double mx{ 0.0 };
+            double my{ 0.0 };
+            int e{ 0 };
+        };
+
+        inline bool IsZeroExp(const CpuComplexExp& v) noexcept
+        {
+            return v.mx == 0.0 && v.my == 0.0;
+        }
+
+        inline void RenormExp(CpuComplexExp& v) noexcept
+        {
+            if (!std::isfinite(v.mx) || !std::isfinite(v.my))
+            {
+                v.mx = 1.0;
+                v.my = 0.0;
+                v.e = kCpuExpOverflow;
+                return;
+            }
+            const double peak = std::max(std::abs(v.mx), std::abs(v.my));
+            if (peak == 0.0)
+            {
+                v.mx = 0.0;
+                v.my = 0.0;
+                v.e = 0;
+                return;
+            }
+            int de = 0;
+            (void)std::frexp(peak, &de);
+            v.mx = std::ldexp(v.mx, -de);
+            v.my = std::ldexp(v.my, -de);
+            const int64_t ne = static_cast<int64_t>(v.e) + static_cast<int64_t>(de);
+            if (ne >= kCpuExpOverflowGuard)
+            {
+                v.mx = 1.0;
+                v.my = 0.0;
+                v.e = kCpuExpOverflow;
+            }
+            else if (ne <= -kCpuExpOverflowGuard)
+            {
+                v.mx = 0.0;
+                v.my = 0.0;
+                v.e = 0;
+            }
+            else
+            {
+                v.e = static_cast<int>(ne);
+            }
+        }
+
+        inline CpuComplexExp MakeComplexExp(double x, double y, int exp2 = 0) noexcept
+        {
+            CpuComplexExp r{ x, y, exp2 };
+            RenormExp(r);
+            return r;
+        }
+
+        inline CpuComplexExp FromBigFloatExp(const BigFloat& bx, const BigFloat& by) noexcept
+        {
+            double mx = 0.0;
+            double my = 0.0;
+            int64_t ex = 0;
+            int64_t ey = 0;
+            bx.ToFrexp(mx, ex);
+            by.ToFrexp(my, ey);
+            if (mx == 0.0 && my == 0.0) return {};
+            if (mx == 0.0)
+            {
+                return MakeComplexExp(0.0, my, static_cast<int>(std::clamp<int64_t>(ey, -kCpuExpOverflow, kCpuExpOverflow)));
+            }
+            if (my == 0.0)
+            {
+                return MakeComplexExp(mx, 0.0, static_cast<int>(std::clamp<int64_t>(ex, -kCpuExpOverflow, kCpuExpOverflow)));
+            }
+            const int64_t eMax = std::max(ex, ey);
+            const double sx = (eMax - ex > 100) ? 0.0 : std::ldexp(mx, static_cast<int>(ex - eMax));
+            const double sy = (eMax - ey > 100) ? 0.0 : std::ldexp(my, static_cast<int>(ey - eMax));
+            return MakeComplexExp(sx, sy, static_cast<int>(std::clamp<int64_t>(eMax, -kCpuExpOverflow, kCpuExpOverflow)));
+        }
+
+        inline CpuComplexExp AddExp(const CpuComplexExp& a, const CpuComplexExp& b) noexcept
+        {
+            if (IsZeroExp(a)) return b;
+            if (IsZeroExp(b)) return a;
+            if (a.e >= kCpuExpOverflowGuard || b.e >= kCpuExpOverflowGuard) return { 1.0, 0.0, kCpuExpOverflow };
+            const int64_t diff = static_cast<int64_t>(a.e) - static_cast<int64_t>(b.e);
+            if (diff >= 0)
+            {
+                if (diff > 100) return a;
+                const double s = std::ldexp(1.0, -static_cast<int>(diff));
+                return MakeComplexExp(a.mx + b.mx * s, a.my + b.my * s, a.e);
+            }
+            if (-diff > 100) return b;
+            const double s = std::ldexp(1.0, static_cast<int>(diff));
+            return MakeComplexExp(a.mx * s + b.mx, a.my * s + b.my, b.e);
+        }
+
+        inline CpuComplexExp SubExp(const CpuComplexExp& a, const CpuComplexExp& b) noexcept
+        {
+            return AddExp(a, { -b.mx, -b.my, b.e });
+        }
+
+        inline CpuComplexExp ScaleExp(const CpuComplexExp& a, double s) noexcept
+        {
+            if (IsZeroExp(a) || s == 0.0) return {};
+            if (a.e >= kCpuExpOverflowGuard) return { 1.0, 0.0, kCpuExpOverflow };
+            return MakeComplexExp(a.mx * s, a.my * s, a.e);
+        }
+
+        inline CpuComplexExp MulExp(const CpuComplexExp& a, const CpuComplexExp& b) noexcept
+        {
+            if (IsZeroExp(a) || IsZeroExp(b)) return {};
+            if (a.e >= kCpuExpOverflowGuard || b.e >= kCpuExpOverflowGuard) return { 1.0, 0.0, kCpuExpOverflow };
+            const int64_t ne = static_cast<int64_t>(a.e) + static_cast<int64_t>(b.e);
+            if (ne >= kCpuExpOverflowGuard) return { 1.0, 0.0, kCpuExpOverflow };
+            if (ne <= -kCpuExpOverflowGuard) return {};
+            return MakeComplexExp(
+                a.mx * b.mx - a.my * b.my,
+                a.mx * b.my + a.my * b.mx,
+                static_cast<int>(ne));
+        }
+
+        inline CpuComplexExp DivExp(const CpuComplexExp& a, const CpuComplexExp& b) noexcept
+        {
+            if (IsZeroExp(b)) return { 1.0, 0.0, kCpuExpOverflow };
+            if (IsZeroExp(a)) return {};
+            if (a.e >= kCpuExpOverflowGuard) return { 1.0, 0.0, kCpuExpOverflow };
+            if (b.e >= kCpuExpOverflowGuard) return {};
+            const double bm2 = b.mx * b.mx + b.my * b.my;
+            const double invBm2 = 1.0 / bm2;
+            const int64_t ne = static_cast<int64_t>(a.e) - static_cast<int64_t>(b.e);
+            if (ne >= kCpuExpOverflowGuard) return { 1.0, 0.0, kCpuExpOverflow };
+            if (ne <= -kCpuExpOverflowGuard) return {};
+            return MakeComplexExp(
+                (a.mx * b.mx + a.my * b.my) * invBm2,
+                (a.my * b.mx - a.mx * b.my) * invBm2,
+                static_cast<int>(ne));
+        }
+
+        inline bool Mod2LessExp(const CpuComplexExp& a, const CpuComplexExp& b) noexcept
+        {
+            if (IsZeroExp(b)) return false;
+            if (IsZeroExp(a)) return true;
+            const int64_t diff = static_cast<int64_t>(a.e) - static_cast<int64_t>(b.e);
+            if (diff <= -2) return true;
+            if (diff >= 2) return false;
+            const double am2 = a.mx * a.mx + a.my * a.my;
+            const double bm2 = b.mx * b.mx + b.my * b.my;
+            if (diff == -1) return am2 < 4.0 * bm2;
+            if (diff == 1) return 4.0 * am2 < bm2;
+            return am2 < bm2;
+        }
+
+        inline void ToDoubleExp(const CpuComplexExp& a, double& outX, double& outY) noexcept
+        {
+            if (IsZeroExp(a) || a.e < -1075)
+            {
+                outX = 0.0;
+                outY = 0.0;
+                return;
+            }
+            if (a.e > 1020)
+            {
+                outX = std::copysign(std::numeric_limits<double>::infinity(), a.mx);
+                outY = std::copysign(std::numeric_limits<double>::infinity(), a.my);
+                return;
+            }
+            outX = std::ldexp(a.mx, a.e);
+            outY = std::ldexp(a.my, a.e);
+        }
+
+        inline bool ExceedsBailoutExp(
+            const CpuComplexExp& z,
+            double bailoutRadius2,
+            double& outZx,
+            double& outZy) noexcept
+        {
+            if (IsZeroExp(z)) return false;
+            if (z.e > 500)
+            {
+                ToDoubleExp(z, outZx, outZy);
+                return true;
+            }
+            if (z.e < -50) return false;
+            const double zx = std::ldexp(z.mx, z.e);
+            const double zy = std::ldexp(z.my, z.e);
+            const double mod2 = zx * zx + zy * zy;
+            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+            {
+                outZx = zx;
+                outZy = zy;
+                return true;
+            }
+            return false;
+        }
+
+        // Computes |A + a| - |A| where A is an O(1) double and a = aMant * 2^aExp, returning (outMant, outExp).
+        inline void DiffAbsRealExp(double A, double aMant, int aExp, double& outMant, int& outExp) noexcept
+        {
+            if (aMant == 0.0 || !std::isfinite(aMant))
+            {
+                outMant = 0.0;
+                outExp = 0;
+                return;
+            }
+            int de = 0;
+            aMant = std::frexp(aMant, &de);
+            const int64_t aE = static_cast<int64_t>(aExp) + static_cast<int64_t>(de);
+            if (A == 0.0)
+            {
+                outMant = std::abs(aMant);
+                outExp = static_cast<int>(std::clamp<int64_t>(aE, -kCpuExpOverflow, kCpuExpOverflow));
+                return;
+            }
+            int eA = 0;
+            const double mA = std::frexp(A, &eA);
+            const int64_t diff = aE - static_cast<int64_t>(eA);
+            if (diff <= -2)
+            {
+                // |a| < 0.5 * |A| guarantees A and A + a share the same sign.
+                outMant = (A >= 0.0) ? aMant : -aMant;
+                outExp = static_cast<int>(std::clamp<int64_t>(aE, -kCpuExpOverflow, kCpuExpOverflow));
+                return;
+            }
+            if (diff > 60)
+            {
+                outMant = std::abs(aMant);
+                outExp = static_cast<int>(std::clamp<int64_t>(aE, -kCpuExpOverflow, kCpuExpOverflow));
+                return;
+            }
+            const int eMax = std::max(eA, static_cast<int>(aE));
+            const double sA = std::ldexp(mA, eA - eMax);
+            const double sa = std::ldexp(aMant, static_cast<int>(aE) - eMax);
+            const double val = detail::DiffAbs(sA, sa);
+            if (val == 0.0)
+            {
+                outMant = 0.0;
+                outExp = 0;
+                return;
+            }
+            outMant = std::frexp(val, &de);
+            outExp = eMax + de;
+        }
+
+        inline CpuComplexExp CombineRealExp(double mx, int ex, double my, int ey) noexcept
+        {
+            if (mx == 0.0 && my == 0.0) return {};
+            if (mx == 0.0) return MakeComplexExp(0.0, my, ey);
+            if (my == 0.0) return MakeComplexExp(mx, 0.0, ex);
+            const int64_t eMax = std::max(static_cast<int64_t>(ex), static_cast<int64_t>(ey));
+            const double sx = (eMax - ex > 100) ? 0.0 : std::ldexp(mx, static_cast<int>(ex - eMax));
+            const double sy = (eMax - ey > 100) ? 0.0 : std::ldexp(my, static_cast<int>(ey - eMax));
+            return MakeComplexExp(sx, sy, static_cast<int>(std::clamp<int64_t>(eMax, -kCpuExpOverflow, kCpuExpOverflow)));
+        }
+
         double ComputeNewtonDeepZoom(
             const FractalConfig& config,
             const BigFloat& centerX,
             const BigFloat& centerY,
             int activeLimbs,
             double spanX,
-            double spanY,
             double stepX,
             double stepY,
             double invLn2,
@@ -32,24 +295,47 @@ namespace Mandelbrot
             const int maxIter = config.maxIterations;
             const bool smooth = config.smooth;
 
-            // Reference pixel for Newton's Fractal: avoid exact origin singularity if center is (0, 0)
+            int spanExp = 0;
+            const double spanXMant = std::frexp(spanX, &spanExp);
+            const double aspect = static_cast<double>(height) / static_cast<double>(width);
+            const double stepXMant = spanXMant / static_cast<double>(width);
+            const double stepYMant = (spanXMant * aspect) / static_cast<double>(height);
+
+            // Reference pixel for Newton's Fractal: avoid exact origin singularity if center is within 0.5*span of (0, 0).
+            // Compare in extended-exponent space so spanX^2 never underflows at extreme zooms.
             int refPx = width / 2;
             int refPy = height / 2;
-            const double centerMod2 = centerX.ToDouble() * centerX.ToDouble() + centerY.ToDouble() * centerY.ToDouble();
-            if (centerMod2 < spanX * spanX * 0.25)
+            const CpuComplexExp centerExp = FromBigFloatExp(centerX, centerY);
+            const CpuComplexExp halfSpanExp = MakeComplexExp(0.5 * spanXMant, 0.0, spanExp);
+            if (Mod2LessExp(centerExp, halfSpanExp))
             {
                 refPx = width / 3;
                 refPy = height / 3;
             }
 
-            const double refOffsetX = ((static_cast<double>(refPx) + 0.5) / static_cast<double>(width) - 0.5) * spanX;
-            const double refOffsetY = (0.5 - (static_cast<double>(refPy) + 0.5) / static_cast<double>(height)) * spanY;
-            const BigFloat cRefX = centerX + BigFloat(refOffsetX);
-            const BigFloat cRefY = centerY + BigFloat(refOffsetY);
+            auto makeRefCoord = [&](int px, int py, BigFloat& outX, BigFloat& outY) noexcept
+            {
+                const double refOffXMant = ((static_cast<double>(px) + 0.5) - 0.5 * static_cast<double>(width)) * stepXMant;
+                const double refOffYMant = (0.5 * static_cast<double>(height) - (static_cast<double>(py) + 0.5)) * stepYMant;
+                outX = centerX + BigFloat::FromMantExp(refOffXMant, spanExp);
+                outY = centerY + BigFloat::FromMantExp(refOffYMant, spanExp);
+            };
+
+            BigFloat cRefX;
+            BigFloat cRefY;
+            makeRefCoord(refPx, refPy, cRefX, cRefY);
+            if (cRefX.IsZero() && cRefY.IsZero())
+            {
+                refPx = (refPx + 1 < width) ? (refPx + 1) : std::max(0, refPx - 1);
+                refPy = (refPy + 1 < height) ? (refPy + 1) : std::max(0, refPy - 1);
+                makeRefCoord(refPx, refPy, cRefX, cRefY);
+            }
 
             std::vector<double> refX(static_cast<size_t>(maxIter) + 1);
             std::vector<double> refY(static_cast<size_t>(maxIter) + 1);
+            std::vector<CpuComplexExp> refExp(static_cast<size_t>(maxIter) + 1);
             int refLen = 0;
+            bool refNeedsExp = (stepX < 1e-140 || stepY < 1e-140 || spanX < 1e-130);
 
             BigFloat Zx = cRefX;
             BigFloat Zy = cRefY;
@@ -63,8 +349,18 @@ namespace Mandelbrot
                     return 0.0;
                 }
 
-                refX[m] = Zx.ToDouble();
-                refY[m] = Zy.ToDouble();
+                const CpuComplexExp zExp = FromBigFloatExp(Zx, Zy);
+                refExp[m] = zExp;
+                double rx = 0.0;
+                double ry = 0.0;
+                ToDoubleExp(zExp, rx, ry);
+                refX[m] = rx;
+                refY[m] = ry;
+                const double peakRef = std::max(std::abs(rx), std::abs(ry));
+                if (!std::isfinite(peakRef) || (peakRef > 0.0 && (peakRef < 1e-120 || peakRef > 1e120)))
+                {
+                    refNeedsExp = true;
+                }
                 refLen = m;
 
                 if (m == maxIter) break;
@@ -89,10 +385,134 @@ namespace Mandelbrot
 
             constexpr double ROOT1_Y = 0.86602540378443864676;
             constexpr double TOLERANCE_SQ = 1e-8;
+            constexpr CpuComplexExp kOneExp{ 0.5, 0.0, 1 };
+
+            auto finishNewton = [&](int rootIndex, int iter, double distSq) noexcept -> float
+            {
+                if (rootIndex < 0 || iter >= maxIter)
+                {
+                    return -1.0f;
+                }
+                float smoothVal = static_cast<float>(iter);
+                if (smooth)
+                {
+                    const double dist = std::max(std::sqrt(distSq), 1e-12);
+                    constexpr double logEps = -9.210340371976184;
+                    const double ratio = std::log(dist) / logEps;
+                    if (ratio > 1.0)
+                    {
+                        const double frac = std::log(ratio) * invLn2;
+                        smoothVal = static_cast<float>(std::max(0.0, iter - frac));
+                    }
+                }
+                return EncodeNewtonIteration(rootIndex, smoothVal);
+            };
+
+            auto checkRoots = [&](double zr, double zi, int& rootIndex, double& distSq) noexcept -> bool
+            {
+                const double d0 = (zr - 1.0) * (zr - 1.0) + zi * zi;
+                if (d0 < TOLERANCE_SQ)
+                {
+                    rootIndex = 0;
+                    distSq = d0;
+                    return true;
+                }
+                const double d1 = (zr + 0.5) * (zr + 0.5) + (zi - ROOT1_Y) * (zi - ROOT1_Y);
+                if (d1 < TOLERANCE_SQ)
+                {
+                    rootIndex = 1;
+                    distSq = d1;
+                    return true;
+                }
+                const double d2 = (zr + 0.5) * (zr + 0.5) + (zi + ROOT1_Y) * (zi + ROOT1_Y);
+                if (d2 < TOLERANCE_SQ)
+                {
+                    rootIndex = 2;
+                    distSq = d2;
+                    return true;
+                }
+                return false;
+            };
+
+            auto evalNewtonPixelExp = [&](double px, double py) noexcept -> float
+            {
+                CpuComplexExp d = MakeComplexExp(
+                    (px - static_cast<double>(refPx)) * stepXMant,
+                    (static_cast<double>(refPy) - py) * stepYMant,
+                    spanExp);
+                CpuComplexExp z{};
+                int m = 0;
+                bool inPerturbation = (refLen > 0);
+                if (!inPerturbation)
+                {
+                    z = AddExp(refExp[0], d);
+                }
+
+                int iter = 0;
+                int rootIndex = -1;
+                double distSq = 0.0;
+
+                while (iter < maxIter)
+                {
+                    if (inPerturbation)
+                    {
+                        const CpuComplexExp refZ = refExp[m];
+                        z = AddExp(refZ, d);
+                        if (IsZeroExp(z) || z.e < -500000000 || z.e >= kCpuExpOverflowGuard)
+                        {
+                            break;
+                        }
+                        if (z.e >= -2 && z.e <= 2)
+                        {
+                            const double zr = std::ldexp(z.mx, z.e);
+                            const double zi = std::ldexp(z.my, z.e);
+                            if (checkRoots(zr, zi, rootIndex, distSq)) break;
+                        }
+                        if (m >= refLen || IsZeroExp(refZ) || !Mod2LessExp(d, ScaleExp(refZ, 1e-3)))
+                        {
+                            inPerturbation = false;
+                            continue;
+                        }
+
+                        const CpuComplexExp sumZ = AddExp(refZ, z);
+                        const CpuComplexExp num = MulExp(d, sumZ);
+                        const CpuComplexExp p = MulExp(refZ, z);
+                        const CpuComplexExp q = MulExp(p, p);
+                        const CpuComplexExp frac = ScaleExp(DivExp(num, q), 1.0 / 3.0);
+                        d = SubExp(ScaleExp(d, 2.0 / 3.0), frac);
+                        ++m;
+                        ++iter;
+                    }
+                    else
+                    {
+                        if (IsZeroExp(z) || z.e < -500000000 || z.e >= kCpuExpOverflowGuard)
+                        {
+                            break;
+                        }
+                        if (z.e >= -2 && z.e <= 2)
+                        {
+                            const double zr = std::ldexp(z.mx, z.e);
+                            const double zi = std::ldexp(z.my, z.e);
+                            if (checkRoots(zr, zi, rootIndex, distSq)) break;
+                        }
+                        const CpuComplexExp z2 = MulExp(z, z);
+                        const CpuComplexExp invZ2 = DivExp(kOneExp, z2);
+                        z = AddExp(ScaleExp(z, 2.0 / 3.0), ScaleExp(invZ2, 1.0 / 3.0));
+                        ++iter;
+                    }
+                }
+
+                return finishNewton(rootIndex, iter, distSq);
+            };
 
             auto evalNewtonPixel = [&](double px, double py) -> float
             {
                 if (cancelToken && cancelToken->load(std::memory_order_relaxed)) return -1.0f;
+                if (refNeedsExp)
+                {
+                    return evalNewtonPixelExp(px, py);
+                }
+
                 const double dcy = static_cast<double>(refPy - py) * stepY;
                 const double dcx = static_cast<double>(px - refPx) * stepX;
 
@@ -122,66 +542,52 @@ namespace Mandelbrot
                         zr = rx + dx;
                         zi = ry + dy;
 
-                        const double r2 = zr * zr + zi * zi;
-                        if (r2 < 1e-140)
+                        const double sR = std::max(std::abs(rx), std::abs(ry));
+                        const double sZ = std::max(std::abs(zr), std::abs(zi));
+                        if (!(sZ > 1e-135) || sZ > 1e135 || !std::isfinite(sZ))
                         {
-                            break;
+                            return evalNewtonPixelExp(px, py);
                         }
 
-                        const double d0 = (zr - 1.0) * (zr - 1.0) + zi * zi;
-                        if (d0 < TOLERANCE_SQ)
-                        {
-                            rootIndex = 0;
-                            distSq = d0;
-                            break;
-                        }
+                        if (checkRoots(zr, zi, rootIndex, distSq)) break;
 
-                        const double d1 = (zr + 0.5) * (zr + 0.5) + (zi - ROOT1_Y) * (zi - ROOT1_Y);
-                        if (d1 < TOLERANCE_SQ)
-                        {
-                            rootIndex = 1;
-                            distSq = d1;
-                            break;
-                        }
-
-                        const double d2 = (zr + 0.5) * (zr + 0.5) + (zi + ROOT1_Y) * (zi + ROOT1_Y);
-                        if (d2 < TOLERANCE_SQ)
-                        {
-                            rootIndex = 2;
-                            distSq = d2;
-                            break;
-                        }
-
-                        const double dz2 = dx * dx + dy * dy;
-                        const double refR2 = rx * rx + ry * ry;
-
-                        // Once |dz| has separated macroscopically (>= 1e-3 * |Z_m|), transition to standard double
-                        if (m >= refLen || refR2 < 1e-140 || dz2 >= 1e-6 * refR2)
+                        const double maxD = std::max(std::abs(dx), std::abs(dy));
+                        if (m >= refLen || !(sR > 1e-135) || sR > 1e135 || maxD >= 1e-3 * sR)
                         {
                             inPerturbation = false;
                             continue;
                         }
 
-                        const double sx = rx + zr;
-                        const double sy = ry + zi;
-                        const double numX = dx * sx - dy * sy;
-                        const double numY = dx * sy + dy * sx;
-
-                        const double pxTerm = rx * zr - ry * zi;
-                        const double pyTerm = rx * zi + ry * zr;
-                        const double qx = pxTerm * pxTerm - pyTerm * pyTerm;
-                        const double qy = 2.0 * pxTerm * pyTerm;
+                        // Normalize Z by sR and z by sZ so q = (u*v)^2 stays in [1, 16] with zero |Z|^8 underflow/overflow.
+                        const double invSR = 1.0 / sR;
+                        const double invSZ = 1.0 / sZ;
+                        const double ur = rx * invSR;
+                        const double ui = ry * invSR;
+                        const double vr = zr * invSZ;
+                        const double vi = zi * invSZ;
+                        const double pr = ur * vr - ui * vi;
+                        const double pi = ur * vi + ui * vr;
+                        const double qx = pr * pr - pi * pi;
+                        const double qy = 2.0 * pr * pi;
                         const double qMod2 = qx * qx + qy * qy;
-
-                        if (!(qMod2 >= 1e-280) || !std::isfinite(qMod2))
+                        if (!(qMod2 > 0.0) || !std::isfinite(qMod2))
                         {
-                            inPerturbation = false;
-                            continue;
+                            return evalNewtonPixelExp(px, py);
                         }
 
-                        const double inv3QMod2 = 1.0 / (3.0 * qMod2);
-                        const double fracX = (numX * qx + numY * qy) * inv3QMod2;
-                        const double fracY = (numY * qx - numX * qy) * inv3QMod2;
+                        const double dScaledX = dx * invSR;
+                        const double dScaledY = dy * invSR;
+                        const double sScaledX = (rx + zr) * invSZ;
+                        const double sScaledY = (ry + zi) * invSZ;
+                        const double numX = dScaledX * sScaledX - dScaledY * sScaledY;
+                        const double numY = dScaledX * sScaledY + dScaledY * sScaledX;
+                        const double invDenom = (invSR * invSZ) / (3.0 * qMod2);
+                        const double fracX = (numX * qx + numY * qy) * invDenom;
+                        const double fracY = (numY * qx - numX * qy) * invDenom;
+                        if (!std::isfinite(fracX) || !std::isfinite(fracY))
+                        {
+                            return evalNewtonPixelExp(px, py);
+                        }
 
                         dx = (2.0 / 3.0) * dx - fracX;
                         dy = (2.0 / 3.0) * dy - fracY;
@@ -190,42 +596,23 @@ namespace Mandelbrot
                     }
                     else
                     {
-                        const double zr2 = zr * zr;
-                        const double zi2 = zi * zi;
-                        const double r2 = zr2 + zi2;
-
-                        if (r2 < 1e-140)
+                        const double scale = std::max(std::abs(zr), std::abs(zi));
+                        if (!(scale > 1e-135) || scale > 1e135 || !std::isfinite(scale))
                         {
-                            break;
+                            return evalNewtonPixelExp(px, py);
                         }
 
-                        const double d0 = (zr - 1.0) * (zr - 1.0) + zi2;
-                        if (d0 < TOLERANCE_SQ)
-                        {
-                            rootIndex = 0;
-                            distSq = d0;
-                            break;
-                        }
+                        if (checkRoots(zr, zi, rootIndex, distSq)) break;
 
-                        const double d1 = (zr + 0.5) * (zr + 0.5) + (zi - ROOT1_Y) * (zi - ROOT1_Y);
-                        if (d1 < TOLERANCE_SQ)
-                        {
-                            rootIndex = 1;
-                            distSq = d1;
-                            break;
-                        }
-
-                        const double d2 = (zr + 0.5) * (zr + 0.5) + (zi + ROOT1_Y) * (zi + ROOT1_Y);
-                        if (d2 < TOLERANCE_SQ)
-                        {
-                            rootIndex = 2;
-                            distSq = d2;
-                            break;
-                        }
-
-                        const double invR4 = 1.0 / (r2 * r2);
-                        const double nextZr = (2.0 / 3.0) * zr + (1.0 / 3.0) * (zr2 - zi2) * invR4;
-                        const double nextZi = (2.0 / 3.0) * zi - (1.0 / 3.0) * (2.0 * zr * zi) * invR4;
+                        const double invS = 1.0 / scale;
+                        const double ur = zr * invS;
+                        const double ui = zi * invS;
+                        const double u2 = ur * ur + ui * ui;
+                        const double invU2 = 1.0 / u2;
+                        const double invU4 = invU2 * invU2;
+                        const double invS2 = invS * invS;
+                        const double nextZr = (2.0 / 3.0) * zr + (1.0 / 3.0) * ((ur * ur - ui * ui) * invU4) * invS2;
+                        const double nextZi = (2.0 / 3.0) * zi - (1.0 / 3.0) * ((2.0 * ur * ui) * invU4) * invS2;
 
                         zr = nextZr;
                         zi = nextZi;
@@ -233,24 +620,7 @@ namespace Mandelbrot
                     }
                 }
 
-                if (rootIndex < 0 || iter >= maxIter)
-                {
-                    return -1.0f;
-                }
-
-                float smoothVal = static_cast<float>(iter);
-                if (smooth)
-                {
-                    const double dist = std::max(std::sqrt(distSq), 1e-12);
-                    constexpr double logEps = -9.210340371976184;
-                    const double ratio = std::log(dist) / logEps;
-                    if (ratio > 1.0)
-                    {
-                        const double frac = std::log(ratio) * invLn2;
-                        smoothVal = static_cast<float>(std::max(0.0, iter - frac));
-                    }
-                }
-                return rootIndex * NewtonRootStride + smoothVal;
+                return finishNewton(rootIndex, iter, distSq);
             };
 
             detail::ExecuteRenderPass(
@@ -314,6 +684,11 @@ namespace Mandelbrot
         const double stepX = spanX / static_cast<double>(width);
         const double stepY = spanY / static_cast<double>(height);
         const double invLn2 = 1.0 / std::log(2.0);
+        int spanExp = 0;
+        const double spanXMant = std::frexp(spanX, &spanExp);
+        const double stepXMant = spanXMant / static_cast<double>(width);
+        const double stepYMant = (spanXMant * aspect) / static_cast<double>(height);
+        const bool useDeepExpCpu = (stepX < 1e-280 || stepY < 1e-280);
 
         // Adaptive precision limb count: only multiply the limbs required for the current zoom depth
         // plus ~96 guard bits (3 limbs), rounded up to even limb counts and clamped to [4, BigFloat::N].
@@ -324,7 +699,7 @@ namespace Mandelbrot
         {
             return ComputeNewtonDeepZoom(
                 config, centerX, centerY, activeLimbs,
-                spanX, spanY, stepX, stepY, invLn2, startTime,
+                spanX, stepX, stepY, invLn2, startTime,
                 sampleWeights, outIterations, cancelToken, subpixelSamples);
         }
 
@@ -367,7 +742,94 @@ namespace Mandelbrot
             double escapedPrevZy = 0.0;
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
 
-            if (type == FractalType::Mandelbrot && !useOrbitColor)
+            if (useDeepExpCpu && type != FractalType::Phoenix)
+            {
+                const CpuComplexExp dc = MakeComplexExp(
+                    (static_cast<double>(px) - refPosX) * stepXMant,
+                    (refPosY - static_cast<double>(py)) * stepYMant,
+                    spanExp);
+                CpuComplexExp d{};
+                while (iter < maxIter)
+                {
+                    double rx = orbitPtr[m].x;
+                    double ry = orbitPtr[m].y;
+                    CpuComplexExp refZ = MakeComplexExp(rx, ry, 0);
+                    const CpuComplexExp z = AddExp(refZ, d);
+
+                    if (useOrbitColor && iter > 0)
+                    {
+                        double zxD = 0.0;
+                        double zyD = 0.0;
+                        ToDoubleExp(z, zxD, zyD);
+                        orbitColor.Sample(zxD, zyD, zxD * zxD + zyD * zyD);
+                    }
+
+                    if (ExceedsBailoutExp(z, bailoutRadius2, escapedZx, escapedZy))
+                    {
+                        break;
+                    }
+
+                    if (m == refLen || (m > 0 && Mod2LessExp(z, d)))
+                    {
+                        d = z;
+                        m = 0;
+                        rx = 0.0;
+                        ry = 0.0;
+                        refZ = {};
+                    }
+
+                    if (type == FractalType::Mandelbrot)
+                    {
+                        d = AddExp(MulExp(AddExp(refZ, z), d), dc);
+                    }
+                    else if (type == FractalType::Tricorn)
+                    {
+                        CpuComplexExp prod = MulExp(AddExp(refZ, z), d);
+                        prod.my = -prod.my;
+                        d = AddExp(prod, dc);
+                    }
+                    else if (type == FractalType::CubicMultibrot)
+                    {
+                        const CpuComplexExp quad = AddExp(MulExp(refZ, refZ), AddExp(MulExp(refZ, z), MulExp(z, z)));
+                        d = AddExp(MulExp(d, quad), dc);
+                    }
+                    else
+                    {
+                        const CpuComplexExp sumZ = AddExp(refZ, z);
+                        const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
+                        const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
+                        const int prodE = sumZ.e + d.e;
+                        if (type == FractalType::BurningShip)
+                        {
+                            double dyM = 0.0;
+                            int dyE = 0;
+                            DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
+                            d = AddExp(CombineRealExp(prodX, prodE, -dyM, dyE), dc);
+                        }
+                        else if (type == FractalType::Celtic)
+                        {
+                            double dxM = 0.0;
+                            int dxE = 0;
+                            DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
+                            d = AddExp(CombineRealExp(dxM, dxE, prodY, prodE), dc);
+                        }
+                        else // FractalType::Buffalo
+                        {
+                            double dxM = 0.0;
+                            double dyM = 0.0;
+                            int dxE = 0;
+                            int dyE = 0;
+                            DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
+                            DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
+                            d = AddExp(CombineRealExp(dxM, dxE, -dyM, dyE), dc);
+                        }
+                    }
+
+                    ++m;
+                    ++iter;
+                }
+            }
+            else if (type == FractalType::Mandelbrot && !useOrbitColor)
             {
                 auto result = bla.Enabled()
                     ? detail::EvalMandelbrotPerturbation<true>(orbitPtr, refLen, maxIter, dcx, dcy, bla)
@@ -380,81 +842,179 @@ namespace Mandelbrot
             }
             else if (type == FractalType::Phoenix)
             {
-                dx = dcy;
-                dy = dcx;
-                prevDx = 0.0;
-                prevDy = 0.0;
                 bool inPerturbation = true;
                 double zr = 0.0;
                 double zi = 0.0;
                 double prevZr = 0.0;
                 double prevZi = 0.0;
 
-                while (iter < maxIter)
+                if (useDeepExpCpu)
                 {
-                    if (inPerturbation)
-                    {
-                        const double rx = orbitPtr[m].x;
-                        const double ry = orbitPtr[m].y;
-                        const double zx = rx + dx;
-                        const double zy = ry + dy;
-                        const double mod2 = zx * zx + zy * zy;
+                    CpuComplexExp d = MakeComplexExp(
+                        (refPosY - static_cast<double>(py)) * stepYMant,
+                        (static_cast<double>(px) - refPosX) * stepXMant,
+                        spanExp);
+                    CpuComplexExp prevD{};
 
-                        if (mod2 > bailoutRadius2)
+                    while (iter < maxIter)
+                    {
+                        if (inPerturbation)
                         {
+                            const double rx = orbitPtr[m].x;
+                            const double ry = orbitPtr[m].y;
+                            const CpuComplexExp refZ = MakeComplexExp(rx, ry, 0);
+                            const CpuComplexExp z = AddExp(refZ, d);
+
+                            if (ExceedsBailoutExp(z, bailoutRadius2, escapedZx, escapedZy))
+                            {
+                                if (useOrbitColor && iter > 0)
+                                {
+                                    orbitColor.Sample(escapedZx, escapedZy, escapedZx * escapedZx + escapedZy * escapedZy);
+                                }
+                                if (m > 0)
+                                {
+                                    ToDoubleExp(
+                                        AddExp(MakeComplexExp(orbitPtr[m - 1].x, orbitPtr[m - 1].y, 0), prevD),
+                                        escapedPrevZx, escapedPrevZy);
+                                }
+                                else
+                                {
+                                    escapedPrevZx = 0.0;
+                                    escapedPrevZy = 0.0;
+                                }
+                                break;
+                            }
+
+                            if (m == refLen)
+                            {
+                                inPerturbation = false;
+                                ToDoubleExp(z, zr, zi);
+                                if (m > 0)
+                                {
+                                    ToDoubleExp(
+                                        AddExp(MakeComplexExp(orbitPtr[m - 1].x, orbitPtr[m - 1].y, 0), prevD),
+                                        prevZr, prevZi);
+                                }
+                                else
+                                {
+                                    prevZr = 0.0;
+                                    prevZi = 0.0;
+                                }
+                                continue;
+                            }
+
+                            if (useOrbitColor && iter > 0)
+                            {
+                                double zxD = 0.0;
+                                double zyD = 0.0;
+                                ToDoubleExp(z, zxD, zyD);
+                                orbitColor.Sample(zxD, zyD, zxD * zxD + zyD * zyD);
+                            }
+
+                            const CpuComplexExp nextD = SubExp(MulExp(AddExp(refZ, z), d), ScaleExp(prevD, 0.5));
+                            prevD = d;
+                            d = nextD;
+                            ++m;
+                            ++iter;
+                        }
+                        else
+                        {
+                            const double mod2 = zr * zr + zi * zi;
+                            if (useOrbitColor && iter > 0)
+                            {
+                                orbitColor.Sample(zr, zi, mod2);
+                            }
+                            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                            {
+                                escapedZx = zr;
+                                escapedZy = zi;
+                                escapedPrevZx = prevZr;
+                                escapedPrevZy = prevZi;
+                                break;
+                            }
+                            const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
+                            const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
+                            prevZr = zr;
+                            prevZi = zi;
+                            zr = nextZr;
+                            zi = nextZi;
+                            ++iter;
+                        }
+                    }
+                }
+                else
+                {
+                    dx = dcy;
+                    dy = dcx;
+                    prevDx = 0.0;
+                    prevDy = 0.0;
+
+                    while (iter < maxIter)
+                    {
+                        if (inPerturbation)
+                        {
+                            const double rx = orbitPtr[m].x;
+                            const double ry = orbitPtr[m].y;
+                            const double zx = rx + dx;
+                            const double zy = ry + dy;
+                            const double mod2 = zx * zx + zy * zy;
+
+                            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                            {
+                                if (useOrbitColor && iter > 0)
+                                {
+                                    orbitColor.Sample(zx, zy, mod2);
+                                }
+                                escapedZx = zx;
+                                escapedZy = zy;
+                                escapedPrevZx = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
+                                escapedPrevZy = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
+                                break;
+                            }
+
+                            if (m == refLen)
+                            {
+                                inPerturbation = false;
+                                zr = zx;
+                                zi = zy;
+                                prevZr = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
+                                prevZi = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
+                                continue;
+                            }
+
                             if (useOrbitColor && iter > 0)
                             {
                                 orbitColor.Sample(zx, zy, mod2);
                             }
-                            escapedZx = zx;
-                            escapedZy = zy;
-                            escapedPrevZx = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
-                            escapedPrevZy = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
-                            break;
-                        }
 
-                        if (m == refLen)
-                        {
-                            inPerturbation = false;
-                            zr = zx;
-                            zi = zy;
-                            prevZr = (m > 0) ? (orbitPtr[m - 1].x + prevDx) : 0.0;
-                            prevZi = (m > 0) ? (orbitPtr[m - 1].y + prevDy) : 0.0;
-                            continue;
+                            detail::StepPerturbationDelta(
+                                FractalType::Phoenix, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
+                            m++;
+                            iter++;
                         }
-
-                        if (useOrbitColor && iter > 0)
+                        else
                         {
-                            orbitColor.Sample(zx, zy, mod2);
+                            const double mod2 = zr * zr + zi * zi;
+                            if (useOrbitColor && iter > 0)
+                            {
+                                orbitColor.Sample(zr, zi, mod2);
+                            }
+                            if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
+                            {
+                                escapedZx = zr;
+                                escapedZy = zi;
+                                escapedPrevZx = prevZr;
+                                escapedPrevZy = prevZi;
+                                break;
+                            }
+                            const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
+                            const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
+                            prevZr = zr;
+                            prevZi = zi;
+                            zr = nextZr;
+                            zi = nextZi;
+                            iter++;
                         }
-
-                        detail::StepPerturbationDelta(
-                            FractalType::Phoenix, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
-                        m++;
-                        iter++;
-                    }
-                    else
-                    {
-                        const double mod2 = zr * zr + zi * zi;
-                        if (useOrbitColor && iter > 0)
-                        {
-                            orbitColor.Sample(zr, zi, mod2);
-                        }
-                        if (mod2 > bailoutRadius2)
-                        {
-                            escapedZx = zr;
-                            escapedZy = zi;
-                            escapedPrevZx = prevZr;
-                            escapedPrevZy = prevZi;
-                            break;
-                        }
-                        const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
-                        const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
-                        prevZr = zr;
-                        prevZi = zi;
-                        zr = nextZr;
-                        zi = nextZi;
-                        iter++;
                     }
                 }
             }
@@ -473,15 +1033,14 @@ namespace Mandelbrot
                         orbitColor.Sample(zx, zy, mod2);
                     }
 
-                    if (mod2 > bailoutRadius2)
+                    if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
                     {
                         escapedZx = zx;
                         escapedZy = zy;
                         break;
                     }
 
-                    const double dz2 = dx * dx + dy * dy;
-                    if (m == refLen || (m > 0 && mod2 < dz2))
+                    if (m == refLen || (m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy)))
                     {
                         dx = zx;
                         dy = zy;
@@ -630,10 +1189,12 @@ namespace Mandelbrot
             outSamples[3] = finishMandelbrotDeepResult(res[3], dcxCoords[3], dcy23);
             return quadSteps;
         };
+#endif
 
         if (executionMode == ExecutionMode::Automatic &&
             type == FractalType::Mandelbrot &&
             !useOrbitColor &&
+            !useDeepExpCpu &&
             (config.renderStride <= 1 || width < 8 || height < 8))
         {
             constexpr int kSegmentWidth = 64;
@@ -650,6 +1211,25 @@ namespace Mandelbrot
                 const double pyDouble = static_cast<double>(py);
                 const double dcy = (refPosY - pyDouble) * stepY;
                 int px = pxStart;
+                auto tryCertifyRemainder = [&]() noexcept
+                {
+                    auto tryCertify = [&](int count) noexcept -> bool
+                    {
+                        const int firstP = px, lastP = px + count - 1;
+                        const double dcxMid = (0.5 * (firstP + lastP) - refPosX) * stepX;
+                        const double halfSpan = 0.5 * static_cast<double>(lastP - firstP) * stepX;
+                        if (!detail::CertifyMandelbrotDeepInteriorStrip(
+                            orbitPtr, refLen, maxIter, dcxMid, dcy, halfSpan)) return false;
+                        std::fill(row + firstP, row + lastP + 1, -1.0f);
+                        px += count;
+                        return true;
+                    };
+                    if (tryCertify(std::min(16, pxEnd - px)) && px + 8 <= pxEnd)
+                    {
+                        tryCertify(pxEnd - px);
+                    }
+                };
+#if defined(_M_ARM64)
                 while (px + 3 < pxEnd)
                 {
                     if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
@@ -665,21 +1245,7 @@ namespace Mandelbrot
                     px += 4;
                     if (allInterior && px + 8 <= pxEnd && quadSteps * ((pxEnd - px) / 4) >= maxIter * 2)
                     {
-                        auto tryCertify = [&](int count) noexcept -> bool
-                        {
-                            const int firstP = px, lastP = px + count - 1;
-                            const double dcxMid = (0.5 * (firstP + lastP) - refPosX) * stepX;
-                            const double halfSpan = 0.5 * static_cast<double>(lastP - firstP) * stepX;
-                            if (!detail::CertifyMandelbrotDeepInteriorStrip(
-                                orbitPtr, refLen, maxIter, dcxMid, dcy, halfSpan)) return false;
-                            std::fill(row + firstP, row + lastP + 1, -1.0f);
-                            px += count;
-                            return true;
-                        };
-                        if (tryCertify(std::min(16, pxEnd - px)) && px + 8 <= pxEnd)
-                        {
-                            tryCertify(pxEnd - px);
-                        }
+                        tryCertifyRemainder();
                     }
                 }
                 for (; px + 1 < pxEnd; px += 2)
@@ -688,10 +1254,32 @@ namespace Mandelbrot
                     evalDeepMandelbrotPair(static_cast<double>(px), static_cast<double>(px + 1), pyDouble, row + px);
                 }
                 if (px < pxEnd) row[px] = evalDeepPixel(px, py);
+#else
+                int consecutiveInterior = 0;
+                while (px < pxEnd)
+                {
+                    if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
+                    const float val = evalDeepPixel(px, py);
+                    row[px] = val;
+                    ++px;
+                    if (val < 0.0f)
+                    {
+                        ++consecutiveInterior;
+                        if (consecutiveInterior >= 4 && maxIter >= 64 && px + 8 <= pxEnd)
+                        {
+                            tryCertifyRemainder();
+                            consecutiveInterior = 0;
+                        }
+                    }
+                    else
+                    {
+                        consecutiveInterior = 0;
+                    }
+                }
+#endif
             }
         }
         else
-#endif
         {
             detail::ExecuteRenderPass(
                 width,
@@ -706,7 +1294,7 @@ namespace Mandelbrot
         }
 
 #if defined(_M_ARM64)
-        if (executionMode == ExecutionMode::Automatic && type == FractalType::Mandelbrot && !useOrbitColor)
+        if (executionMode == ExecutionMode::Automatic && type == FractalType::Mandelbrot && !useOrbitColor && !useDeepExpCpu)
         {
             detail::RefineSubpixelsQuads(width, height, smooth, type, outIterations, sampleWeights,
                 subpixelSamples, cancelToken,

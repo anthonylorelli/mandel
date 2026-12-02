@@ -23,7 +23,7 @@ namespace Mandelbrot::detail
 {
     inline int NewtonBasinIndex(float value) noexcept
     {
-        return static_cast<int>(value / NewtonRootStride);
+        return NewtonBasin(value);
     }
 
     inline bool SameBasin(float a, float b, FractalType type) noexcept
@@ -208,8 +208,14 @@ namespace Mandelbrot::detail
                 if (v00 >= 0.0f && v10 >= 0.0f && v01 >= 0.0f && v11 >= 0.0f &&
                     SameBasin(v00, v10, type) && SameBasin(v00, v01, type) && SameBasin(v00, v11, type))
                 {
-                    const float minV = std::min({ v00, v10, v01, v11 });
-                    const float maxV = std::max({ v00, v10, v01, v11 });
+                    const bool isNewton = (type == FractalType::Newton);
+                    const int newtonBasin = isNewton ? NewtonBasin(v00) : 0;
+                    const float s00 = isNewton ? DecodeNewtonSteps(v00) : v00;
+                    const float s10 = isNewton ? DecodeNewtonSteps(v10) : v10;
+                    const float s01 = isNewton ? DecodeNewtonSteps(v01) : v01;
+                    const float s11 = isNewton ? DecodeNewtonSteps(v11) : v11;
+                    const float minV = std::min({ s00, s10, s01, s11 });
+                    const float maxV = std::max({ s00, s10, s01, s11 });
 
                     if (!smooth)
                     {
@@ -248,13 +254,14 @@ namespace Mandelbrot::detail
                         if (edgeRefine)
                         {
                             const float vm = sampleMidpoint();
+                            const float sm = isNewton ? DecodeNewtonSteps(vm) : vm;
                             const float tx = static_cast<float>(xm - x0) * invDx;
                             const float ty = static_cast<float>(ym - y0) * invDy;
-                            const float top = v00 + tx * (v10 - v00);
-                            const float bot = v01 + tx * (v11 - v01);
+                            const float top = s00 + tx * (s10 - s00);
+                            const float bot = s01 + tx * (s11 - s01);
                             const float interpolated = top + ty * (bot - top);
                             canInterpolate = vm >= 0.0f && SameBasin(v00, vm, type) &&
-                                std::abs(vm - interpolated) <= 0.25f;
+                                std::abs(sm - interpolated) <= 0.25f;
                         }
                         if (canInterpolate)
                         {
@@ -266,9 +273,10 @@ namespace Mandelbrot::detail
                                 {
                                     if (isCoarseCorner(px, py)) continue;
                                     const float tx = static_cast<float>(px - x0) * invDx;
-                                    const float top = v00 + tx * (v10 - v00);
-                                    const float bot = v01 + tx * (v11 - v01);
-                                    rowPtr[px] = top + ty * (bot - top);
+                                    const float top = s00 + tx * (s10 - s00);
+                                    const float bot = s01 + tx * (s11 - s01);
+                                    const float interp = std::max(0.0f, top + ty * (bot - top));
+                                    rowPtr[px] = isNewton ? EncodeNewtonIteration(newtonBasin, interp) : interp;
                                 }
                             }
                             continue;
@@ -281,8 +289,9 @@ namespace Mandelbrot::detail
                         const float vm = sampleMidpoint();
                         if (vm >= 0.0f && SameBasin(v00, vm, type))
                         {
+                            const float sm = isNewton ? DecodeNewtonSteps(vm) : vm;
                             const float invDx = 1.0f / static_cast<float>(x1 - x0);
-                            const float avg4 = 0.25f * (v00 + v10 + v01 + v11);
+                            const float avg4 = 0.25f * (s00 + s10 + s01 + s11);
                             for (int py = y0; py < writeYEnd; ++py)
                             {
                                 const float ty = static_cast<float>(py - y0) * invDy;
@@ -296,21 +305,12 @@ namespace Mandelbrot::detail
                                         continue;
                                     }
                                     const float tx = static_cast<float>(px - x0) * invDx;
-                                    const float top = v00 + tx * (v10 - v00);
-                                    const float bot = v01 + tx * (v11 - v01);
+                                    const float top = s00 + tx * (s10 - s00);
+                                    const float bot = s01 + tx * (s11 - s01);
                                     const float bilinear = top + ty * (bot - top);
                                     const float centerWeight = std::max(0.0f, 1.0f - 2.0f * std::max(std::abs(tx - 0.5f), std::abs(ty - 0.5f)));
-                                    float value = bilinear + centerWeight * (vm - avg4);
-                                    if (type == FractalType::Newton)
-                                    {
-                                        const float basinFloor = static_cast<float>(NewtonBasinIndex(v00)) * NewtonRootStride;
-                                        value = std::clamp(value, basinFloor, basinFloor + NewtonRootStride - 1.0f);
-                                    }
-                                    else
-                                    {
-                                        value = std::max(0.0f, value);
-                                    }
-                                    rowPtr[px] = value;
+                                    const float value = std::max(0.0f, bilinear + centerWeight * (sm - avg4));
+                                    rowPtr[px] = isNewton ? EncodeNewtonIteration(newtonBasin, value) : value;
                                 }
                             }
                             continue;
@@ -427,7 +427,7 @@ namespace Mandelbrot::detail
                 }
                 float variation = 0.0f;
                 bool boundary = false;
-                const float a = (type == FractalType::Newton) ? std::fmod(center, NewtonRootStride) : center;
+                const float a = (type == FractalType::Newton) ? DecodeNewtonSteps(center) : center;
                 for (int ny = y0; ny <= y1; ++ny)
                 {
                     const float* nRow = centers.data() + static_cast<size_t>(ny) * static_cast<size_t>(width);
@@ -438,7 +438,7 @@ namespace Mandelbrot::detail
                         if (neighbor < 0.0f) { boundary = true; continue; }
                         if (!SameBasin(center, neighbor, type) || (!smooth && center != neighbor))
                             boundary = true;
-                        const float b = (type == FractalType::Newton) ? std::fmod(neighbor, NewtonRootStride) : neighbor;
+                        const float b = (type == FractalType::Newton) ? DecodeNewtonSteps(neighbor) : neighbor;
                         variation = std::max(variation, std::abs(a - b) / (10.0f + std::min(a, b)));
                     }
                 }

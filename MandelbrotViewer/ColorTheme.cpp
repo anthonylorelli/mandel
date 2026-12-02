@@ -19,8 +19,7 @@ namespace Mandelbrot
             float iter = value;
             if (isNewton)
             {
-                const int root = static_cast<int>(value / NewtonRootStride);
-                iter = std::max(0.0f, value - static_cast<float>(root) * NewtonRootStride);
+                iter = DecodeNewtonSteps(value);
             }
             return 1.6f * std::log(1.0f + iter * 0.1f);
         }
@@ -317,8 +316,7 @@ namespace Mandelbrot
         {
             if (isNewton)
             {
-                const int root = static_cast<int>(value / NewtonRootStride);
-                const float iter = std::max(0.0f, value - static_cast<float>(root) * NewtonRootStride);
+                const float iter = DecodeNewtonSteps(value);
                 return 12.0f * std::log(1.0f + iter * (1.0f / 12.0f));
             }
             return MapIterationToPhase(value, 1.0f);
@@ -404,8 +402,9 @@ namespace Mandelbrot
         const float lutMax = static_cast<float>(LUT_SIZE - 1);
         if (fractalType == FractalType::Newton)
         {
-            const int root = static_cast<int>(value / NewtonRootStride);
-            const float iter = value - root * NewtonRootStride;
+            int root = 0;
+            float iter = 0.0f;
+            DecodeNewtonIteration(value, root, iter);
             const float rootBase = static_cast<float>(root % 3) / 3.0f;
             const float compressedIter = 12.0f * std::log(1.0f + iter * (1.0f / 12.0f));
             const float rawRing = (hist && hist->valid)
