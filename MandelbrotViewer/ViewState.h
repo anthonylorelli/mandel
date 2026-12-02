@@ -1,6 +1,6 @@
 #pragma once
 #include "MandelbrotEngine.h"
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,6 +9,8 @@
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <string>
+#include <string_view>
 
 namespace Mandelbrot
 {
@@ -65,9 +67,126 @@ namespace Mandelbrot
 
     inline size_t CoordinateDecimalPlaces(double zoom)
     {
+        if (!std::isfinite(zoom) || !(zoom > 0.0)) return 16;
         // Keep several guard digits beyond the viewport's pixel scale, up to BigFloat precision.
         const double depth = std::ceil(std::log10(std::clamp(zoom, 1.0, MandelbrotEngine::MaxZoom)));
         return static_cast<size_t>(std::clamp(depth + 8.0, 16.0, 308.0));
+    }
+
+    inline std::wstring EscapeJsonString(std::wstring_view raw)
+    {
+        std::wstring escaped;
+        escaped.reserve(raw.size());
+        for (wchar_t wc : raw)
+        {
+            switch (wc)
+            {
+            case L'"':  escaped += L"\\\""; break;
+            case L'\\': escaped += L"\\\\"; break;
+            case L'\b': escaped += L"\\b"; break;
+            case L'\f': escaped += L"\\f"; break;
+            case L'\n': escaped += L"\\n"; break;
+            case L'\r': escaped += L"\\r"; break;
+            case L'\t': escaped += L"\\t"; break;
+            default:
+                if (static_cast<uint32_t>(wc) < 0x20u)
+                {
+                    constexpr wchar_t kHex[] = L"0123456789abcdef";
+                    const uint32_t code = static_cast<uint32_t>(wc);
+                    escaped += L"\\u00";
+                    escaped.push_back(kHex[(code >> 4) & 0xFu]);
+                    escaped.push_back(kHex[code & 0xFu]);
+                }
+                else
+                {
+                    escaped.push_back(wc);
+                }
+                break;
+            }
+        }
+        return escaped;
+    }
+
+    inline std::wstring SerializeViewState(const ViewState& state)
+    {
+        const auto& config = state.config;
+        const auto& palette = state.palette;
+        const double safeZoom = (std::isfinite(config.zoom) && config.zoom > 0.0)
+            ? std::clamp(config.zoom, MandelbrotEngine::MinZoom, MandelbrotEngine::MaxZoom)
+            : 1.0;
+        const float safeFreq = (std::isfinite(palette.frequency) && palette.frequency > 0.0f)
+            ? palette.frequency
+            : 1.0f;
+        const float safePhase = std::isfinite(palette.phaseOffset) ? palette.phaseOffset : 0.0f;
+        const float safeAzimuth = std::isfinite(palette.lighting.azimuthDeg)
+            ? palette.lighting.azimuthDeg
+            : 135.0f;
+        const float safeElevation = std::isfinite(palette.lighting.elevationDeg)
+            ? std::clamp(palette.lighting.elevationDeg,
+                DirectionalLightingParams::MinElevationDeg,
+                DirectionalLightingParams::MaxElevationDeg)
+            : 45.0f;
+        const float safeStrength = std::isfinite(palette.lighting.strength)
+            ? std::clamp(palette.lighting.strength,
+                DirectionalLightingParams::MinStrength,
+                DirectionalLightingParams::MaxStrength)
+            : 1.0f;
+
+        std::wostringstream ss;
+        ss.imbue(std::locale::classic());
+        ss << std::setprecision(std::numeric_limits<double>::max_digits10);
+        const size_t decimals = CoordinateDecimalPlaces(safeZoom);
+        const auto& desc = GetFractalDescriptor(config.fractalType);
+        const std::wstring fractalName = config.juliaSet
+            ? (desc.juliaDisplayName ? std::wstring(desc.juliaDisplayName) : std::wstring(L"Julia Set"))
+            : GetFractalTypeName(config.fractalType);
+        const BigFloat safeCenterX = std::isfinite(config.CenterX()) ? config.hpCenterX : BigFloat(0.0);
+        const BigFloat safeCenterY = std::isfinite(config.CenterY()) ? config.hpCenterY : BigFloat(0.0);
+        ss << L"{\n"
+           << L"  \"fractalType\": \"" << EscapeJsonString(fractalName) << L"\",\n"
+           << L"  \"centerX\": \"" << EscapeJsonString(safeCenterX.ToWString(decimals)) << L"\",\n"
+           << L"  \"centerY\": \"" << EscapeJsonString(safeCenterY.ToWString(decimals)) << L"\",\n"
+           << L"  \"zoom\": " << safeZoom << L",\n";
+        if (config.juliaSet)
+        {
+            const BigFloat safeJuliaX = std::isfinite(config.juliaX.ToDouble()) ? config.juliaX : BigFloat(0.0);
+            const BigFloat safeJuliaY = std::isfinite(config.juliaY.ToDouble()) ? config.juliaY : BigFloat(0.0);
+            ss << L"  \"juliaParameterX\": \"" << EscapeJsonString(safeJuliaX.ToWString(308)) << L"\",\n"
+               << L"  \"juliaParameterY\": \"" << EscapeJsonString(safeJuliaY.ToWString(308)) << L"\",\n";
+        }
+        ss
+           << L"  \"width\": " << config.width << L",\n"
+           << L"  \"height\": " << config.height << L",\n"
+           << L"  \"maxIterations\": " << config.maxIterations << L",\n"
+           << L"  \"smooth\": " << (config.smooth ? L"true" : L"false") << L",\n";
+        if (config.coloringMode != ColoringMode::EscapeTime)
+            ss << L"  \"coloringMode\": \"" << EscapeJsonString(GetColoringModeName(config.coloringMode)) << L"\",\n";
+        ss << L"  \"frequency\": " << safeFreq << L",\n"
+           << L"  \"phaseOffset\": " << safePhase << L",\n"
+           << L"  \"invert\": " << (palette.invert ? L"true" : L"false") << L",\n"
+           << L"  \"interiorColor\": " << palette.interiorColor << L",\n";
+        if (palette.histogramEqualize)
+            ss << L"  \"histogramEqualize\": true,\n";
+        if (palette.lighting.enabled)
+            ss << L"  \"lighting3d\": true,\n"
+               << L"  \"lightAzimuth\": " << safeAzimuth << L",\n"
+               << L"  \"lightElevation\": " << safeElevation << L",\n"
+               << L"  \"lightStrength\": " << safeStrength << L",\n";
+        ss << L"  \"theme\": \"" << EscapeJsonString(GetPresetName(palette.theme.CurrentPreset())) << L"\",\n"
+           << L"  \"gradientStops\": [";
+        bool first = true;
+        for (const auto& stop : palette.theme.Stops())
+        {
+            if (!first) ss << L",";
+            first = false;
+            const float safePos = std::isfinite(stop.position) ? std::clamp(stop.position, 0.0f, 1.0f) : 0.0f;
+            ss << L"\n    {\"position\": " << safePos
+               << L", \"r\": " << static_cast<unsigned>(stop.r)
+               << L", \"g\": " << static_cast<unsigned>(stop.g)
+               << L", \"b\": " << static_cast<unsigned>(stop.b) << L"}";
+        }
+        ss << L"\n  ]\n}";
+        return ss.str();
     }
 
     inline std::wstring SerializeViewState(
@@ -76,52 +195,15 @@ namespace Mandelbrot
         const DirectionalLightingParams& lighting = {},
         bool histogramEqualize = false)
     {
-        std::wostringstream ss;
-        ss.imbue(std::locale::classic());
-        ss << std::setprecision(std::numeric_limits<double>::max_digits10);
-        const size_t decimals = CoordinateDecimalPlaces(config.zoom);
-        const std::wstring fractalName = config.juliaSet
-            ? (config.fractalType == FractalType::BurningShip ? L"Burning Ship Julia Set" : L"Julia Set")
-            : GetFractalTypeName(config.fractalType);
-        ss << L"{\n"
-           << L"  \"fractalType\": \"" << fractalName << L"\",\n"
-           << L"  \"centerX\": \"" << config.hpCenterX.ToWString(decimals) << L"\",\n"
-           << L"  \"centerY\": \"" << config.hpCenterY.ToWString(decimals) << L"\",\n"
-           << L"  \"zoom\": " << config.zoom << L",\n";
-        if (config.juliaSet)
-            ss << L"  \"juliaParameterX\": \"" << config.juliaX.ToWString(308) << L"\",\n"
-               << L"  \"juliaParameterY\": \"" << config.juliaY.ToWString(308) << L"\",\n";
-        ss
-           << L"  \"width\": " << config.width << L",\n"
-           << L"  \"height\": " << config.height << L",\n"
-           << L"  \"maxIterations\": " << config.maxIterations << L",\n"
-           << L"  \"smooth\": " << (config.smooth ? L"true" : L"false") << L",\n";
-        if (config.coloringMode != ColoringMode::EscapeTime)
-            ss << L"  \"coloringMode\": \"" << GetColoringModeName(config.coloringMode) << L"\",\n";
-        ss << L"  \"frequency\": " << frequency << L",\n"
-           << L"  \"phaseOffset\": " << phaseOffset << L",\n"
-           << L"  \"invert\": " << (invert ? L"true" : L"false") << L",\n"
-           << L"  \"interiorColor\": " << interiorColor << L",\n";
-        if (histogramEqualize)
-            ss << L"  \"histogramEqualize\": true,\n";
-        if (lighting.enabled)
-            ss << L"  \"lighting3d\": true,\n"
-               << L"  \"lightAzimuth\": " << lighting.azimuthDeg << L",\n"
-               << L"  \"lightElevation\": " << lighting.elevationDeg << L",\n"
-               << L"  \"lightStrength\": " << lighting.strength << L",\n";
-        ss << L"  \"theme\": \"" << GetPresetName(theme.CurrentPreset()) << L"\",\n"
-           << L"  \"gradientStops\": [";
-        bool first = true;
-        for (const auto& stop : theme.Stops())
-        {
-            if (!first) ss << L",";
-            first = false;
-            ss << L"\n    {\"position\": " << stop.position
-               << L", \"r\": " << static_cast<unsigned>(stop.r)
-               << L", \"g\": " << static_cast<unsigned>(stop.g)
-               << L", \"b\": " << static_cast<unsigned>(stop.b) << L"}";
-        }
-        ss << L"\n  ]\n}";
-        return ss.str();
+        ViewState state{};
+        state.config = config;
+        state.palette.theme = theme;
+        state.palette.frequency = frequency;
+        state.palette.phaseOffset = phaseOffset;
+        state.palette.invert = invert;
+        state.palette.interiorColor = interiorColor;
+        state.palette.lighting = lighting;
+        state.palette.histogramEqualize = histogramEqualize;
+        return SerializeViewState(state);
     }
 }

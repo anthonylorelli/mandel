@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "ViewState.h"
+#include "ViewStateJson.h"
+#include <limits>
 
 using namespace Mandelbrot;
 
@@ -167,5 +169,124 @@ TEST_CASE(ViewState, ColoringModeSerializesOnlyWhenNonDefault)
         ASSERT_TRUE(JsonValue(json, L"coloringMode") == GetColoringModeName(mode));
     }
 }
+
+TEST_CASE(ViewState, EscapeJsonStringEscapesQuotesBackslashesAndControlChars)
+{
+    ASSERT_TRUE(EscapeJsonString(L"plain text") == L"plain text");
+    ASSERT_TRUE(EscapeJsonString(L"a\"b\\c") == L"a\\\"b\\\\c");
+    ASSERT_TRUE(EscapeJsonString(L"\b\f\n\r\t") == L"\\b\\f\\n\\r\\t");
+    std::wstring ctrl;
+    ctrl.push_back(L'\x01');
+    ctrl.push_back(L'\x1f');
+    ASSERT_TRUE(EscapeJsonString(ctrl) == L"\\u0001\\u001f");
+}
+
+TEST_CASE(ViewState, SerializeViewStateSanitizesNonFiniteInputsAndRoundTrips)
+{
+    const double qnanD = std::numeric_limits<double>::quiet_NaN();
+    const double infD = std::numeric_limits<double>::infinity();
+    const float qnanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+
+    ASSERT_EQ(static_cast<size_t>(16), CoordinateDecimalPlaces(qnanD));
+    ASSERT_EQ(static_cast<size_t>(16), CoordinateDecimalPlaces(infD));
+    ASSERT_EQ(static_cast<size_t>(16), CoordinateDecimalPlaces(-5.0));
+    ASSERT_EQ(static_cast<size_t>(16), CoordinateDecimalPlaces(0.0));
+
+    ViewState bad{};
+    bad.config.zoom = qnanD;
+    bad.config.hpCenterX = BigFloat::FromMantExp(1.0, 2000); // ToDouble() == +inf
+    bad.config.hpCenterY = BigFloat::FromMantExp(-1.0, 2000);
+    bad.palette.frequency = infF;
+    bad.palette.phaseOffset = qnanF;
+    bad.palette.lighting.enabled = true;
+    bad.palette.lighting.azimuthDeg = qnanF;
+    bad.palette.lighting.elevationDeg = infF;
+    bad.palette.lighting.strength = -infF;
+    bad.palette.theme.SetStops({ { qnanF, 10, 20, 30 }, { infF, 40, 50, 60 } });
+
+    const std::wstring wideJson = SerializeViewState(bad);
+    ASSERT_TRUE(wideJson.find(L"nan") == std::wstring::npos);
+    ASSERT_TRUE(wideJson.find(L"NaN") == std::wstring::npos);
+    ASSERT_TRUE(wideJson.find(L"inf") == std::wstring::npos);
+    ASSERT_TRUE(wideJson.find(L"Inf") == std::wstring::npos);
+
+    std::string utf8Json = detail::WideToAsciiLossy(wideJson);
+    ViewState parsed{};
+    bool loadedIters = false;
+    ApplyViewStateJson(utf8Json, parsed, loadedIters);
+    ASSERT_TRUE(loadedIters);
+    ASSERT_TRUE(std::isfinite(parsed.config.zoom));
+    ASSERT_NEAR(1.0, parsed.config.zoom, 1e-9);
+    ASSERT_NEAR(0.0, parsed.config.CenterX(), 1e-9);
+    ASSERT_NEAR(0.0, parsed.config.CenterY(), 1e-9);
+    ASSERT_NEAR(1.0f, parsed.palette.frequency, 1e-6f);
+    ASSERT_NEAR(0.0f, parsed.palette.phaseOffset, 1e-6f);
+    ASSERT_TRUE(parsed.palette.lighting.enabled);
+    ASSERT_NEAR(135.0f, parsed.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_NEAR(45.0f, parsed.palette.lighting.elevationDeg, 1e-4f);
+    ASSERT_NEAR(1.0f, parsed.palette.lighting.strength, 1e-4f);
+
+    // Full valid ViewState round-trip via ApplyViewStateJson(ViewState&)
+    ViewState rich{};
+    rich.config.fractalType = FractalType::BurningShip;
+    rich.config.juliaSet = true;
+    rich.config.juliaX = BigFloat("-0.451234567890123456789");
+    rich.config.juliaY = BigFloat("0.51234567890123456789");
+    rich.config.SetCenter(BigFloat("-0.125"), BigFloat("0.25"));
+    rich.config.zoom = 12345.5;
+    rich.config.maxIterations = 2400;
+    rich.config.smooth = false;
+    rich.config.coloringMode = ColoringMode::OrbitTrapCross;
+    rich.palette.theme.SetPreset(PresetTheme::Inferno);
+    rich.palette.frequency = 1.75f;
+    rich.palette.phaseOffset = 0.375f;
+    rich.palette.invert = true;
+    rich.palette.interiorColor = 0xFF112233u;
+    rich.palette.histogramEqualize = true;
+    rich.palette.lighting.enabled = true;
+    rich.palette.lighting.azimuthDeg = 225.0f;
+    rich.palette.lighting.elevationDeg = 30.0f;
+    rich.palette.lighting.strength = 1.5f;
+
+    const std::string richUtf8 = detail::WideToAsciiLossy(SerializeViewState(rich));
+    ViewState roundTripped{};
+    bool richIters = false;
+    ApplyViewStateJson(richUtf8, roundTripped, richIters);
+    ASSERT_TRUE(richIters);
+    ASSERT_TRUE(roundTripped.config.fractalType == FractalType::BurningShip);
+    ASSERT_TRUE(roundTripped.config.juliaSet);
+    ASSERT_NEAR(rich.config.CenterX(), roundTripped.config.CenterX(), 1e-12);
+    ASSERT_NEAR(rich.config.CenterY(), roundTripped.config.CenterY(), 1e-12);
+    ASSERT_NEAR(rich.config.zoom, roundTripped.config.zoom, 1e-9);
+    ASSERT_EQ(2400, roundTripped.config.maxIterations);
+    ASSERT_FALSE(roundTripped.config.smooth);
+    ASSERT_TRUE(roundTripped.config.coloringMode == ColoringMode::OrbitTrapCross);
+    ASSERT_TRUE(roundTripped.palette.theme.CurrentPreset() == PresetTheme::Inferno);
+    ASSERT_NEAR(1.75f, roundTripped.palette.frequency, 1e-5f);
+    ASSERT_NEAR(0.375f, roundTripped.palette.phaseOffset, 1e-5f);
+    ASSERT_TRUE(roundTripped.palette.invert);
+    ASSERT_EQ(0xFF112233u, roundTripped.palette.interiorColor);
+    ASSERT_TRUE(roundTripped.palette.histogramEqualize);
+    ASSERT_TRUE(roundTripped.palette.lighting.enabled);
+    ASSERT_NEAR(225.0f, roundTripped.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_NEAR(30.0f, roundTripped.palette.lighting.elevationDeg, 1e-4f);
+    ASSERT_NEAR(1.5f, roundTripped.palette.lighting.strength, 1e-4f);
+
+    // Reject out-of-range BigFloat strings whose ToDouble() overflows to infinity.
+    bool threw = false;
+    try
+    {
+        ViewState overflowOut{};
+        bool dummy = false;
+        ApplyViewStateJson(R"({"centerX": "1e400", "centerY": "0.0"})", overflowOut, dummy);
+    }
+    catch (const std::invalid_argument&)
+    {
+        threw = true;
+    }
+    ASSERT_TRUE(threw);
+}
+
 
 

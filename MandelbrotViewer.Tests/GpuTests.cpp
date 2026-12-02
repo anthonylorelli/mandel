@@ -79,10 +79,10 @@ namespace
         ASSERT_EQ(total, gpuIters.size());
         AssertValidSubpixels(gpuSubs, total);
 
-        ColorTheme theme;
+        PaletteSettings pal{};
         std::vector<uint32_t> cpuPixels(total), gpuPixels(total);
-        theme.Recolor(cpuIters, cpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, cfg.fractalType, cfg.width, &cpuSubs, false);
-        theme.Recolor(gpuIters, gpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, cfg.fractalType, cfg.width, &gpuSubs, false);
+        pal.theme.Recolor(cpuIters, cpuPixels.data(), total, pal, RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, false });
+        pal.theme.Recolor(gpuIters, gpuPixels.data(), total, pal, RecolorContext{ cfg.fractalType, cfg.width, &gpuSubs, false });
 
         const double err = FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height);
         ASSERT_LT(err, maxFilteredError);
@@ -357,11 +357,11 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         plan.seconds = 1;
         plan.motionSmoothing = smoothMotion;
         plan.useGpu = true;
-        plan.theme = ColorTheme(PresetTheme::Inferno);
-        plan.frequency = 2.3f;
-        plan.phase = 0.37f;
-        plan.invert = true;
-        plan.interior = 0xFF123456;
+        plan.palette.theme = ColorTheme(PresetTheme::Inferno);
+        plan.palette.frequency = 2.3f;
+        plan.palette.phaseOffset = 0.37f;
+        plan.palette.invert = true;
+        plan.palette.interiorColor = 0xFF123456;
         plan.start.SetCenter(
             BigFloat("-0.743643887037158704752191506114774"),
             BigFloat("0.131825904205311970493132056385139"));
@@ -382,9 +382,9 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         newtonPlan.seconds = 1;
         newtonPlan.motionSmoothing = true;
         newtonPlan.useGpu = true;
-        newtonPlan.theme = ColorTheme(PresetTheme::Psychedelic);
-        newtonPlan.frequency = 1.7f;
-        newtonPlan.phase = 0.21f;
+        newtonPlan.palette.theme = ColorTheme(PresetTheme::Psychedelic);
+        newtonPlan.palette.frequency = 1.7f;
+        newtonPlan.palette.phaseOffset = 0.21f;
         newtonPlan.start.fractalType = FractalType::Newton;
         newtonPlan.start.SetCenter(0.0, 0.0);
         newtonPlan.targetX = BigFloat(0.0);
@@ -406,7 +406,7 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         shipPlan.seconds = 1;
         shipPlan.motionSmoothing = true;
         shipPlan.useGpu = true;
-        shipPlan.theme = ColorTheme(PresetTheme::Viridis);
+        shipPlan.palette.theme = ColorTheme(PresetTheme::Viridis);
         shipPlan.start.fractalType = FractalType::BurningShip;
         shipPlan.start.SetCenter(loc.centerX, loc.centerY);
         shipPlan.targetX = shipPlan.start.hpCenterX;
@@ -426,7 +426,7 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         deepPlan.seconds = 1;
         deepPlan.motionSmoothing = true;
         deepPlan.useGpu = true;
-        deepPlan.theme = ColorTheme(PresetTheme::Cyberpunk);
+        deepPlan.palette.theme = ColorTheme(PresetTheme::Cyberpunk);
         deepPlan.start.SetCenter(
             BigFloat("-1.74975914513036651613063305841522638950626266680180909383610018508190914266589615"),
             BigFloat("0.00000000368513794929231850000185950626266680180909383610018508190914266589615"));
@@ -455,7 +455,7 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         stripPlan.seconds = 1;
         stripPlan.motionSmoothing = true;
         stripPlan.useGpu = true;
-        stripPlan.theme = ColorTheme(PresetTheme::Inferno);
+        stripPlan.palette.theme = ColorTheme(PresetTheme::Inferno);
         stripPlan.start.SetCenter(-0.75, 0.1);
         stripPlan.targetX = BigFloat(-0.75);
         stripPlan.targetY = BigFloat(0.1);
@@ -585,10 +585,10 @@ TEST_CASE(Gpu, InteractiveStrideAndMultiPassTryComputeMatchCpu)
         ASSERT_EQ(total, gpuIters.size());
         AssertValidSubpixels(gpuSubs, total);
 
-        ColorTheme theme;
+        PaletteSettings pal{};
         std::vector<uint32_t> cpuPixels(total), gpuPixels(total);
-        theme.Recolor(cpuIters, cpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, animCfg.fractalType, animCfg.width, &cpuSubs, false);
-        theme.Recolor(gpuIters, gpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, animCfg.fractalType, animCfg.width, &gpuSubs, false);
+        pal.theme.Recolor(cpuIters, cpuPixels.data(), total, pal, RecolorContext{ animCfg.fractalType, animCfg.width, &cpuSubs, false });
+        pal.theme.Recolor(gpuIters, gpuPixels.data(), total, pal, RecolorContext{ animCfg.fractalType, animCfg.width, &gpuSubs, false });
         ASSERT_LT(FilteredPixelError(cpuPixels, gpuPixels, animCfg.width, animCfg.height), maxErr);
     };
 
@@ -1115,7 +1115,7 @@ TEST_CASE(Gpu, SinglePassSkipRectMatchesFullKeyframeAndMultiBand)
             ASSERT_TRUE(gpu.BeginGpuMovieFrame(p.width, p.height, false));
             ASSERT_TRUE(gpu.RenderGpuMovieBand(
                 p.start, 0, p.height, 0,
-                p.theme, p.frequency, p.phase, p.invert, p.interior,
+                p.palette.theme, p.palette.frequency, p.palette.phaseOffset, p.palette.invert, p.palette.interiorColor,
                 out.data(), &cancel, false, skip));
             ASSERT_TRUE(gpu.FinishGpuMovieFrame(p.width, p.height, out.data(), nullptr));
             return out;
@@ -1163,7 +1163,7 @@ TEST_CASE(Gpu, KeyframeSubpixelBudgetPreservesResampledQuality)
         p.height = 96;
         p.fps = 30;
         p.seconds = 4;
-        p.frequency = frequency;
+        p.palette.frequency = frequency;
         p.motionSmoothing = false;
         p.useGpu = true;
         p.start.width = p.width;
@@ -1513,7 +1513,7 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         cpuPlan.useGpu = false;
 
         MoviePlan unlitPlan = gpuPlan;
-        unlitPlan.lighting.enabled = false;
+        unlitPlan.palette.lighting.enabled = false;
 
         const auto gpuWhole = RenderMovieFrame(gpuPlan, frame, cancel, {}, gpuPlan.height, &gpu);
         const auto gpuBanded = RenderMovieFrame(gpuPlan, frame, cancel, {}, 7, &gpu);
@@ -1546,7 +1546,7 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.seconds = 1;
         p.motionSmoothing = true;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::Inferno);
+        p.palette.theme = ColorTheme(PresetTheme::Inferno);
         p.start.SetCenter(
             BigFloat("-0.743643887037158704752191506114774"),
             BigFloat("0.131825904205311970493132056385139"));
@@ -1555,10 +1555,10 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.start.zoom = 50.0;
         p.endZoom = 5e5;
         p.start.maxIterations = 600;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 135.0f;
-        p.lighting.elevationDeg = 40.0f;
-        p.lighting.strength = 1.4f;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 135.0f;
+        p.palette.lighting.elevationDeg = 40.0f;
+        p.palette.lighting.strength = 1.4f;
         verifyLitMovie(p, 12.0);
     }
 
@@ -1571,7 +1571,7 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.seconds = 1;
         p.motionSmoothing = false;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::TwilightOcean);
+        p.palette.theme = ColorTheme(PresetTheme::TwilightOcean);
         p.start.fractalType = FractalType::Newton;
         p.start.SetCenter(0.0, 0.0);
         p.targetX = BigFloat(0.0);
@@ -1579,10 +1579,10 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.start.zoom = 1.0;
         p.endZoom = 6.0;
         p.start.maxIterations = 256;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 225.0f;
-        p.lighting.elevationDeg = 35.0f;
-        p.lighting.strength = 1.2f;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 225.0f;
+        p.palette.lighting.elevationDeg = 35.0f;
+        p.palette.lighting.strength = 1.2f;
         verifyLitMovie(p, 8.0);
     }
 
@@ -1603,10 +1603,10 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.targetX = p.start.hpCenterX;
         p.targetY = p.start.hpCenterY;
         p.endZoom = 32.0;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 135.0f;
-        p.lighting.elevationDeg = 45.0f;
-        p.lighting.strength = 1.3f;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 135.0f;
+        p.palette.lighting.elevationDeg = 45.0f;
+        p.palette.lighting.strength = 1.3f;
 
         const auto pyramid = PlanZoomKeyframes(p);
         ASSERT_TRUE(pyramid.enabled);
@@ -1658,18 +1658,18 @@ TEST_CASE(Gpu, PaletteFlowMatchesCpuAndStaticPhase)
     p.seconds = 2;
     p.motionSmoothing = false;
     p.useGpu = true;
-    p.theme = ColorTheme(PresetTheme::Psychedelic);
+    p.palette.theme = ColorTheme(PresetTheme::Psychedelic);
     p.start.SetCenter(-0.75, 0.12);
     p.targetX = p.start.hpCenterX;
     p.targetY = p.start.hpCenterY;
     p.start.zoom = 2.5;
     p.endZoom = 2.5;
     p.start.maxIterations = 256;
-    p.phase = 0.15f;
+    p.palette.phaseOffset = 0.15f;
     p.cycleSpeed = 0.5f;
 
     MoviePlan staticAt12 = p;
-    staticAt12.phase = p.PhaseAt(12.0);
+    staticAt12.palette.phaseOffset = p.PhaseAt(12.0);
     staticAt12.cycleSpeed = 0.0f;
 
     MoviePlan cpuPlan = p;
@@ -1700,7 +1700,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         MoviePlan cpuPlan = plan;
         cpuPlan.useGpu = false;
         MoviePlan stdPlan = gpuPlan;
-        stdPlan.histogramEqualize = false;
+        stdPlan.palette.histogramEqualize = false;
 
         // Histogram equalization disables the pre-colored keyframe zoom pyramid.
         ASSERT_FALSE(PlanZoomKeyframes(gpuPlan).enabled);
@@ -1736,7 +1736,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.seconds = 4;
         p.motionSmoothing = false;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::Inferno);
+        p.palette.theme = ColorTheme(PresetTheme::Inferno);
         p.start.SetCenter(
             BigFloat("-0.743643887037158704752191506114774"),
             BigFloat("0.131825904205311970493132056385139"));
@@ -1745,11 +1745,11 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.start.zoom = 50.0;
         p.endZoom = 5e5;
         p.start.maxIterations = 600;
-        p.histogramEqualize = true;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 135.0f;
-        p.lighting.elevationDeg = 40.0f;
-        p.lighting.strength = 1.2f;
+        p.palette.histogramEqualize = true;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 135.0f;
+        p.palette.lighting.elevationDeg = 40.0f;
+        p.palette.lighting.strength = 1.2f;
         verifyHistMovie(p, 10.0);
     }
 
@@ -1762,7 +1762,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.seconds = 4;
         p.motionSmoothing = false;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::TwilightOcean);
+        p.palette.theme = ColorTheme(PresetTheme::TwilightOcean);
         p.start.fractalType = FractalType::Newton;
         p.start.SetCenter(0.0, 0.0);
         p.targetX = BigFloat(0.0);
@@ -1770,7 +1770,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.start.zoom = 1.0;
         p.endZoom = 16.0;
         p.start.maxIterations = 256;
-        p.histogramEqualize = true;
+        p.palette.histogramEqualize = true;
         verifyHistMovie(p, 8.0);
     }
 }
@@ -1803,7 +1803,7 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
             gpuPlan.seconds = 1;
             gpuPlan.motionSmoothing = false;
             gpuPlan.useGpu = true;
-            gpuPlan.theme = ColorTheme(PresetTheme::Inferno);
+            gpuPlan.palette.theme = ColorTheme(PresetTheme::Inferno);
             gpuPlan.start = cfg;
             gpuPlan.targetX = cfg.hpCenterX;
             gpuPlan.targetY = cfg.hpCenterY;
@@ -1908,11 +1908,18 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
 
         const size_t total = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
         std::vector<uint32_t> cpuPixels(total);
+        PaletteSettings cpuPal{};
+        cpuPal.theme = theme;
+        cpuPal.frequency = 1.1f;
+        cpuPal.phaseOffset = 0.2f;
+        cpuPal.invert = false;
+        cpuPal.interiorColor = 0xFF000000;
+        cpuPal.lighting = lighting ? withLight : noLight;
+        cpuPal.histogramEqualize = histogram;
         theme.Recolor(
             cpuIters, cpuPixels.data(), total,
-            1.1f, 0.2f, false, 0xFF000000,
-            cfg.fractalType, cfg.width, &cpuSubs,
-            true, lighting ? &withLight : &noLight, histogram);
+            cpuPal,
+            RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, true });
 
         std::vector<uint32_t> gpuPixels;
         std::vector<float> gpuIters;
@@ -2063,11 +2070,13 @@ TEST_CASE(Gpu, NewtonBitPackedBasinPrecisionAndLightingParityAcrossAllRoots)
 
     const size_t total = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
     std::vector<uint32_t> cpuPixels(total);
+    PaletteSettings newtonPal{};
+    newtonPal.theme = theme;
+    newtonPal.lighting = light;
     theme.Recolor(
         cpuIters, cpuPixels.data(), total,
-        1.0f, 0.0f, false, 0xFF000000u,
-        FractalType::Newton, cfg.width, &cpuSubs,
-        true, &light, false);
+        newtonPal,
+        RecolorContext{ FractalType::Newton, cfg.width, &cpuSubs, true });
 
     std::vector<uint32_t> gpuPixels;
     double elapsedMs = 0.0;
@@ -2130,10 +2139,13 @@ TEST_CASE(Gpu, InteractiveFilterPaletteAndClampedLightingSafety)
     // High palette frequency makes band-limited deltaU filtering clearly visible;
     // interactive GPU must match CPU filterPalette=true closely.
     std::vector<uint32_t> cpuFiltered(total), cpuUnfiltered(total);
-    theme.Recolor(cpuIters, cpuFiltered.data(), total, 12.0f, 0.0f, false, 0xFF000000u,
-        FractalType::Mandelbrot, cfg.width, &cpuSubs, true, nullptr, false);
-    theme.Recolor(cpuIters, cpuUnfiltered.data(), total, 12.0f, 0.0f, false, 0xFF000000u,
-        FractalType::Mandelbrot, cfg.width, &cpuSubs, false, nullptr, false);
+    PaletteSettings highFreqPal{};
+    highFreqPal.theme = theme;
+    highFreqPal.frequency = 12.0f;
+    theme.Recolor(cpuIters, cpuFiltered.data(), total, highFreqPal,
+        RecolorContext{ FractalType::Mandelbrot, cfg.width, &cpuSubs, true });
+    theme.Recolor(cpuIters, cpuUnfiltered.data(), total, highFreqPal,
+        RecolorContext{ FractalType::Mandelbrot, cfg.width, &cpuSubs, false });
 
     std::vector<uint32_t> gpuPixels;
     double elapsedMs = 0.0;
@@ -2331,7 +2343,7 @@ TEST_CASE(Gpu, CanSupportConfigMatrixCoversAllBranches)
     }
     {
         auto c = baseCfg();
-        c.centerX = std::numeric_limits<double>::quiet_NaN();
+        c.hpCenterX = BigFloat::FromMantExp(1.0, 2000); // CenterX() overflows to +inf
         ASSERT_FALSE(gpu.CanUseGpu(c));
     }
 

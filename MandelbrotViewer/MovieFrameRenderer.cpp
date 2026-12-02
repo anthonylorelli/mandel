@@ -312,8 +312,9 @@ namespace Mandelbrot
                 uint32_t* outBand = dstPixels + static_cast<size_t>(globalRow) * static_cast<size_t>(kfW);
                 gpuOk = engine.RenderGpuMovieBand(
                     band, topHalo, rows, globalRow,
-                    plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
-                    outBand, &cancel, keyframeOversampled, bandSkipPtr, &plan.lighting);
+                    plan.palette.theme, plan.palette.frequency, plan.palette.phaseOffset,
+                    plan.palette.invert, plan.palette.interiorColor,
+                    outBand, &cancel, keyframeOversampled, bandSkipPtr, &plan.palette.lighting);
                 if (cancel.load(std::memory_order_relaxed)) return false;
 
                 if (gpuOk)
@@ -445,8 +446,9 @@ namespace Mandelbrot
 
                         gpuOk = engine.RenderGpuMovieBand(
                             band, topHalo, rows, localRow,
-                            plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
-                            outBand, &cancel, keyframeOversampled, nullptr, &plan.lighting);
+                            plan.palette.theme, plan.palette.frequency, plan.palette.phaseOffset,
+                            plan.palette.invert, plan.palette.interiorColor,
+                            outBand, &cancel, keyframeOversampled, nullptr, &plan.palette.lighting);
                         if (cancel.load(std::memory_order_relaxed)) return false;
 
                         if (gpuOk)
@@ -497,6 +499,8 @@ namespace Mandelbrot
             {
                 engine.SetExecutionMode(ExecutionMode::Automatic);
             }
+            PaletteSettings keyframePalette = plan.palette;
+            keyframePalette.histogramEqualize = false;
             std::vector<float> iterations;
             std::vector<SubpixelSamples> subpixels;
             std::vector<uint32_t> painted;
@@ -519,8 +523,9 @@ namespace Mandelbrot
                 engine.Compute(band, iterations, &cancel, &subpixels);
                 if (cancel.load(std::memory_order_relaxed)) return false;
 
-                plan.theme.Recolor(iterations, painted.data(), bandCount, plan.frequency, plan.phase,
-                    plan.invert, plan.interior, band.fractalType, band.width, &subpixels, false, &plan.lighting);
+                keyframePalette.theme.Recolor(
+                    iterations, painted.data(), bandCount, keyframePalette,
+                    RecolorContext{ band.fractalType, band.width, &subpixels, false });
 
                 const uint32_t* visBase = painted.data() + static_cast<size_t>(topHalo) * static_cast<size_t>(subW);
                 if (fullWidthDirect)
@@ -576,7 +581,7 @@ namespace Mandelbrot
 
         HistogramCdf frameHist{};
         const HistogramCdf* histPtr = nullptr;
-        if (plan.histogramEqualize)
+        if (plan.palette.histogramEqualize)
         {
             engine.PrepareDeepReference(camera, &cancel);
             if (cancel.load(std::memory_order_relaxed)) return {};
@@ -628,8 +633,9 @@ namespace Mandelbrot
                     uint32_t* outBand = bandTargetBase + static_cast<size_t>(row) * plan.width;
                     gpuOk = engine.RenderGpuMovieBand(
                         band, topHalo, rows, row,
-                        plan.theme, plan.frequency, framePhase, plan.invert, plan.interior,
-                        outBand, &cancel, false, nullptr, &plan.lighting, histPtr);
+                        plan.palette.theme, plan.palette.frequency, framePhase,
+                        plan.palette.invert, plan.palette.interiorColor,
+                        outBand, &cancel, false, nullptr, &plan.palette.lighting, histPtr);
                     if (cancel.load(std::memory_order_relaxed)) return {};
 
                     if (gpuOk && progress)
@@ -669,6 +675,9 @@ namespace Mandelbrot
         engine.PrepareDeepReference(camera, &cancel);
         if (cancel.load(std::memory_order_relaxed)) return {};
 
+        PaletteSettings framePalette = plan.palette;
+        framePalette.phaseOffset = framePhase;
+
         for (int row = 0; row < plan.height; row += bandRows)
         {
             if (cancel.load(std::memory_order_relaxed)) return {};
@@ -690,9 +699,9 @@ namespace Mandelbrot
             if (cancel.load(std::memory_order_relaxed)) return {};
             // Halo rows provide complete 3x3 neighborhoods across band boundaries, making
             // adaptive subpixel refinement and colors independent of render bands.
-            plan.theme.Recolor(iterations, painted.data(), bandCount, plan.frequency, framePhase,
-                plan.invert, plan.interior, band.fractalType, band.width, &subpixels, false, &plan.lighting,
-                plan.histogramEqualize, histPtr);
+            framePalette.theme.Recolor(
+                iterations, painted.data(), bandCount, framePalette,
+                RecolorContext{ band.fractalType, band.width, &subpixels, false, histPtr });
             const uint32_t* bandPixels = painted.data() + static_cast<size_t>(topHalo) * plan.width;
             uint32_t* outBand = cpuTargetBase + static_cast<size_t>(row) * plan.width;
             std::memcpy(outBand, bandPixels, count * sizeof(uint32_t));

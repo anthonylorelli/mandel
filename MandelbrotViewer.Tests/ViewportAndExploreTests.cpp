@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "MandelbrotEngine.h"
+#include "ViewportTransform.h"
+#include <limits>
 
 using namespace Mandelbrot;
 
@@ -112,8 +114,7 @@ TEST_CASE(MandelbrotEngine, Bookmarks_NoBlankScreens)
             config.fractalType = type;
             config.width = w;
             config.height = h;
-            config.centerX = bm.centerX;
-            config.centerY = bm.centerY;
+            config.SetCenter(bm.centerX, bm.centerY);
             config.zoom = bm.zoom;
             config.maxIterations = bm.maxIterations;
             config.smooth = true;
@@ -432,4 +433,113 @@ TEST_CASE(MandelbrotEngine, ScreenToComplexAndComplexToScreen_ZeroDimensionsAreS
     ASSERT_TRUE(std::isfinite(px));
     ASSERT_TRUE(std::isfinite(py));
 }
+
+TEST_CASE(ViewportTransform, PixelCenterAndCanvasPointRoundTripsAndRenderZoomFloor)
+{
+    ASSERT_EQ(kMinRenderZoom, ClampRenderZoom(std::numeric_limits<double>::quiet_NaN()));
+    ASSERT_EQ(kMinRenderZoom, ClampRenderZoom(-5.0));
+    ASSERT_EQ(kMinRenderZoom, ClampRenderZoom(0.0));
+    ASSERT_EQ(0.12, ClampRenderZoom(0.12)); // Unclipped below user MinZoom (0.15)
+    ASSERT_EQ(MaxZoom, ClampRenderZoom(MaxZoom * 10.0));
+
+    MandelbrotConfig cfg;
+    cfg.width = 800;
+    cfg.height = 600;
+    cfg.zoom = 0.12;
+    cfg.SetCenter(-0.5, 0.25);
+
+    const auto vt = ViewportTransform::FromRenderConfig(cfg);
+    ASSERT_TRUE(vt.IsValid());
+    ASSERT_NEAR(0.12, vt.zoom, 1e-15);
+    ASSERT_NEAR(3.0 / 0.12, vt.spanX, 1e-12);
+    ASSERT_NEAR(vt.spanX / 800.0, vt.step, 1e-15);
+    ASSERT_NEAR(vt.step * 600.0, vt.spanY, 1e-12);
+
+    // Center pixel index ((w - 1) * 0.5, (h - 1) * 0.5) maps to zero offset.
+    double dx = 1.0, dy = 1.0;
+    vt.PixelCenterToOffset((cfg.width - 1) * 0.5, (cfg.height - 1) * 0.5, dx, dy);
+    ASSERT_NEAR(0.0, dx, 1e-15);
+    ASSERT_NEAR(0.0, dy, 1e-15);
+
+    // Center canvas point (w * 0.5, h * 0.5) maps to zero offset.
+    vt.CanvasPointToOffset(cfg.width * 0.5, cfg.height * 0.5, dx, dy);
+    ASSERT_NEAR(0.0, dx, 1e-15);
+    ASSERT_NEAR(0.0, dy, 1e-15);
+
+    // PixelCenter(px, py) equals CanvasPoint(px + 0.5, py + 0.5) and both round-trip cleanly.
+    for (double px : { 0.0, 17.25, 399.5, 799.0 })
+    {
+        for (double py : { 0.0, 123.75, 299.5, 599.0 })
+        {
+            double pcDx = 0.0, pcDy = 0.0;
+            double cpDx = 0.0, cpDy = 0.0;
+            vt.PixelCenterToOffset(px, py, pcDx, pcDy);
+            vt.CanvasPointToOffset(px + 0.5, py + 0.5, cpDx, cpDy);
+            ASSERT_NEAR(pcDx, cpDx, 1e-12);
+            ASSERT_NEAR(pcDy, cpDy, 1e-12);
+
+            double outPx = 0.0, outPy = 0.0;
+            vt.OffsetToPixelCenter(pcDx, pcDy, outPx, outPy);
+            ASSERT_NEAR(px, outPx, 1e-9);
+            ASSERT_NEAR(py, outPy, 1e-9);
+
+            double outX = 0.0, outY = 0.0;
+            vt.OffsetToCanvasPoint(cpDx, cpDy, outX, outY);
+            ASSERT_NEAR(px + 0.5, outX, 1e-9);
+            ASSERT_NEAR(py + 0.5, outY, 1e-9);
+        }
+    }
+}
+
+TEST_CASE(MandelbrotEngine, AutoExplore_PickInterestingTargetSupportsJuliaSet)
+{
+    MandelbrotEngine engine;
+    for (FractalType type : { FractalType::Mandelbrot, FractalType::BurningShip })
+    {
+        MandelbrotConfig cfg;
+        cfg.fractalType = type;
+        cfg.juliaSet = true;
+        cfg.juliaX = BigFloat(type == FractalType::BurningShip ? -0.45 : -0.7436438870371587);
+        cfg.juliaY = BigFloat(type == FractalType::BurningShip ? 0.5 : 0.1318259042053119);
+        cfg.width = 64;
+        cfg.height = 48;
+        cfg.SetCenter(0.0, 0.0);
+        cfg.zoom = 0.75;
+        cfg.maxIterations = 300;
+        cfg.smooth = true;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+
+        BigFloat tx, ty;
+        ASSERT_TRUE(MandelbrotEngine::PickInterestingTarget(cfg, iters, tx, ty, 777));
+        ASSERT_FALSE(MandelbrotEngine::ShouldRetargetZoom(cfg, iters, tx, ty));
+
+        // Zoom toward the selected Julia boundary target and confirm rich structure remains visible.
+        MandelbrotConfig zoomed = cfg;
+        for (int step = 0; step < 12; ++step)
+        {
+            ASSERT_TRUE(MandelbrotEngine::StepZoomAnimation(zoomed, tx, ty, 1.2, 0.6));
+        }
+        engine.Compute(zoomed, iters);
+        int interior = 0;
+        float minExt = 1e30f;
+        float maxExt = -1e30f;
+        for (float v : iters)
+        {
+            if (v < 0.0f) ++interior;
+            else
+            {
+                minExt = std::min(minExt, v);
+                maxExt = std::max(maxExt, v);
+            }
+        }
+        ASSERT_LT(interior, static_cast<int>(iters.size() * 95 / 100));
+        if (interior == 0)
+        {
+            ASSERT_GT(maxExt - minExt, 1.0f);
+        }
+    }
+}
+
 

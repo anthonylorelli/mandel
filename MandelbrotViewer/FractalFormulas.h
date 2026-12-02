@@ -1,5 +1,6 @@
 #pragma once
 #include "FractalConfig.h"
+#include "PaletteSettings.h"
 #include <algorithm>
 #include <cmath>
 
@@ -68,45 +69,45 @@ namespace Mandelbrot::detail
         double cy,
         double invLn2) noexcept
     {
+        (void)invLn2;
         double zr2 = zr * zr;
         double zi2 = zi * zi;
         int smoothIter = iter;
-        const double maxExtraMod2 = (type == FractalType::CubicMultibrot) ? 1e60 : 1e100;
+        const auto& desc = GetFractalDescriptor(type);
+        const double maxExtraMod2 = (desc.degree >= 3.0) ? 1e60 : 1e100;
 
         for (int extra = 0; extra < 3 && (zr2 + zi2) < maxExtraMod2; ++extra)
         {
-            if (type == FractalType::Mandelbrot)
+            switch (type)
             {
+            case FractalType::Mandelbrot:
                 zi = 2.0 * zr * zi + cy;
                 zr = zr2 - zi2 + cx;
-            }
-            else if (type == FractalType::BurningShip)
-            {
+                break;
+            case FractalType::BurningShip:
                 zi = -2.0 * std::abs(zr * zi) + cy;
                 zr = zr2 - zi2 + cx;
-            }
-            else if (type == FractalType::Tricorn)
-            {
+                break;
+            case FractalType::Tricorn:
                 zi = -2.0 * zr * zi + cy;
                 zr = zr2 - zi2 + cx;
-            }
-            else if (type == FractalType::Celtic)
-            {
+                break;
+            case FractalType::Celtic:
                 zi = 2.0 * zr * zi + cy;
                 zr = std::abs(zr2 - zi2) + cx;
-            }
-            else if (type == FractalType::Buffalo)
-            {
+                break;
+            case FractalType::Buffalo:
                 zi = -2.0 * std::abs(zr * zi) + cy;
                 zr = std::abs(zr2 - zi2) + cx;
-            }
-            else if (type == FractalType::CubicMultibrot)
+                break;
+            case FractalType::CubicMultibrot:
             {
                 const double nextZr = zr * (zr2 - 3.0 * zi2) + cx;
                 zi = zi * (3.0 * zr2 - zi2) + cy;
                 zr = nextZr;
+                break;
             }
-            else // FractalType::Phoenix
+            case FractalType::Phoenix:
             {
                 const double nextZr = zr2 - zi2 + 0.5667 - 0.5 * prevZr;
                 const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
@@ -114,14 +115,17 @@ namespace Mandelbrot::detail
                 prevZi = zi;
                 zr = nextZr;
                 zi = nextZi;
+                break;
+            }
+            case FractalType::Newton:
+                break;
             }
             zr2 = zr * zr;
             zi2 = zi * zi;
             smoothIter++;
         }
 
-        constexpr double invLn3 = 0.91023922662683739361; // 1.0 / ln(3)
-        const double invLnDegree = (type == FractalType::CubicMultibrot) ? invLn3 : invLn2;
+        const double invLnDegree = desc.invLnDegree;
         const double mod2 = zr2 + zi2;
         if (!std::isfinite(mod2)) return static_cast<float>(iter);
         if (mod2 <= 1.0) return 0.0f;
@@ -146,14 +150,17 @@ namespace Mandelbrot::detail
     {
         const double sx = rx + zx;
         const double sy = ry + zy;
-        if (type == FractalType::Mandelbrot)
+        switch (type)
+        {
+        case FractalType::Mandelbrot:
         {
             const double nextDx = sx * dx - sy * dy + dcx;
             const double nextDy = sx * dy + sy * dx + dcy;
             dx = nextDx;
             dy = nextDy;
+            break;
         }
-        else if (type == FractalType::BurningShip)
+        case FractalType::BurningShip:
         {
             const double daX = DiffAbs(rx, dx);
             const double daY = DiffAbs(ry, dy);
@@ -161,22 +168,25 @@ namespace Mandelbrot::detail
             const double nextDy = -2.0 * (std::abs(rx) * daY + std::abs(ry) * daX + daX * daY) + dcy;
             dx = nextDx;
             dy = nextDy;
+            break;
         }
-        else if (type == FractalType::Tricorn)
+        case FractalType::Tricorn:
         {
             const double nextDx = sx * dx - sy * dy + dcx;
             const double nextDy = -(sx * dy + sy * dx) + dcy;
             dx = nextDx;
             dy = nextDy;
+            break;
         }
-        else if (type == FractalType::Celtic)
+        case FractalType::Celtic:
         {
             const double nextDx = DiffAbs(rx * rx - ry * ry, sx * dx - sy * dy) + dcx;
             const double nextDy = sx * dy + sy * dx + dcy;
             dx = nextDx;
             dy = nextDy;
+            break;
         }
-        else if (type == FractalType::Buffalo)
+        case FractalType::Buffalo:
         {
             const double daX = DiffAbs(rx, dx);
             const double daY = DiffAbs(ry, dy);
@@ -184,8 +194,9 @@ namespace Mandelbrot::detail
             const double nextDy = -2.0 * (std::abs(rx) * daY + std::abs(ry) * daX + daX * daY) + dcy;
             dx = nextDx;
             dy = nextDy;
+            break;
         }
-        else if (type == FractalType::CubicMultibrot)
+        case FractalType::CubicMultibrot:
         {
             const double pxTerm = (rx * rx - ry * ry) + (rx * zx - ry * zy) + (zx * zx - zy * zy);
             const double pyTerm = 2.0 * rx * ry + (rx * zy + ry * zx) + 2.0 * zx * zy;
@@ -193,8 +204,9 @@ namespace Mandelbrot::detail
             const double nextDy = pxTerm * dy + pyTerm * dx + dcy;
             dx = nextDx;
             dy = nextDy;
+            break;
         }
-        else // FractalType::Phoenix
+        case FractalType::Phoenix:
         {
             const double nextDx = sx * dx - sy * dy - 0.5 * prevDx;
             const double nextDy = sx * dy + sy * dx - 0.5 * prevDy;
@@ -202,17 +214,23 @@ namespace Mandelbrot::detail
             prevDy = dy;
             dx = nextDx;
             dy = nextDy;
+            break;
+        }
+        case FractalType::Newton:
+            break;
         }
     }
 
     inline constexpr double kStripeBailoutRadius2 = 1e6; // R = 1000 for seamless Harkonen stripe blending
 
     // Encodes a smooth palette phase s >= 0 (before frequency/phaseOffset) into the
-    // iteration buffer domain by inverting ColorTheme::MapIterationToPhase(v, 1.0f) = 1.6 * log(1 + 0.1 * v).
+    // iteration buffer domain by inverting ColorTheme::MapIterationToPhase(v, 1.0f)
+    // = kPhaseLogScale * log(1 + kPhaseInvKnee * v).
     inline float EncodeTrapPotential(double smoothPhase) noexcept
     {
         const double clamped = std::clamp(smoothPhase, 0.0, 12.0);
-        return static_cast<float>(10.0 * (std::exp(clamped * 0.625) - 1.0));
+        return static_cast<float>(static_cast<double>(kPhaseKnee) *
+            (std::exp(clamped * static_cast<double>(kPhaseInvLogScale)) - 1.0));
     }
 
     struct OrbitColorAccumulator
@@ -264,16 +282,14 @@ namespace Mandelbrot::detail
                     const double logR = 0.5 * std::log(bailout2);
                     if (logZn > 0.0 && logR > 0.0)
                     {
-                        constexpr double invLn2 = 1.44269504088896340736;
-                        constexpr double invLn3 = 0.91023922662683739361;
-                        const double invLnDeg = (type == FractalType::CubicMultibrot) ? invLn3 : invLn2;
+                        const double invLnDeg = GetFractalDescriptor(type).invLnDegree;
                         t = std::clamp(1.0 - std::log(logZn / logR) * invLnDeg, 0.0, 1.0);
                         const double prevAvg = prevStripeSum / static_cast<double>(stripeCount - 1);
                         avg = prevAvg * (1.0 - t) + curAvg * t;
                     }
                 }
                 const double contIter = std::max(0.0, static_cast<double>(iter - 1) + t);
-                const double smoothPhase = avg * 2.4 + 0.18 * std::log(1.0 + 0.1 * contIter);
+                const double smoothPhase = avg * 2.4 + 0.18 * std::log(1.0 + static_cast<double>(kPhaseInvKnee) * contIter);
                 return EncodeTrapPotential(smoothPhase);
             }
 
@@ -294,7 +310,8 @@ namespace Mandelbrot::detail
         bool smooth,
         ColoringMode coloringMode = ColoringMode::EscapeTime) noexcept
     {
-        const bool useOrbitColor = (coloringMode != ColoringMode::EscapeTime && type != FractalType::Newton);
+        const auto& desc = GetFractalDescriptor(type);
+        const bool useOrbitColor = (coloringMode != ColoringMode::EscapeTime && desc.supportsOrbitColoring);
         const double bailoutRadius2 = (useOrbitColor && coloringMode == ColoringMode::StripeAverage)
             ? kStripeBailoutRadius2
             : 16.0; // R=4, R^2=16 for smooth coloring
@@ -306,7 +323,7 @@ namespace Mandelbrot::detail
             return -1.0f; // Inside set
         }
 
-        if (type == FractalType::Newton)
+        if (desc.isNewtonBasin)
         {
             double zr = cx;
             double zi = cy;

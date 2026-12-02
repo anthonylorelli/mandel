@@ -448,12 +448,13 @@ namespace Mandelbrot
             return false;
         }
 
+        const auto& desc = GetFractalDescriptor(config.fractalType);
+
         if (config.juliaSet)
         {
             if (config.zoom >= GpuPerturbationThreshold) return false;
-            if (!std::isfinite(config.centerX) || !std::isfinite(config.centerY)) return false;
-            if (config.fractalType != FractalType::Mandelbrot && config.fractalType != FractalType::BurningShip)
-                return false;
+            if (!std::isfinite(config.CenterX()) || !std::isfinite(config.CenterY())) return false;
+            if (!desc.supportsJulia) return false;
             const double jx = config.juliaX.ToDouble();
             const double jy = config.juliaY.ToDouble();
             if (!std::isfinite(jx) || !std::isfinite(jy)) return false;
@@ -463,8 +464,10 @@ namespace Mandelbrot
 
         if (config.zoom < GpuPerturbationThreshold)
         {
-            return std::isfinite(config.centerX) && std::isfinite(config.centerY);
+            return std::isfinite(config.CenterX()) && std::isfinite(config.CenterY());
         }
+
+        if (!desc.supportsGpuPerturb) return false;
 
         switch (config.fractalType)
         {
@@ -481,9 +484,9 @@ namespace Mandelbrot
         case FractalType::CubicMultibrot:
         case FractalType::Phoenix:
         case FractalType::Newton:
-        default:
             return false;
         }
+        return false;
     }
 
     bool GpuFractalSolver::Impl::EnsureBufferImpl(

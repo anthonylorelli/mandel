@@ -42,9 +42,13 @@ namespace winrt::MandelbrotViewer::implementation
         {
             Mandelbrot::MoviePlan plan;
             plan.start = PresentationCamera();
-            plan.theme = m_theme; plan.frequency = m_frequency; plan.phase = m_phaseOffset;
-            plan.invert = m_invertColors; plan.interior = m_interiorColor; plan.lighting = m_lighting;
-            plan.histogramEqualize = m_histogramEqualize;
+            plan.palette.theme = m_theme;
+            plan.palette.frequency = m_frequency;
+            plan.palette.phaseOffset = m_phaseOffset;
+            plan.palette.invert = m_invertColors;
+            plan.palette.interiorColor = m_interiorColor;
+            plan.palette.lighting = m_lighting;
+            plan.palette.histogramEqualize = m_histogramEqualize;
             const auto targetXText = TargetXTextBox().Text(), targetYText = TargetYTextBox().Text();
             const auto exactX = m_zoomTargetX, exactY = m_zoomTargetY;
             const bool exactXText = targetXText == m_targetXText, exactYText = targetYText == m_targetYText;

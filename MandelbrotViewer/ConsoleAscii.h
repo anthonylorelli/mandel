@@ -1,6 +1,5 @@
 #pragma once
-#include "ColorTheme.h"
-#include "FractalConfig.h"
+#include "PaletteSettings.h"
 #include "MandelbrotEngine.h"
 #include <atomic>
 #include <cstdint>
@@ -70,13 +69,7 @@ namespace Mandelbrot
     struct ConsoleAsciiOptions
     {
         FractalConfig start;
-        ColorTheme theme{ PresetTheme::ElectricBlue };
-        float frequency{ 1.0f };
-        float phase{ 0.0f };
-        bool invert{ false };
-        uint32_t interior{ 0xFF000000u };
-        DirectionalLightingParams lighting{};
-        bool histogramEqualize{ false };
+        PaletteSettings palette{};
 
         // Terminal grid dimensions (0 = auto-detect from console window, fallback to defaults)
         int cols{ 0 };

@@ -3,6 +3,7 @@
 #include "JuliaSolver.h"
 #include "MandelbrotBla.h"
 #include "RenderPass.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -677,8 +678,9 @@ namespace Mandelbrot
             outIterations.resize(totalPixels);
         }
 
+        const auto& desc = GetFractalDescriptor(type);
         const double aspect = static_cast<double>(height) / static_cast<double>(width);
-        const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
+        const double clampedZoom = ClampRenderZoom(config.zoom);
         const double spanX = 3.0 / clampedZoom;
         const double spanY = spanX * aspect;
         const double stepX = spanX / static_cast<double>(width);
@@ -692,10 +694,10 @@ namespace Mandelbrot
 
         // Adaptive precision limb count: only multiply the limbs required for the current zoom depth
         // plus ~96 guard bits (3 limbs), rounded up to even limb counts and clamped to [4, BigFloat::N].
-        const int rawLimbs = static_cast<int>(std::ceil((std::log2(clampedZoom) + 96.0) / 32.0));
+        const int rawLimbs = static_cast<int>(std::ceil((std::log2(std::max(1.0, clampedZoom)) + 96.0) / 32.0));
         const int activeLimbs = std::clamp((rawLimbs + 1) & ~1, 4, BigFloat::N);
 
-        if (type == FractalType::Newton)
+        if (desc.isNewtonBasin)
         {
             return ComputeNewtonDeepZoom(
                 config, centerX, centerY, activeLimbs,
@@ -742,7 +744,7 @@ namespace Mandelbrot
             double escapedPrevZy = 0.0;
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
 
-            if (useDeepExpCpu && type != FractalType::Phoenix)
+            if (useDeepExpCpu && !desc.hasDualMemory)
             {
                 const CpuComplexExp dc = MakeComplexExp(
                     (static_cast<double>(px) - refPosX) * stepXMant,
@@ -778,58 +780,73 @@ namespace Mandelbrot
                         refZ = {};
                     }
 
-                    if (type == FractalType::Mandelbrot)
+                    switch (type)
                     {
+                    case FractalType::Mandelbrot:
                         d = AddExp(MulExp(AddExp(refZ, z), d), dc);
-                    }
-                    else if (type == FractalType::Tricorn)
+                        break;
+                    case FractalType::Tricorn:
                     {
                         CpuComplexExp prod = MulExp(AddExp(refZ, z), d);
                         prod.my = -prod.my;
                         d = AddExp(prod, dc);
+                        break;
                     }
-                    else if (type == FractalType::CubicMultibrot)
+                    case FractalType::CubicMultibrot:
                     {
                         const CpuComplexExp quad = AddExp(MulExp(refZ, refZ), AddExp(MulExp(refZ, z), MulExp(z, z)));
                         d = AddExp(MulExp(d, quad), dc);
+                        break;
                     }
-                    else
+                    case FractalType::BurningShip:
                     {
                         const CpuComplexExp sumZ = AddExp(refZ, z);
                         const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
                         const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
                         const int prodE = sumZ.e + d.e;
-                        if (type == FractalType::BurningShip)
-                        {
-                            double dyM = 0.0;
-                            int dyE = 0;
-                            DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
-                            d = AddExp(CombineRealExp(prodX, prodE, -dyM, dyE), dc);
-                        }
-                        else if (type == FractalType::Celtic)
-                        {
-                            double dxM = 0.0;
-                            int dxE = 0;
-                            DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
-                            d = AddExp(CombineRealExp(dxM, dxE, prodY, prodE), dc);
-                        }
-                        else // FractalType::Buffalo
-                        {
-                            double dxM = 0.0;
-                            double dyM = 0.0;
-                            int dxE = 0;
-                            int dyE = 0;
-                            DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
-                            DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
-                            d = AddExp(CombineRealExp(dxM, dxE, -dyM, dyE), dc);
-                        }
+                        double dyM = 0.0;
+                        int dyE = 0;
+                        DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
+                        d = AddExp(CombineRealExp(prodX, prodE, -dyM, dyE), dc);
+                        break;
+                    }
+                    case FractalType::Celtic:
+                    {
+                        const CpuComplexExp sumZ = AddExp(refZ, z);
+                        const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
+                        const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
+                        const int prodE = sumZ.e + d.e;
+                        double dxM = 0.0;
+                        int dxE = 0;
+                        DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
+                        d = AddExp(CombineRealExp(dxM, dxE, prodY, prodE), dc);
+                        break;
+                    }
+                    case FractalType::Buffalo:
+                    {
+                        const CpuComplexExp sumZ = AddExp(refZ, z);
+                        const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
+                        const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
+                        const int prodE = sumZ.e + d.e;
+                        double dxM = 0.0;
+                        double dyM = 0.0;
+                        int dxE = 0;
+                        int dyE = 0;
+                        DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
+                        DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
+                        d = AddExp(CombineRealExp(dxM, dxE, -dyM, dyE), dc);
+                        break;
+                    }
+                    case FractalType::Phoenix:
+                    case FractalType::Newton:
+                        break;
                     }
 
                     ++m;
                     ++iter;
                 }
             }
-            else if (type == FractalType::Mandelbrot && !useOrbitColor)
+            else if (desc.supportsBla && !useOrbitColor)
             {
                 auto result = bla.Enabled()
                     ? detail::EvalMandelbrotPerturbation<true>(orbitPtr, refLen, maxIter, dcx, dcy, bla)
@@ -840,7 +857,7 @@ namespace Mandelbrot
                 escapedZx = result.x;
                 escapedZy = result.y;
             }
-            else if (type == FractalType::Phoenix)
+            else if (desc.hasDualMemory)
             {
                 bool inPerturbation = true;
                 double zr = 0.0;

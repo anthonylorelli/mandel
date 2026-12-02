@@ -1,8 +1,11 @@
 #include "AutoExplore.h"
 #include "FractalFormulas.h"
+#include "PaletteSettings.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <random>
 
 namespace Mandelbrot
@@ -25,14 +28,14 @@ namespace Mandelbrot
 
         inline void DecodeIterationValue(float v, FractalType type, int& outBasin, float& outSteps) noexcept
         {
-            if (v < 0.0f || std::isnan(v))
+            if (v < 0.0f || !std::isfinite(v))
             {
                 outBasin = -1;
                 outSteps = 0.0f;
                 return;
             }
 
-            if (type == FractalType::Newton)
+            if (GetFractalDescriptor(type).isNewtonBasin)
             {
                 DecodeNewtonIteration(v, outBasin, outSteps);
             }
@@ -41,6 +44,52 @@ namespace Mandelbrot
                 outBasin = 0;
                 outSteps = v;
             }
+        }
+
+        float EvalAutoExplorePoint(const FractalConfig& config, double x, double y, int evalIter) noexcept
+        {
+            if (!config.juliaSet)
+            {
+                return detail::EvalStandardPoint(config.fractalType, x, y, evalIter, config.smooth);
+            }
+
+            const double cx = config.juliaX.ToDouble();
+            const double cy = config.juliaY.ToDouble();
+            if (!std::isfinite(cx) || !std::isfinite(cy)) return -1.0f;
+            const bool burningShip = (config.fractalType == FractalType::BurningShip);
+            const double bailout2 = std::max(16.0, 4.0 * std::hypot(cx, cy));
+            if (!std::isfinite(bailout2)) return -1.0f;
+
+            double zr = x;
+            double zi = y;
+            double checkZr = zr;
+            double checkZi = zi;
+            int checkPeriod = 8;
+            int stepsSinceCheck = 0;
+            constexpr double invLn2 = 1.44269504088896340736;
+
+            for (int iter = 0; iter < evalIter; ++iter)
+            {
+                const double mag = zr * zr + zi * zi;
+                if (!std::isfinite(mag) || mag > bailout2)
+                {
+                    if (!config.smooth) return static_cast<float>(iter);
+                    return detail::ComputeSmoothEscapeIteration(
+                        config.fractalType, iter, zr, zi, 0.0, 0.0, cx, cy, invLn2);
+                }
+                const double nextR = zr * zr - zi * zi + cx;
+                zi = burningShip ? (-2.0 * std::abs(zr * zi) + cy) : (2.0 * zr * zi + cy);
+                zr = nextR;
+                if (zr == checkZr && zi == checkZi) return -1.0f;
+                if (++stepsSinceCheck == checkPeriod)
+                {
+                    checkZr = zr;
+                    checkZi = zi;
+                    stepsSinceCheck = 0;
+                    if (checkPeriod < 1024) checkPeriod <<= 1;
+                }
+            }
+            return -1.0f;
         }
 
         PatchStats AnalyzePatchStats(
@@ -103,7 +152,8 @@ namespace Mandelbrot
                 stats.minSteps = minSteps;
                 stats.maxSteps = maxSteps;
                 stats.stepsRange = maxSteps - minSteps;
-                stats.logStepsRange = 1.6f * std::log((10.0f + std::max(0.0f, maxSteps)) / (10.0f + std::max(0.0f, minSteps)));
+                stats.logStepsRange = kPhaseLogScale *
+                    std::log((kPhaseKnee + std::max(0.0f, maxSteps)) / (kPhaseKnee + std::max(0.0f, minSteps)));
                 const double mean = sumSteps / static_cast<double>(stats.exteriorCount);
                 const double var = std::max(0.0, (sumStepsSq / static_cast<double>(stats.exteriorCount)) - mean * mean);
                 stats.stepsStdDev = static_cast<float>(std::sqrt(var));
@@ -123,14 +173,14 @@ namespace Mandelbrot
 
         // Refines (cx, cy) onto the fractal boundary / high-iteration ridge via 2D boundary bisection.
         void RefineBoundaryCoordinate(
-            FractalType type,
+            const FractalConfig& config,
             int maxIterations,
-            bool smooth,
             double& ioCx,
             double& ioCy,
             double initialStep) noexcept
         {
             const int evalIter = std::clamp(std::max(maxIterations, 600), 200, 4000);
+            const bool isNewton = !config.juliaSet && GetFractalDescriptor(config.fractalType).isNewtonBasin;
             double step = initialStep;
             double cx = ioCx;
             double cy = ioCy;
@@ -156,8 +206,8 @@ namespace Mandelbrot
                     {
                         const double gx = cx + static_cast<double>(dx) * step;
                         const double gy = cy + static_cast<double>(dy) * step;
-                        const float v = detail::EvalStandardPoint(type, gx, gy, evalIter, smooth);
-                        DecodeIterationValue(v, type, gridBasin[dy + 1][dx + 1], gridSteps[dy + 1][dx + 1]);
+                        const float v = EvalAutoExplorePoint(config, gx, gy, evalIter);
+                        DecodeIterationValue(v, config.fractalType, gridBasin[dy + 1][dx + 1], gridSteps[dy + 1][dx + 1]);
                     }
                 }
 
@@ -196,7 +246,7 @@ namespace Mandelbrot
                             {
                                 if (nx == ix && ny == iy) continue;
                                 const int nb = gridBasin[ny][nx];
-                                const bool isBoundaryEdge = (type == FractalType::Newton) ? (nb != b) : (nb < 0);
+                                const bool isBoundaryEdge = isNewton ? (nb != b) : (nb < 0);
                                 if (isBoundaryEdge && s > bestBoundarySteps)
                                 {
                                     bestBoundarySteps = s;
@@ -257,17 +307,11 @@ namespace Mandelbrot
         const size_t totalPixels = static_cast<size_t>(config.width) * static_cast<size_t>(config.height);
         if (iterations.size() < totalPixels) return false;
 
-        const double width = static_cast<double>(config.width);
-        const double height = static_cast<double>(config.height);
-        const double aspect = height / width;
-        const double zoom = std::clamp(config.zoom, MinZoom, MaxZoom);
-        const double spanX = 3.0 / zoom;
-        const double spanY = spanX * aspect;
-
+        const auto vt = ViewportTransform::FromRenderConfig(config);
         const double dx = (targetX - config.hpCenterX).ToDouble();
         const double dy = (targetY - config.hpCenterY).ToDouble();
-        const double normX = 0.5 + (dx / spanX);
-        const double normY = 0.5 - (dy / spanY);
+        const double normX = 0.5 + (dx / vt.spanX);
+        const double normY = 0.5 - (dy / vt.spanY);
 
         // If the target coordinate lies outside the active viewport, retarget to an in-viewport spot
         if (normX < 0.05 || normX > 0.95 || normY < 0.05 || normY > 0.95)
@@ -280,8 +324,11 @@ namespace Mandelbrot
         const int coreW = std::max(2, config.width / 16);
         const int coreH = std::max(2, config.height / 16);
 
-        const int cx = std::clamp(static_cast<int>(std::round(normX * (width - 1.0))), halfW, config.width - 1 - halfW);
-        const int cy = std::clamp(static_cast<int>(std::round(normY * (height - 1.0))), halfH, config.height - 1 - halfH);
+        double targetPx = 0.0;
+        double targetPy = 0.0;
+        vt.OffsetToPixelCenter(dx, dy, targetPx, targetPy);
+        const int cx = std::clamp(static_cast<int>(std::round(targetPx)), halfW, config.width - 1 - halfW);
+        const int cy = std::clamp(static_cast<int>(std::round(targetPy)), halfH, config.height - 1 - halfH);
 
         const PatchStats outer = AnalyzePatchStats(
             iterations, config.width, config.height, config.fractalType,
@@ -299,7 +346,7 @@ namespace Mandelbrot
         }
 
         // 2. Check if zooming into a uniform exterior / single-basin area (solid exterior color)
-        if (config.fractalType == FractalType::Newton)
+        if (!config.juliaSet && GetFractalDescriptor(config.fractalType).isNewtonBasin)
         {
             if (outer.distinctBasins <= 1 && (outer.stepsRange < 2.5f || outer.stepsStdDev < 0.45f))
             {
@@ -351,12 +398,8 @@ namespace Mandelbrot
 
         const int w = config.width;
         const int h = config.height;
-        const double width = static_cast<double>(w);
-        const double height = static_cast<double>(h);
-        const double aspect = height / width;
-        const double zoom = std::clamp(config.zoom, MinZoom, MaxZoom);
-        const double spanX = 3.0 / zoom;
-        const double spanY = spanX * aspect;
+        const auto vt = ViewportTransform::FromRenderConfig(config);
+        const bool isNewton = !config.juliaSet && GetFractalDescriptor(config.fractalType).isNewtonBasin;
 
         const size_t totalPixels = static_cast<size_t>(w) * static_cast<size_t>(h);
         if (w >= 8 && h >= 8 && iterations.size() >= totalPixels)
@@ -404,7 +447,7 @@ namespace Mandelbrot
                     }
 
                     double score = 0.0;
-                    if (config.fractalType == FractalType::Newton)
+                    if (isNewton)
                     {
                         if (outer.distinctBasins <= 1 && (outer.stepsRange < 4.5f || outer.stepsStdDev < 0.85f))
                         {
@@ -513,7 +556,7 @@ namespace Mandelbrot
                                 float nSteps = 0.0f;
                                 DecodeIterationValue(iterations[static_cast<size_t>(ny) * w + nx], config.fractalType, nBasin, nSteps);
 
-                                const bool isEdge = (config.fractalType == FractalType::Newton)
+                                const bool isEdge = isNewton
                                     ? (nBasin >= 0 && nBasin != basin)
                                     : (nBasin < 0);
 
@@ -559,29 +602,55 @@ namespace Mandelbrot
                 // Sub-pixel initial placement along the boundary edge (biased slightly toward exterior pixel)
                 const double subPx = 0.6 * static_cast<double>(bestPx) + 0.4 * static_cast<double>(bestNx);
                 const double subPy = 0.6 * static_cast<double>(bestPy) + 0.4 * static_cast<double>(bestNy);
-                double offsetX = ((subPx + 0.5) / width - 0.5) * spanX;
-                double offsetY = (0.5 - (subPy + 0.5) / height) * spanY;
+                double offsetX = 0.0;
+                double offsetY = 0.0;
+                vt.PixelCenterToOffset(subPx, subPy, offsetX, offsetY);
 
                 if (config.zoom < DeepZoomThreshold)
                 {
-                    double refinedCx = config.centerX + offsetX;
-                    double refinedCy = config.centerY + offsetY;
-                    const double pixelStep = (spanX / width) * 0.75;
+                    const double centerX = config.CenterX();
+                    const double centerY = config.CenterY();
+                    double refinedCx = centerX + offsetX;
+                    double refinedCy = centerY + offsetY;
+                    const double pixelStep = vt.step * 0.75;
                     RefineBoundaryCoordinate(
-                        config.fractalType,
+                        config,
                         config.maxIterations,
-                        config.smooth,
                         refinedCx,
                         refinedCy,
                         pixelStep);
-                    offsetX = refinedCx - config.centerX;
-                    offsetY = refinedCy - config.centerY;
+                    offsetX = refinedCx - centerX;
+                    offsetY = refinedCy - centerY;
                 }
 
                 outTargetX = config.hpCenterX + BigFloat(offsetX);
                 outTargetY = config.hpCenterY + BigFloat(offsetY);
                 return true;
             }
+        }
+
+        if (config.juliaSet)
+        {
+            // Fallback for solid Julia viewports: probe around the origin inside the Julia escape disk
+            // and refine onto the Julia boundary directly in the dynamical z-plane.
+            const double jx = config.juliaX.ToDouble();
+            const double jy = config.juliaY.ToDouble();
+            const double radius = std::isfinite(jx) && std::isfinite(jy)
+                ? std::max(1.5, std::sqrt(std::hypot(jx, jy)) + 0.5)
+                : 2.0;
+            std::uniform_real_distribution<double> angleDist(0.0, 2.0 * std::numbers::pi);
+            const double angle = angleDist(rng);
+            double targetZx = 0.5 * radius * std::cos(angle);
+            double targetZy = 0.5 * radius * std::sin(angle);
+            RefineBoundaryCoordinate(
+                config,
+                std::max(config.maxIterations, 600),
+                targetZx,
+                targetZy,
+                radius * 0.25);
+            outTargetX = BigFloat(targetZx);
+            outTargetY = BigFloat(targetZy);
+            return true;
         }
 
         // Fallback when the entire current viewport is already a solid color:
@@ -601,9 +670,8 @@ namespace Mandelbrot
             targetCy += offsetDist(rng);
 
             RefineBoundaryCoordinate(
-                config.fractalType,
+                config,
                 std::max(config.maxIterations, bm.maxIterations),
-                config.smooth,
                 targetCx,
                 targetCy,
                 bmSpan * 0.05);

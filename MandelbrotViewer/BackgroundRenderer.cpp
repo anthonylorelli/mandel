@@ -188,13 +188,13 @@ namespace Mandelbrot
                     double fusedMs = 0.0;
                     if (m_engine.TryRenderInteractiveGpuFrame(
                             request.config,
-                            request.color->theme,
-                            request.color->frequency,
-                            request.color->phaseOffset,
-                            request.color->invert,
-                            request.color->interiorColor,
-                            &request.color->lighting,
-                            request.color->histogramEqualize,
+                            request.color->palette.theme,
+                            request.color->palette.frequency,
+                            request.color->palette.phaseOffset,
+                            request.color->palette.invert,
+                            request.color->palette.interiorColor,
+                            &request.color->palette.lighting,
+                            request.color->palette.histogramEqualize,
                             request.color->fastLiveSubpixels,
                             m_workPixels,
                             &m_workBuffer,
@@ -217,20 +217,17 @@ namespace Mandelbrot
                             if (totalPixels > 0 && m_workBuffer.size() >= totalPixels)
                             {
                                 m_workPixels.resize(totalPixels);
-                                request.color->theme.Recolor(
+                                request.color->palette.theme.Recolor(
                                     m_workBuffer,
                                     m_workPixels.data(),
                                     totalPixels,
-                                    request.color->frequency,
-                                    request.color->phaseOffset,
-                                    request.color->invert,
-                                    request.color->interiorColor,
-                                    request.config.fractalType,
-                                    request.config.width,
-                                    &m_workSamples,
-                                    true,
-                                    &request.color->lighting,
-                                    request.color->histogramEqualize);
+                                    request.color->palette,
+                                    RecolorContext{
+                                        request.config.fractalType,
+                                        request.config.width,
+                                        &m_workSamples,
+                                        true
+                                    });
                                 result.hasColoredPixels = true;
                                 result.paletteVersion = request.color->paletteVersion;
                             }

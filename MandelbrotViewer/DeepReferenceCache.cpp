@@ -1,5 +1,6 @@
 #include "DeepReferenceCache.h"
 #include "FractalFormulas.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <cmath>
 
@@ -12,8 +13,8 @@ namespace Mandelbrot
     {
         if (std::isfinite(maxZoom) && maxZoom >= 16.0)
         {
-            const double clampedMax = std::clamp(maxZoom, MinZoom, MaxZoom);
-            const int rawLimbs = static_cast<int>(std::ceil((std::log2(clampedMax) + 96.0) / 32.0));
+            const double clampedMax = ClampRenderZoom(maxZoom);
+            const int rawLimbs = static_cast<int>(std::ceil((std::log2(std::max(1.0, clampedMax)) + 96.0) / 32.0));
             m_minActiveLimbs = std::clamp((rawLimbs + 1) & ~1, 4, BigFloat::N);
         }
         else
@@ -67,31 +68,22 @@ namespace Mandelbrot
         ExecutionMode executionMode,
         const std::atomic<bool>* cancelToken)
     {
-        const bool gpuEarlyPerturb = (executionMode == ExecutionMode::Gpu) &&
-            (config.fractalType == FractalType::Mandelbrot ||
-             config.fractalType == FractalType::Tricorn ||
-             config.fractalType == FractalType::BurningShip ||
-             config.fractalType == FractalType::Buffalo);
+        const auto& desc = GetFractalDescriptor(config.fractalType);
+        const bool gpuEarlyPerturb = (executionMode == ExecutionMode::Gpu) && desc.supportsGpuPerturb;
         const double minZoom = gpuEarlyPerturb ? 16.0 : DeepZoomThreshold;
         if (config.width <= 0 || config.height <= 0 || config.juliaSet ||
-            config.zoom < minZoom || config.fractalType == FractalType::Newton)
+            config.zoom < minZoom || desc.isNewtonBasin)
         {
             return;
         }
 
-        BigFloat hpX;
-        BigFloat hpY;
-        config.ResolveHpCenter(hpX, hpY);
-
         DeepReferenceState unusedState{};
-        if (Ensure(config, hpX, hpY, executionMode, unusedState, cancelToken))
+        if (Ensure(config, config.hpCenterX, config.hpCenterY, executionMode, unusedState, cancelToken))
         {
-            const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
-            const double spanX = 3.0 / clampedZoom;
-            const double aspect = static_cast<double>(config.height) / static_cast<double>(config.width);
-            m_preparedSpanX = spanX;
-            m_preparedSpanY = spanX * aspect;
-            m_preparedStepX = spanX / static_cast<double>(config.width);
+            const auto vt = ViewportTransform::FromRenderConfig(config);
+            m_preparedSpanX = vt.spanX;
+            m_preparedSpanY = vt.spanY;
+            m_preparedStepX = vt.step;
         }
     }
 
@@ -112,14 +104,15 @@ namespace Mandelbrot
             return false;
         }
 
-        const double aspect = static_cast<double>(height) / static_cast<double>(width);
-        const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
-        const double spanX = 3.0 / clampedZoom;
-        const double spanY = spanX * aspect;
-        const double stepX = spanX / static_cast<double>(width);
-        const double stepY = spanY / static_cast<double>(height);
+        const auto& desc = GetFractalDescriptor(type);
+        const auto vt = ViewportTransform::FromRenderConfig(config);
+        const double clampedZoom = vt.zoom;
+        const double spanX = vt.spanX;
+        const double spanY = vt.spanY;
+        const double stepX = vt.step;
+        const double stepY = vt.step;
 
-        const int rawLimbs = static_cast<int>(std::ceil((std::log2(clampedZoom) + 96.0) / 32.0));
+        const int rawLimbs = static_cast<int>(std::ceil((std::log2(std::max(1.0, clampedZoom)) + 96.0) / 32.0));
         const int activeLimbs = std::clamp(std::max((rawLimbs + 1) & ~1, m_minActiveLimbs), 4, BigFloat::N);
 
         constexpr double bailoutRadius2 = 16.0;
@@ -147,7 +140,7 @@ namespace Mandelbrot
             BigFloat prevZy(0.0);
             const BigFloat phoenixC(0.5667);
             const BigFloat phoenixHalf(0.5);
-            if (type == FractalType::Phoenix && startM == 0)
+            if (desc.hasDualMemory && startM == 0)
             {
                 ioZx = cRefY;
                 ioZy = cRefX;
@@ -180,32 +173,29 @@ namespace Mandelbrot
                 const BigFloat Zxy = ioZx.Mul(ioZy, orbitLimbs);
                 const BigFloat twoZxy = Zxy.Add(Zxy, orbitLimbs);
 
-                if (type == FractalType::Mandelbrot)
+                switch (type)
                 {
+                case FractalType::Mandelbrot:
                     ioZy = twoZxy.Add(cRefY, orbitLimbs);
                     ioZx = Zx2.Sub(Zy2, orbitLimbs).Add(cRefX, orbitLimbs);
-                }
-                else if (type == FractalType::BurningShip)
-                {
+                    break;
+                case FractalType::BurningShip:
                     ioZy = (-twoZxy.Abs()).Add(cRefY, orbitLimbs);
                     ioZx = Zx2.Sub(Zy2, orbitLimbs).Add(cRefX, orbitLimbs);
-                }
-                else if (type == FractalType::Tricorn)
-                {
+                    break;
+                case FractalType::Tricorn:
                     ioZy = (-twoZxy).Add(cRefY, orbitLimbs);
                     ioZx = Zx2.Sub(Zy2, orbitLimbs).Add(cRefX, orbitLimbs);
-                }
-                else if (type == FractalType::Celtic)
-                {
+                    break;
+                case FractalType::Celtic:
                     ioZy = twoZxy.Add(cRefY, orbitLimbs);
                     ioZx = Zx2.Sub(Zy2, orbitLimbs).Abs().Add(cRefX, orbitLimbs);
-                }
-                else if (type == FractalType::Buffalo)
-                {
+                    break;
+                case FractalType::Buffalo:
                     ioZy = (-twoZxy.Abs()).Add(cRefY, orbitLimbs);
                     ioZx = Zx2.Sub(Zy2, orbitLimbs).Abs().Add(cRefX, orbitLimbs);
-                }
-                else if (type == FractalType::CubicMultibrot)
+                    break;
+                case FractalType::CubicMultibrot:
                 {
                     const BigFloat threeZx2 = Zx2.Add(Zx2, orbitLimbs).Add(Zx2, orbitLimbs);
                     const BigFloat threeZy2 = Zy2.Add(Zy2, orbitLimbs).Add(Zy2, orbitLimbs);
@@ -213,8 +203,9 @@ namespace Mandelbrot
                     const BigFloat nextZy = ioZy.Mul(threeZx2.Sub(Zy2, orbitLimbs), orbitLimbs).Add(cRefY, orbitLimbs);
                     ioZx = nextZx;
                     ioZy = nextZy;
+                    break;
                 }
-                else // FractalType::Phoenix
+                case FractalType::Phoenix:
                 {
                     const BigFloat nextZx = Zx2.Sub(Zy2, orbitLimbs).Add(phoenixC, orbitLimbs).Sub(prevZx.Mul(phoenixHalf, orbitLimbs), orbitLimbs);
                     const BigFloat nextZy = twoZxy.Sub(prevZy.Mul(phoenixHalf, orbitLimbs), orbitLimbs);
@@ -222,6 +213,10 @@ namespace Mandelbrot
                     prevZy = ioZy;
                     ioZx = nextZx;
                     ioZy = nextZy;
+                    break;
+                }
+                case FractalType::Newton:
+                    break;
                 }
             }
             return len;
@@ -266,7 +261,7 @@ namespace Mandelbrot
             if (!m_cachedEscaped &&
                 std::abs(diffX) <= maxReuseDiffX &&
                 std::abs(diffY) <= maxReuseDiffY &&
-                (type != FractalType::Phoenix || maxIter <= m_cachedMaxIter))
+                (!desc.hasDualMemory || maxIter <= m_cachedMaxIter))
             {
                 if (maxIter > m_cachedMaxIter)
                 {
@@ -346,7 +341,7 @@ namespace Mandelbrot
                 m_cachedType == type &&
                 m_cachedActiveLimbs >= activeLimbs &&
                 !m_cachedOrbit.empty() &&
-                (type != FractalType::Phoenix || maxIter <= m_cachedMaxIter) &&
+                (!desc.hasDualMemory || maxIter <= m_cachedMaxIter) &&
                 ((m_cachedRefX == centerX && m_cachedRefY == centerY) ||
                  (std::abs(cachedDiffX) <= maxReuseDiffX && std::abs(cachedDiffY) <= maxReuseDiffY)))
             {
@@ -503,8 +498,8 @@ namespace Mandelbrot
                         }
                         else
                         {
-                            double dx = (type == FractalType::Phoenix) ? dcy : 0.0;
-                            double dy = (type == FractalType::Phoenix) ? dcx : 0.0;
+                            double dx = desc.hasDualMemory ? dcy : 0.0;
+                            double dy = desc.hasDualMemory ? dcx : 0.0;
                             double prevDx = 0.0;
                             double prevDy = 0.0;
                             int m = 0;
@@ -534,7 +529,7 @@ namespace Mandelbrot
                                     break;
                                 }
 
-                                if (type != FractalType::Phoenix && m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy))
+                                if (!desc.hasDualMemory && m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy))
                                 {
                                     dx = zx;
                                     dy = zy;
@@ -641,7 +636,7 @@ namespace Mandelbrot
             bestRefLen = computeEffectiveRefLen(m_cachedRefLen, m_cachedEscaped);
         }
 
-        if (executionMode == ExecutionMode::Automatic && type == FractalType::Mandelbrot)
+        if (executionMode == ExecutionMode::Automatic && desc.supportsBla)
         {
             // Include the quarter-pixel halo used by optional subpixel refinement.
             const double maxCx = std::max(std::abs(-.25 - refPosX), std::abs(width - .75 - refPosX)) * stepX;

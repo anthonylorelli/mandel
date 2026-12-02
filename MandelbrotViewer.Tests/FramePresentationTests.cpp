@@ -49,9 +49,9 @@ TEST_CASE(FramePresentation, TransformMatchesComplexCoordinateMapping)
         {
             double cx, cy, expectedX, expectedY;
             MandelbrotEngine::ScreenToComplex(px, py, frame.width, frame.height,
-                frame.centerX, frame.centerY, frame.zoom, cx, cy);
+                frame.CenterX(), frame.CenterY(), frame.zoom, cx, cy);
             MandelbrotEngine::ComplexToScreen(cx, cy, view.width, view.height,
-                view.centerX, view.centerY, view.zoom, expectedX, expectedY);
+                view.CenterX(), view.CenterY(), view.zoom, expectedX, expectedY);
             ASSERT_NEAR(expectedX + 0.5, t.scale * (px + 0.5) + t.x, 1e-9);
             ASSERT_NEAR(expectedY + 0.5, t.scale * (py + 0.5) + t.y, 1e-9);
         }
@@ -69,7 +69,7 @@ TEST_CASE(FramePresentation, DeepZoomTranslationDoesNotCancelCenterDifferences)
         auto view = frame;
         const double step = 3.0 / zoom / frame.width;
         view.SetCenter(frame.hpCenterX + BigFloat(step * 20), frame.hpCenterY + BigFloat(step * 30));
-        ASSERT_EQ(frame.centerX, view.centerX); // Both centers collapse to the same double.
+        ASSERT_EQ(frame.CenterX(), view.CenterX()); // Both centers collapse to the same double.
         const auto t = FrameToViewport(frame, view);
         ASSERT_NEAR(1.0, t.scale, 1e-12);
         ASSERT_NEAR(-20.0, t.x, 1e-9);
@@ -258,8 +258,8 @@ TEST_CASE(FramePresentation, LimitCameraToFrameHandlesNonPositiveStartMarginsWit
     strictlyOutside.SetCenter(-0.75 - 0.1, 0.125);
     ASSERT_FALSE(FrameCoversViewport(frame, strictlyOutside));
     const auto snapped = LimitCameraToFrame(frame, strictlyOutside, strictlyOutside);
-    ASSERT_TRUE(std::isfinite(snapped.centerX));
-    ASSERT_NEAR(frame.centerX, snapped.centerX, 1e-12);
+    ASSERT_TRUE(std::isfinite(snapped.CenterX()));
+    ASSERT_NEAR(frame.CenterX(), snapped.CenterX(), 1e-12);
 
     // When `from` is already at/slightly past MaxPresentationScale (still covered by frame),
     // the scale margin `MaxPresentationScale - a.scale` is <= 0.
@@ -317,9 +317,9 @@ TEST_CASE(FramePresentation, SnapshotViewportRejectsInvalidInputsAndCopiesIdenti
     ASSERT_TRUE(copied == source);
 }
 
-TEST_CASE(FramePresentation, ResolveHpCenterZeroGuardsAndJuliaLimitChecks)
+TEST_CASE(FramePresentation, HpCenterZeroGuardsAndJuliaLimitChecks)
 {
-    // FrameToViewport and InterpolateCamera must respect directly modified centerX/Y via ResolveHpCenter.
+    // FrameToViewport and InterpolateCamera use the single-source hpCenterX/Y coordinate fields directly.
     MandelbrotConfig frame;
     frame.width = 100;
     frame.height = 100;
@@ -327,12 +327,12 @@ TEST_CASE(FramePresentation, ResolveHpCenterZeroGuardsAndJuliaLimitChecks)
     frame.SetCenter(-0.5, 0.25);
 
     MandelbrotConfig moved = frame;
-    moved.centerX = -0.25; // Deliberately update double center without calling SetCenter.
+    moved.hpCenterX = BigFloat(-0.25);
     const auto transform = FrameToViewport(frame, moved);
     ASSERT_NEAR((-0.5 - (-0.25)) * (1.0 / 3.0) * 100.0, transform.x, 1e-9);
 
     const auto mid = InterpolateCamera(frame, moved, 0.5);
-    ASSERT_NEAR(-0.375, mid.centerX, 1e-9);
+    ASSERT_NEAR(-0.375, mid.CenterX(), 1e-9);
 
     // Zero-dimension / non-positive zoom inputs do not divide by zero or produce NaN.
     MandelbrotConfig zeroCfg = frame;
@@ -524,5 +524,58 @@ TEST_CASE(FramePresentation, ZoomMotionPacerSmoothsSpeedAndAbsorbsRenderSpikesWi
         ASSERT_NEAR(0.60, brakedSpeed, 1e-6);
     }
 }
+
+TEST_CASE(FramePresentation, GuardBandAtMinZoomRendersExactUnclippedCoordinates)
+{
+    MandelbrotEngine engine;
+    for (bool julia : { false, true })
+    {
+        MandelbrotConfig view;
+        view.width = 40;
+        view.height = 30;
+        view.zoom = MandelbrotEngine::MinZoom;
+        view.maxIterations = 120;
+        view.smooth = true;
+        view.renderStride = 1;
+        view.edgeRefine = false;
+        view.SetCenter(-0.5, 0.1);
+        view.juliaSet = julia;
+        if (julia)
+        {
+            view.juliaX = BigFloat(-0.7);
+            view.juliaY = BigFloat(0.27015);
+        }
+
+        // Guard-band animation frame extends beyond viewport so frame.zoom < MinZoom.
+        MandelbrotConfig frame = AnimationRenderConfig(view);
+        frame.renderStride = 1;
+        frame.edgeRefine = false;
+        ASSERT_LT(frame.zoom, MandelbrotEngine::MinZoom);
+        ASSERT_GT(frame.width, view.width);
+        ASSERT_GT(frame.height, view.height);
+
+        // Render both and verify the central viewport crop of `frame` matches `view` pixel-for-pixel
+        // without MinZoom clamping scale distortion.
+        std::vector<float> viewIters, frameIters;
+        engine.Compute(view, viewIters);
+        engine.Compute(frame, frameIters);
+
+        const int padX = (frame.width - view.width) / 2;
+        const int padY = (frame.height - view.height) / 2;
+        ASSERT_EQ(view.width + 2 * padX, frame.width);
+        ASSERT_EQ(view.height + 2 * padY, frame.height);
+
+        for (int y = 0; y < view.height; ++y)
+        {
+            for (int x = 0; x < view.width; ++x)
+            {
+                const float vView = viewIters[static_cast<size_t>(y) * view.width + x];
+                const float vFrame = frameIters[static_cast<size_t>(y + padY) * frame.width + (x + padX)];
+                ASSERT_NEAR(vView, vFrame, 1e-3f);
+            }
+        }
+    }
+}
+
 
 

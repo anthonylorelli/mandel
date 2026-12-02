@@ -533,13 +533,13 @@ namespace winrt::MandelbrotViewer::implementation
         if (!m_cachedLiveColorRequest || m_cachedLiveColorVersion != m_paletteVersion)
         {
             auto req = std::make_shared<Mandelbrot::RenderColorRequest>();
-            req->theme = m_theme;
-            req->frequency = m_frequency;
-            req->phaseOffset = m_phaseOffset;
-            req->invert = m_invertColors;
-            req->interiorColor = m_interiorColor;
-            req->lighting = m_lighting;
-            req->histogramEqualize = m_histogramEqualize;
+            req->palette.theme = m_theme;
+            req->palette.frequency = m_frequency;
+            req->palette.phaseOffset = m_phaseOffset;
+            req->palette.invert = m_invertColors;
+            req->palette.interiorColor = m_interiorColor;
+            req->palette.lighting = m_lighting;
+            req->palette.histogramEqualize = m_histogramEqualize;
             req->fastLiveSubpixels = true;
             req->paletteVersion = m_paletteVersion;
             m_cachedLiveColorRequest = std::move(req);
@@ -891,20 +891,18 @@ namespace winrt::MandelbrotViewer::implementation
 
         uint32_t* pPixels = reinterpret_cast<uint32_t*>(pRawBytes);
 
-        m_theme.Recolor(
+        const auto colorReq = GetLiveColorRequest();
+        colorReq->palette.theme.Recolor(
             iterations,
             pPixels,
             totalPixels,
-            m_frequency,
-            m_phaseOffset,
-            m_invertColors,
-            m_interiorColor,
-            config.fractalType,
-            config.width,
-            &samples,
-            true,
-            &m_lighting,
-            m_histogramEqualize);
+            colorReq->palette,
+            Mandelbrot::RecolorContext{
+                config.fractalType,
+                config.width,
+                &samples,
+                true
+            });
 
         bitmap.Invalidate();
     }
@@ -921,8 +919,8 @@ namespace winrt::MandelbrotViewer::implementation
         }
         else
         {
-            coords << L"Center: (" << FormatCoordinate(config.centerX).c_str()
-                   << L", " << FormatCoordinate(config.centerY).c_str() << L")";
+            coords << L"Center: (" << FormatCoordinate(config.CenterX()).c_str()
+                   << L", " << FormatCoordinate(config.CenterY()).c_str() << L")";
         }
         HudCoordsText().Text(coords.str());
 
@@ -966,13 +964,14 @@ namespace winrt::MandelbrotViewer::implementation
         {
             const auto type = types[index];
             m_config.fractalType = type;
-            const bool supportsJulia = Mandelbrot::SupportsJuliaCompanion(type);
+            const auto& desc = Mandelbrot::GetFractalDescriptor(type);
+            const bool supportsJulia = desc.supportsJulia;
             JuliaOptionsPanel().Visibility(supportsJulia ? Visibility::Visible : Visibility::Collapsed);
             if (!supportsJulia) ShowJuliaToggle().IsOn(false);
 
             if (ColoringModeComboBox())
             {
-                const bool supportsOrbitColoring = (type != Mandelbrot::FractalType::Newton);
+                const bool supportsOrbitColoring = desc.supportsOrbitColoring;
                 ColoringModeComboBox().IsEnabled(supportsOrbitColoring);
                 ColoringModeComboBox().Header(box_value(
                     supportsOrbitColoring ? L"Orbit Coloring Style" : L"Orbit Coloring Style (N/A for Newton)"));
@@ -1068,7 +1067,7 @@ namespace winrt::MandelbrotViewer::implementation
         if (index < 0 || index >= static_cast<int>(modes.size())) return;
         if (m_config.coloringMode == modes[index]) return;
         m_config.coloringMode = modes[index];
-        if (m_config.fractalType == Mandelbrot::FractalType::Newton) return;
+        if (!Mandelbrot::GetFractalDescriptor(m_config.fractalType).supportsOrbitColoring) return;
         RenderFractal();
         RefreshJuliaSettings();
     }

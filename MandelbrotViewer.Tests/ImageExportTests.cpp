@@ -192,9 +192,9 @@ TEST_CASE(ImageExport, ValidatesResolutionPresets16KAndRejectsInvalidPlans)
     { ImagePlan p; p.width = 16384; p.height = 16384; expectInvalid(p); } // exceeds 151 MP cap
     { ImagePlan p; p.view.maxIterations = 0; expectInvalid(p); }
     { ImagePlan p; p.view.zoom = 0.01; expectInvalid(p); }
-    { ImagePlan p; p.frequency = 0.0f; expectInvalid(p); }
-    { ImagePlan p; p.lighting.elevationDeg = 90.0f; expectInvalid(p); }
-    { ImagePlan p; p.lighting.strength = 3.0f; expectInvalid(p); }
+    { ImagePlan p; p.palette.frequency = 0.0f; expectInvalid(p); }
+    { ImagePlan p; p.palette.lighting.elevationDeg = 90.0f; expectInvalid(p); }
+    { ImagePlan p; p.palette.lighting.strength = 3.0f; expectInvalid(p); }
     {
         ImagePlan p;
         p.view.fractalType = FractalType::Newton;
@@ -242,12 +242,12 @@ TEST_CASE(ImageExport, BandedRenderingMatchesFullFrameWithoutSeamsAcrossEffects)
     overview.view.zoom = 1.25;
     overview.view.maxIterations = 300;
     overview.view.smooth = true;
-    overview.theme.SetPreset(PresetTheme::Inferno);
-    overview.lighting.enabled = true;
-    overview.lighting.azimuthDeg = 135.0f;
-    overview.lighting.elevationDeg = 42.0f;
-    overview.lighting.strength = 1.25f;
-    overview.histogramEqualize = true;
+    overview.palette.theme.SetPreset(PresetTheme::Inferno);
+    overview.palette.lighting.enabled = true;
+    overview.palette.lighting.azimuthDeg = 135.0f;
+    overview.palette.lighting.elevationDeg = 42.0f;
+    overview.palette.lighting.strength = 1.25f;
+    overview.palette.histogramEqualize = true;
     overview.useGpu = false;
 
     const auto ovFull = RenderStillImage(overview, cancel, {}, 100);
@@ -273,10 +273,10 @@ TEST_CASE(ImageExport, BandedRenderingMatchesFullFrameWithoutSeamsAcrossEffects)
     seahorse.view.zoom = 120.0;
     seahorse.view.maxIterations = 400;
     seahorse.view.smooth = true;
-    seahorse.theme.SetPreset(PresetTheme::Inferno);
-    seahorse.lighting.enabled = true;
-    seahorse.lighting.strength = 1.25f;
-    seahorse.histogramEqualize = true;
+    seahorse.palette.theme.SetPreset(PresetTheme::Inferno);
+    seahorse.palette.lighting.enabled = true;
+    seahorse.palette.lighting.strength = 1.25f;
+    seahorse.palette.histogramEqualize = true;
     seahorse.useGpu = false;
 
     const auto shFull = RenderStillImage(seahorse, cancel, {}, 100);
@@ -300,7 +300,7 @@ TEST_CASE(ImageExport, BandedRenderingMatchesFullFrameWithoutSeamsAcrossEffects)
     juliaPlan.view.zoom = 1.0;
     juliaPlan.view.maxIterations = 300;
     juliaPlan.view.coloringMode = ColoringMode::OrbitTrapCross;
-    juliaPlan.theme.SetPreset(PresetTheme::Cyberpunk);
+    juliaPlan.palette.theme.SetPreset(PresetTheme::Cyberpunk);
     juliaPlan.useGpu = false;
 
     const auto juliaFull = RenderStillImage(juliaPlan, cancel, {}, 80);
@@ -318,7 +318,7 @@ TEST_CASE(ImageExport, BandedRenderingMatchesFullFrameWithoutSeamsAcrossEffects)
     deepPlan.view.SetCenter(dx, dy);
     deepPlan.view.zoom = 1e14;
     deepPlan.view.maxIterations = 1200;
-    deepPlan.theme.SetPreset(PresetTheme::ElectricBlue);
+    deepPlan.palette.theme.SetPreset(PresetTheme::ElectricBlue);
     deepPlan.useGpu = false;
 
     const auto deepFull = RenderStillImage(deepPlan, cancel, {}, 64);
@@ -342,9 +342,9 @@ TEST_CASE(ImageExport, GpuStreamingStillImageMatchesCpuAndSupports16KWidthStride
     plan.view.SetCenter(-0.743643887, 0.131825904);
     plan.view.zoom = 80.0;
     plan.view.maxIterations = 300;
-    plan.theme.SetPreset(PresetTheme::TwilightOcean);
-    plan.lighting.enabled = true;
-    plan.lighting.strength = 1.0f;
+    plan.palette.theme.SetPreset(PresetTheme::TwilightOcean);
+    plan.palette.lighting.enabled = true;
+    plan.palette.lighting.strength = 1.0f;
 
     plan.useGpu = false;
     const auto cpuPixels = RenderStillImage(plan, cancel, {}, 32);
@@ -475,7 +475,7 @@ TEST_CASE(ImageExport, StreamingPngExporterWritesExactLosslessPngAndCancelPreser
     plan.view.SetCenter(-1.75, 0.03);
     plan.view.zoom = 35.0;
     plan.view.maxIterations = 250;
-    plan.theme.SetPreset(PresetTheme::Inferno);
+    plan.palette.theme.SetPreset(PresetTheme::Inferno);
     plan.useGpu = false;
 
     const auto expected = RenderStillImage(plan, cancel);
@@ -623,11 +623,11 @@ TEST_CASE(ImageExport, CliParsesExportImagePresetsConfigAndRejectsConflicts)
     ASSERT_NEAR(1e25, ip.view.zoom, 1e13);
     ASSERT_EQ(1800, ip.view.maxIterations);
     ASSERT_TRUE(ip.view.coloringMode == ColoringMode::StripeAverage);
-    ASSERT_TRUE(ip.histogramEqualize);
-    ASSERT_TRUE(ip.lighting.enabled);
-    ASSERT_NEAR(90.0f, ip.lighting.azimuthDeg, 1e-4f);
-    ASSERT_EQ(0xFF010203u, ip.interior);
-    ASSERT_TRUE(ip.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_TRUE(ip.palette.histogramEqualize);
+    ASSERT_TRUE(ip.palette.lighting.enabled);
+    ASSERT_NEAR(90.0f, ip.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_EQ(0xFF010203u, ip.palette.interiorColor);
+    ASSERT_TRUE(ip.palette.theme.CurrentPreset() == PresetTheme::Custom);
 
     // Reject conflicting & out-of-range arguments.
     const std::vector<std::vector<std::wstring>> invalidCases = {

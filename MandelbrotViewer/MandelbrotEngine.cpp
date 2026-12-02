@@ -7,6 +7,7 @@
 #include "JuliaSolver.h"
 #include "MandelbrotSimd.h"
 #include "RenderPass.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -86,12 +87,9 @@ namespace Mandelbrot
 
         if (m_executionMode == ExecutionMode::Gpu)
         {
-            BigFloat hpX;
-            BigFloat hpY;
-            config.ResolveHpCenter(hpX, hpY);
             double gpuElapsedMs = 0.0;
             if (EnsureGpuSolver().TryCompute(
-                config, hpX, hpY, m_deepCache, m_sampleWeights,
+                config, config.hpCenterX, config.hpCenterY, m_deepCache, m_sampleWeights,
                 outIterations, cancelToken, subpixelSamples, gpuElapsedMs))
             {
                 return gpuElapsedMs;
@@ -108,11 +106,8 @@ namespace Mandelbrot
 
         if (config.zoom >= DeepZoomThreshold)
         {
-            BigFloat hpX;
-            BigFloat hpY;
-            config.ResolveHpCenter(hpX, hpY);
             return ComputeDeepZoomFrame(
-                config, hpX, hpY, cpuMode, m_deepCache,
+                config, config.hpCenterX, config.hpCenterY, cpuMode, m_deepCache,
                 m_sampleWeights, outIterations, cancelToken, subpixelSamples);
         }
 
@@ -130,12 +125,11 @@ namespace Mandelbrot
             outIterations.resize(totalPixels);
         }
 
-        const double aspect = static_cast<double>(height) / static_cast<double>(width);
-        const double spanX = 3.0 / (config.zoom > 1e-12 ? config.zoom : 1e-12);
-        const double spanY = spanX * aspect;
-
-        const double dx = spanX / static_cast<double>(width);
-        const double dy = spanY / static_cast<double>(height);
+        const auto vt = ViewportTransform::FromRenderConfig(config);
+        const double centerX = config.CenterX();
+        const double centerY = config.CenterY();
+        const double dx = vt.step;
+        const double dy = vt.step;
         const double halfW = static_cast<double>(width) * 0.5;
         const double halfH = static_cast<double>(height) * 0.5;
 
@@ -144,8 +138,8 @@ namespace Mandelbrot
         auto evalStandardPixel = [&](double px, double py) -> float
         {
             if (cancelToken && cancelToken->load(std::memory_order_relaxed)) return -1.0f;
-            const double cy = config.centerY + (halfH - (static_cast<double>(py) + 0.5)) * dy;
-            const double cx = config.centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx;
+            const double cy = centerY + (halfH - (static_cast<double>(py) + 0.5)) * dy;
+            const double cx = centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx;
             return detail::EvalStandardPoint(type, cx, cy, maxIter, smooth, coloringMode);
         };
 
@@ -165,14 +159,14 @@ namespace Mandelbrot
                 const int pxStart = (seg % segmentsPerRow) * kSegmentWidth;
                 const int pxEnd = std::min(width, pxStart + kSegmentWidth);
                 float* row = outIterations.data() + static_cast<size_t>(py) * width;
-                const double cy = config.centerY + (halfH - (static_cast<double>(py) + 0.5)) * dy;
+                const double cy = centerY + (halfH - (static_cast<double>(py) + 0.5)) * dy;
                 int px = pxStart;
                 auto tryCertifyRemainder = [&]() noexcept
                 {
                     auto tryCertify = [&](int count) noexcept -> bool
                     {
                         const int firstP = px, lastP = px + count - 1;
-                        const double midCx = config.centerX + ((0.5 * (firstP + lastP) + 0.5) - halfW) * dx;
+                        const double midCx = centerX + ((0.5 * (firstP + lastP) + 0.5) - halfW) * dx;
                         const double halfSpan = 0.5 * static_cast<double>(lastP - firstP) * dx;
                         if (!detail::CertifyMandelbrotStandardInteriorStrip(midCx, cy, halfSpan, maxIter)) return false;
                         std::fill(row + firstP, row + lastP + 1, -1.0f);
@@ -189,10 +183,10 @@ namespace Mandelbrot
                 {
                     if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
                     const double cxCoords[4]{
-                        config.centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx,
-                        config.centerX + ((static_cast<double>(px + 1) + 0.5) - halfW) * dx,
-                        config.centerX + ((static_cast<double>(px + 2) + 0.5) - halfW) * dx,
-                        config.centerX + ((static_cast<double>(px + 3) + 0.5) - halfW) * dx
+                        centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx,
+                        centerX + ((static_cast<double>(px + 1) + 0.5) - halfW) * dx,
+                        centerX + ((static_cast<double>(px + 2) + 0.5) - halfW) * dx,
+                        centerX + ((static_cast<double>(px + 3) + 0.5) - halfW) * dx
                     };
                     const int quadSteps = detail::EvalMandelbrotQuad(cxCoords, cy, cy, maxIter, smooth, row + px);
                     const bool allInterior = row[px] < 0.0f && row[px + 1] < 0.0f &&
@@ -206,8 +200,8 @@ namespace Mandelbrot
                 for (; px + 1 < pxEnd; px += 2)
                 {
                     if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
-                    const double x0 = config.centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx;
-                    const double x1 = config.centerX + ((static_cast<double>(px + 1) + 0.5) - halfW) * dx;
+                    const double x0 = centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx;
+                    const double x1 = centerX + ((static_cast<double>(px + 1) + 0.5) - halfW) * dx;
                     detail::EvalMandelbrotPair(x0, x1, cy, maxIter, smooth, row + px);
                 }
                 if (px < pxEnd) row[px] = evalStandardPixel(px, py);
@@ -259,10 +253,10 @@ namespace Mandelbrot
                 subpixelSamples, cancelToken,
                 [&](double px0, double px1, double py0, double py1, float outSamples[4])
                 {
-                    const double cy0 = config.centerY + (halfH - (py0 + 0.5)) * dy;
-                    const double cy1 = config.centerY + (halfH - (py1 + 0.5)) * dy;
-                    const double x0 = config.centerX + ((px0 + 0.5) - halfW) * dx;
-                    const double x1 = config.centerX + ((px1 + 0.5) - halfW) * dx;
+                    const double cy0 = centerY + (halfH - (py0 + 0.5)) * dy;
+                    const double cy1 = centerY + (halfH - (py1 + 0.5)) * dy;
+                    const double x0 = centerX + ((px0 + 0.5) - halfW) * dx;
+                    const double x1 = centerX + ((px1 + 0.5) - halfW) * dx;
                     const double cxCoords[4]{ x0, x1, x0, x1 };
                     detail::EvalMandelbrotQuad(cxCoords, cy0, cy1, maxIter, smooth, outSamples);
                 });
@@ -373,10 +367,6 @@ namespace Mandelbrot
         }
         detail::EnsureOpenMpAllCores();
 
-        BigFloat hpX;
-        BigFloat hpY;
-        config.ResolveHpCenter(hpX, hpY);
-
         GpuMovieColorParams colorParams{};
         colorParams.lutData = theme.Lut().data();
         colorParams.avgRgb = theme.AverageRgb();
@@ -393,8 +383,8 @@ namespace Mandelbrot
 
         return EnsureGpuSolver().TryRenderInteractiveFrame(
             config,
-            hpX,
-            hpY,
+            config.hpCenterX,
+            config.hpCenterY,
             m_deepCache,
             colorParams,
             histogramEqualize,
@@ -432,10 +422,6 @@ namespace Mandelbrot
             return false;
         }
 
-        BigFloat hpX;
-        BigFloat hpY;
-        bandConfig.ResolveHpCenter(hpX, hpY);
-
         GpuMovieColorParams colorParams{};
         colorParams.lutData = theme.Lut().data();
         colorParams.avgRgb = theme.AverageRgb();
@@ -458,8 +444,8 @@ namespace Mandelbrot
 
         return EnsureGpuSolver().RenderMovieBand(
             bandConfig,
-            hpX,
-            hpY,
+            bandConfig.hpCenterX,
+            bandConfig.hpCenterY,
             m_deepCache,
             topHalo,
             visibleRows,
