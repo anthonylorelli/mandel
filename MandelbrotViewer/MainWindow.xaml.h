@@ -10,10 +10,8 @@
 #include "ImageExport.h"
 #include "MovieExport.h"
 #include <winrt/Windows.UI.ViewManagement.h>
-#include <atomic>
 #include <chrono>
 #include <memory>
-#include <thread>
 
 namespace winrt::MandelbrotViewer::implementation
 {
@@ -171,8 +169,6 @@ namespace winrt::MandelbrotViewer::implementation
         void UploadPixelsToBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
             const std::vector<uint32_t>& pixels);
         std::shared_ptr<const Mandelbrot::RenderColorRequest> GetLiveColorRequest();
-        void StartShaderWarmup();
-        void StopShaderWarmup(bool join = true);
         void RecolorBuffer(bool includeJulia = true);
         void RecolorBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
             const Mandelbrot::MandelbrotConfig& config, const std::vector<float>& iterations,
@@ -273,10 +269,6 @@ namespace winrt::MandelbrotViewer::implementation
         Mandelbrot::BigFloat m_zoomTargetY{ 0.0 };
         std::chrono::steady_clock::time_point m_lastZoomFrameTime{};
         std::chrono::steady_clock::time_point m_lastHudUpdateTime{};
-
-        bool m_shaderWarmupStarted{ false };
-        std::atomic<bool> m_shaderWarmupCancel{ false };
-        std::thread m_shaderWarmupThread;
 
         bool m_isDragging{ false };
         bool m_dragHasMoved{ false };

@@ -89,7 +89,6 @@ namespace winrt::MandelbrotViewer::implementation
     {
         if (IsBlockingExportActive() || IsExportDialogOpen()) return;
         StopJuliaTravel(false);
-        StartShaderWarmup();
         if (m_autoPickInterestingTarget && m_zoomInDirection)
         {
             if (!m_hasCurrentFrame || !m_hasActiveRandomTarget ||

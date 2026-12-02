@@ -1,11 +1,10 @@
-#include "GpuFractalShaders.h"
+#ifndef MANDEL_SHALLOW_COMMON_HLSLI
+#define MANDEL_SHALLOW_COMMON_HLSLI
 
-namespace Mandelbrot::detail
-{
-    namespace
-    {
-        // Shader 1: Direct FP32 evaluation for shallow zooms (zoom < 16.0), all 8 FractalTypes + Julia.
-        constexpr const char* kShallowShaderSrc = R"(
+#include "PhaseCurve.hlsli"
+#include "OrbitColor.hlsli"
+#include "WorkgroupCompact.hlsli"
+
 cbuffer Params : register(b0)
 {
     uint width;
@@ -30,7 +29,7 @@ Buffer<uint> SubpixelIndices : register(t4);
 Buffer<uint> SubpixelCountSrv : register(t7);
 RWStructuredBuffer<float> OutIters : register(u0);
 RWStructuredBuffer<float> OutSubpixelsFlat : register(u1);
-)" MANDEL_HLSL_NEWTON_HELPERS MANDEL_HLSL_ORBIT_COLOR_HELPERS R"(
+
 float FinishSmoothEscape(uint fType, uint iter, float zr, float zi, float prevZr, float prevZi, float cx, float cy)
 {
     float zr2 = zr * zr;
@@ -119,12 +118,12 @@ float EvalShallowSample(float xCoord, float yCoord)
             float mod2 = zr2 + zi2;
             if (coloringMode != 0u && iter > 0u)
             {
-                SampleOrbitColor(zr, zi, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+                SampleOrbitColor(coloringMode, zr, zi, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
             if (!isfinite(mod2) || mod2 > bailout2)
             {
                 if (coloringMode != 0u)
-                    return FinishOrbitColor(fractalType, iter, mod2, bailout2, stripeSum, prevStripeSum, stripeCount, minDist);
+                    return FinishOrbitColor(coloringMode, smoothFlag, fractalType, iter, mod2, bailout2, stripeSum, prevStripeSum, stripeCount, minDist);
                 if (smoothFlag == 0u) return float(iter);
                 return FinishSmoothEscape(fractalType, iter, zr, zi, 0.0f, 0.0f, jcx, jcy);
             }
@@ -220,7 +219,7 @@ float EvalShallowSample(float xCoord, float yCoord)
             ++iter;
             if (coloringMode != 0u)
             {
-                SampleOrbitColor(zr, zi, zr2 + zi2, stripeSum, prevStripeSum, stripeCount, minDist);
+                SampleOrbitColor(coloringMode, zr, zi, zr2 + zi2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
             if (zr == chkZr && zi == chkZi)
             {
@@ -235,7 +234,7 @@ float EvalShallowSample(float xCoord, float yCoord)
         }
         if (iter >= maxIter) return -1.0f;
         if (coloringMode != 0u)
-            return FinishOrbitColor(0u, iter, zr2 + zi2, effBailout2, stripeSum, prevStripeSum, stripeCount, minDist);
+            return FinishOrbitColor(coloringMode, smoothFlag, 0u, iter, zr2 + zi2, effBailout2, stripeSum, prevStripeSum, stripeCount, minDist);
         if (smoothFlag == 0u) return float(iter);
         return FinishSmoothEscape(0u, iter, zr, zi, 0.0f, 0.0f, cx, cy);
     }
@@ -291,7 +290,7 @@ float EvalShallowSample(float xCoord, float yCoord)
         ++iter;
         if (coloringMode != 0u)
         {
-            SampleOrbitColor(zr, zi, zr2 + zi2, stripeSum, prevStripeSum, stripeCount, minDist);
+            SampleOrbitColor(coloringMode, zr, zi, zr2 + zi2, stripeSum, prevStripeSum, stripeCount, minDist);
         }
         if (zr == chkZr && zi == chkZi && (fractalType != 6u || (prevZr == chkPrevZr && prevZi == chkPrevZi)))
         {
@@ -309,41 +308,9 @@ float EvalShallowSample(float xCoord, float yCoord)
 
     if (iter >= maxIter) return -1.0f;
     if (coloringMode != 0u)
-        return FinishOrbitColor(fractalType, iter, zr2 + zi2, effBailout2, stripeSum, prevStripeSum, stripeCount, minDist);
+        return FinishOrbitColor(coloringMode, smoothFlag, fractalType, iter, zr2 + zi2, effBailout2, stripeSum, prevStripeSum, stripeCount, minDist);
     if (smoothFlag == 0u) return float(iter);
     return FinishSmoothEscape(fractalType, iter, zr, zi, prevZr, prevZi, cx, cy);
 }
 
-[numthreads(16, 16, 1)]
-void CSPrimary(uint3 tid : SV_DispatchThreadID)
-{
-    uint py = tid.y + rowOffset;
-    if (tid.x >= width || py >= height) return;
-    if (tid.x >= skipX0 && tid.x < skipX1 && py >= skipY0 && py < skipY1) return;
-    float xc = ColCoords[tid.x * 3u + 1u];
-    float yc = RowCoords[py * 3u + 1u];
-    OutIters[(tid.y + outRowOffset) * width + tid.x] = EvalShallowSample(xc, yc);
-}
-
-[numthreads(256, 1, 1)]
-void CSSubpixels(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
-{
-    uint activeTotal = (subpixelTotal == 0xFFFFFFFFu) ? (SubpixelCountSrv[0] * 4u) : subpixelTotal;
-    uint sIdx = (gid.y * 32768u + gid.x) * 256u + gi;
-    if (sIdx >= activeTotal) return;
-    uint pix = SubpixelIndices[sIdx >> 2];
-    uint corner = sIdx & 3u;
-    uint py = pix / width;
-    uint px = pix - py * width;
-    uint kx = (corner & 1u) ? 2u : 0u;
-    uint ky = (corner & 2u) ? 2u : 0u;
-    OutSubpixelsFlat[sIdx] = EvalShallowSample(ColCoords[px * 3u + kx], RowCoords[py * 3u + ky]);
-}
-)";
-    }
-
-    const char* GetShallowShaderSource() noexcept
-    {
-        return kShallowShaderSrc;
-    }
-}
+#endif // MANDEL_SHALLOW_COMMON_HLSLI

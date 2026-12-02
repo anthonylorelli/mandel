@@ -197,7 +197,6 @@
     <ClInclude Include="DeepZoomSolver.h" />
     <ClInclude Include="GpuSolverTypes.h" />
     <ClInclude Include="GpuMandelbrotBla.h" />
-    <ClInclude Include="GpuFractalShaders.h" />
     <ClInclude Include="GpuFractalSolver.h" />
     <ClInclude Include="GpuFractalSolverImpl.h" />
     <ClInclude Include="MandelbrotSimd.h" />

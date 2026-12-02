@@ -355,9 +355,6 @@ namespace winrt::MandelbrotViewer::implementation
             if (self->m_animateTimer) self->m_animateTimer.Stop();
             if (self->m_renderer) self->m_renderer->Stop();
             if (self->m_juliaRenderer) self->m_juliaRenderer->Stop();
-            // Signal warmup threads to stop and boost priority without blocking window teardown;
-            // ~MainWindow() joins cleanly before process static destructors run.
-            self->StopShaderWarmup(false);
         });
     }
 
@@ -368,31 +365,6 @@ namespace winrt::MandelbrotViewer::implementation
         if (m_imageExporter) m_imageExporter->Stop();
         if (m_renderer) m_renderer->Stop();
         if (m_juliaRenderer) m_juliaRenderer->Stop();
-        StopShaderWarmup(true);
-    }
-
-    void MainWindow::StartShaderWarmup()
-    {
-        if (m_shaderWarmupStarted || m_isClosed || !m_renderer || !m_renderer->IsGpuAvailable()) return;
-        m_shaderWarmupStarted = true;
-        m_shaderWarmupCancel.store(false, std::memory_order_relaxed);
-        m_shaderWarmupThread = std::thread([cancel = &m_shaderWarmupCancel]()
-        {
-            Mandelbrot::MandelbrotEngine::PrecompileGpuShaders(cancel);
-        });
-    }
-
-    void MainWindow::StopShaderWarmup(bool join)
-    {
-        m_shaderWarmupCancel.store(true, std::memory_order_relaxed);
-        if (m_shaderWarmupThread.joinable())
-        {
-            SetThreadPriority(m_shaderWarmupThread.native_handle(), THREAD_PRIORITY_NORMAL);
-            if (join)
-            {
-                m_shaderWarmupThread.join();
-            }
-        }
     }
 
     void MainWindow::InitializeControls()
@@ -643,7 +615,6 @@ namespace winrt::MandelbrotViewer::implementation
         ApplyPresentationTransform();
         m_lastHudUpdateTime = std::chrono::steady_clock::now();
         UpdateHud(m_lastFractalTimeMs, m_lastColorTimeMs);
-        StartShaderWarmup();
     }
 
     void MainWindow::OnZoomRendering()

@@ -1,21 +1,13 @@
 #include "GpuFractalSolverImpl.h"
-#include "GpuFractalShaders.h"
-
-#include <d3dcompiler.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iterator>
-#include <mutex>
-#include <thread>
 #include <utility>
-#include <vector>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "d3dcompiler.lib")
 
 namespace Mandelbrot
 {
@@ -24,80 +16,58 @@ namespace Mandelbrot
         using Microsoft::WRL::ComPtr;
         using namespace detail;
 
-        struct LazyShaderBlob
+        // Precompiled DXBC (cs_5_0, /O3) shader bytecode headers generated at build time by <FxCompile>.
+        #include "ShallowPrimary.h"
+        #include "ShallowSubpixels.h"
+        #include "LdsPrimary.h"
+        #include "LdsSubpixels.h"
+        #include "LdsBlaPrimary.h"
+        #include "LdsBlaSubpixels.h"
+        #include "LdsBlaStage0.h"
+        #include "LdsBlaResume.h"
+        #include "LdsBlaSubStage0.h"
+        #include "LdsBlaSubResume.h"
+        #include "DeepExpPrimary.h"
+        #include "DeepExpSubpixels.h"
+        #include "DeepExpStage0.h"
+        #include "DeepExpResume.h"
+        #include "DeepExpSubStage0.h"
+        #include "DeepExpSubResume.h"
+        #include "PostDetectBoundaries.h"
+        #include "PostBuildIndirect.h"
+        #include "PostBuildActiveIndirect.h"
+        #include "PostResolveAndBlend.h"
+        #include "PostShutterMotionBlur.h"
+
+        struct ShaderBytecodeSpan
         {
-            std::once_flag flag;
-            ComPtr<ID3DBlob> blob;
+            const void* data;
+            size_t size;
         };
 
-        struct ShaderSpec
-        {
-            const char* (*sourceFn)();
-            const char* entryPoint;
-        };
-
-        const ShaderSpec& GetShaderSpec(GpuShaderId id) noexcept
-        {
-            static constexpr std::array<ShaderSpec, kGpuShaderCount> kSpecs{ {
-                { &GetShallowShaderSource,        "CSPrimary" },
-                { &GetShallowShaderSource,        "CSSubpixels" },
-                { &GetPerturbLdsShaderSource,     "CSPrimary" },
-                { &GetPerturbLdsShaderSource,     "CSSubpixels" },
-                { &GetPerturbLdsBlaShaderSource,  "CSPrimary" },
-                { &GetPerturbLdsBlaShaderSource,  "CSSubpixels" },
-                { &GetPerturbLdsBlaShaderSource,  "CSPrimaryStage0" },
-                { &GetPerturbLdsBlaShaderSource,  "CSPrimaryResume" },
-                { &GetPerturbLdsBlaShaderSource,  "CSSubpixelsStage0" },
-                { &GetPerturbLdsBlaShaderSource,  "CSSubpixelsResume" },
-                { &GetPerturbDeepExpShaderSource, "CSPrimary" },
-                { &GetPerturbDeepExpShaderSource, "CSSubpixels" },
-                { &GetPerturbDeepExpShaderSource, "CSPrimaryStage0" },
-                { &GetPerturbDeepExpShaderSource, "CSPrimaryResume" },
-                { &GetPerturbDeepExpShaderSource, "CSSubpixelsStage0" },
-                { &GetPerturbDeepExpShaderSource, "CSSubpixelsResume" },
-                { &GetMovieDetectShaderSource,    "CSDetectBoundaries" },
-                { &GetMovieDetectShaderSource,    "CSBuildIndirectArgs" },
-                { &GetMovieDetectShaderSource,    "CSBuildActiveIndirectArgs" },
-                { &GetMovieResolveShaderSource,   "CSResolveAndBlend" },
-                { &GetMovieShutterShaderSource,   "CSShutterMotionBlur" }
-            } };
-            return kSpecs[static_cast<size_t>(id)];
-        }
-
-        ID3DBlob* GetCompiledShaderBlob(GpuShaderId id)
-        {
-            static std::array<LazyShaderBlob, kGpuShaderCount> cache;
-            auto& slot = cache[static_cast<size_t>(id)];
-            std::call_once(slot.flag, [id, &slot]()
-            {
-                const auto& spec = GetShaderSpec(id);
-                const char* src = spec.sourceFn();
-                ComPtr<ID3DBlob> err;
-                const HRESULT hr = D3DCompile(
-                    src,
-                    std::strlen(src),
-                    spec.entryPoint,
-                    nullptr,
-                    nullptr,
-                    spec.entryPoint,
-                    "cs_5_0",
-                    D3DCOMPILE_OPTIMIZATION_LEVEL3,
-                    0,
-                    &slot.blob,
-                    &err);
-#if defined(_DEBUG) && defined(_WIN32)
-                if (FAILED(hr) && err && err->GetBufferPointer())
-                {
-                    OutputDebugStringA(static_cast<const char*>(err->GetBufferPointer()));
-                }
-#endif
-                if (FAILED(hr))
-                {
-                    slot.blob.Reset();
-                }
-            });
-            return slot.blob.Get();
-        }
+        constexpr std::array<ShaderBytecodeSpan, kGpuShaderCount> kPrebuiltShaders{ {
+            { g_ShallowPrimary,          sizeof(g_ShallowPrimary) },
+            { g_ShallowSubpixels,        sizeof(g_ShallowSubpixels) },
+            { g_LdsPrimary,              sizeof(g_LdsPrimary) },
+            { g_LdsSubpixels,            sizeof(g_LdsSubpixels) },
+            { g_LdsBlaPrimary,           sizeof(g_LdsBlaPrimary) },
+            { g_LdsBlaSubpixels,         sizeof(g_LdsBlaSubpixels) },
+            { g_LdsBlaStage0,            sizeof(g_LdsBlaStage0) },
+            { g_LdsBlaResume,            sizeof(g_LdsBlaResume) },
+            { g_LdsBlaSubStage0,         sizeof(g_LdsBlaSubStage0) },
+            { g_LdsBlaSubResume,         sizeof(g_LdsBlaSubResume) },
+            { g_DeepExpPrimary,          sizeof(g_DeepExpPrimary) },
+            { g_DeepExpSubpixels,        sizeof(g_DeepExpSubpixels) },
+            { g_DeepExpStage0,           sizeof(g_DeepExpStage0) },
+            { g_DeepExpResume,           sizeof(g_DeepExpResume) },
+            { g_DeepExpSubStage0,        sizeof(g_DeepExpSubStage0) },
+            { g_DeepExpSubResume,        sizeof(g_DeepExpSubResume) },
+            { g_PostDetectBoundaries,    sizeof(g_PostDetectBoundaries) },
+            { g_PostBuildIndirect,       sizeof(g_PostBuildIndirect) },
+            { g_PostBuildActiveIndirect, sizeof(g_PostBuildActiveIndirect) },
+            { g_PostResolveAndBlend,     sizeof(g_PostResolveAndBlend) },
+            { g_PostShutterMotionBlur,   sizeof(g_PostShutterMotionBlur) }
+        } };
 
         size_t GrowCapacityBytes(size_t currentBytes, size_t neededBytes) noexcept
         {
@@ -113,99 +83,12 @@ namespace Mandelbrot
         }
     }
 
-    GpuFractalSolver::Impl::Impl(bool allowSoftware)
-        : allowSoftwareAdapter(allowSoftware)
+    // -------------------------------------------------------------------------
+    // GpuDeviceContext
+    // -------------------------------------------------------------------------
+
+    bool GpuDeviceContext::CreateDeviceAndSharedBuffers() noexcept
     {
-        if (!InitializeDeviceLocked())
-        {
-            nextRecoveryAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(recoveryBackoffSec);
-            nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
-        }
-    }
-
-    void GpuFractalSolver::Impl::ReleaseDeviceResourcesLocked() noexcept
-    {
-        available.store(false, std::memory_order_release);
-        usingSoftwareAdapter.store(false, std::memory_order_release);
-
-        for (auto& s : shaders) s.Reset();
-        constantBuffer.Reset();
-
-        outItersBuf.Reset(); outItersStaging.Reset(); outItersUav.Reset(); outItersSrv.Reset();
-        outItersCapElems = 0; outItersStagingCapBytes = 0;
-
-        subIdxBuf.Reset(); subIdxSrv.Reset(); subIdxCapElems = 0;
-
-        subOutBuf.Reset(); subOutStaging.Reset(); subOutUav.Reset(); subOutSrv.Reset();
-        subOutCapFloats = 0; subOutStagingCapBytes = 0;
-
-        subCounterBuf.Reset(); subCounterStaging.Reset(); subCounterUav.Reset(); subCounterSrv.Reset();
-        subCounterStagingCapBytes = 0;
-
-        activeStateBuf.Reset(); activeStateUav.Reset(); activeStateCapElems = 0;
-        activeCycleBuf.Reset(); activeCycleUav.Reset(); activeCycleCapElems = 0;
-
-        for (int i = 0; i < 2; ++i)
-        {
-            activeIdxBuf[i].Reset(); activeIdxUav[i].Reset(); activeIdxSrv[i].Reset();
-            activeIdxCapElems[i] = 0;
-            activeCountBuf[i].Reset(); activeCountUav[i].Reset(); activeCountSrv[i].Reset();
-        }
-
-        indirectArgsBuf.Reset(); indirectArgsUav.Reset();
-
-        paletteLutBuf.Reset(); paletteLutSrv.Reset(); uploadedLutHash = 0; hasUploadedLut = false;
-        histCdfBuf.Reset(); histCdfSrv.Reset(); uploadedHistHash = 0; hasUploadedHist = false;
-
-        gpuSubIdxBuf.Reset(); gpuSubIdxUav.Reset(); gpuSubIdxSrv.Reset(); gpuSubIdxCapElems = 0;
-
-        pixelSubInfoBuf.Reset(); pixelSubInfoStaging.Reset(); pixelSubInfoUav.Reset(); pixelSubInfoSrv.Reset();
-        pixelSubInfoCapElems = 0; pixelSubInfoStagingCapBytes = 0;
-
-        accumPixelsBuf.Reset(); accumPixelsStaging.Reset(); accumPixelsUav.Reset(); accumPixelsSrv.Reset();
-        accumPixelsCapElems = 0; accumPixelsStagingCapBytes = 0;
-        movieFullFrameAccum = false;
-        movieShutterBlur = false;
-        movieFrameWidth = 0;
-        movieFrameHeight = 0;
-
-        shutterPixelsBuf.Reset(); shutterPixelsUav.Reset(); shutterPixelsCapElems = 0;
-
-        colCoordsBuf.Reset(); rowCoordsBuf.Reset(); colCoordsSrv.Reset(); rowCoordsSrv.Reset();
-        colCoordsCapFloats = 0; rowCoordsCapFloats = 0;
-
-        colCoordsExpBuf.Reset(); rowCoordsExpBuf.Reset(); colCoordsExpSrv.Reset(); rowCoordsExpSrv.Reset();
-        colCoordsExpCapElems = 0; rowCoordsExpCapElems = 0;
-        hasUploadedCols = false;
-
-        orbitFastBuf.Reset(); orbitFastSrv.Reset(); orbitFastCapElems = 0;
-        orbitFullBuf.Reset(); orbitFullSrv.Reset(); orbitFullCapElems = 0;
-        blaF32Buf.Reset(); blaF32Srv.Reset(); blaF32CapElems = 0;
-        blaExpBuf.Reset(); blaExpSrv.Reset(); blaExpCapElems = 0;
-        blaMetaBuf.Reset(); blaMetaSrv.Reset();
-
-        uploadedCachePtr = nullptr;
-        uploadedOrbitVersion = 0;
-        uploadedRefLen = -1;
-        uploadedHasDeepExpOrbit = false;
-
-        uploadedBlaCachePtr = nullptr;
-        uploadedBlaOrbitVersion = 0;
-        uploadedBlaRefLen = -1;
-        uploadedBlaCMax = 0.0;
-        uploadedBlaForceDeepExp = false;
-        uploadedHasBlaF32 = false;
-        uploadedHasBlaExp = false;
-        blaBuilder.Clear();
-
-        context.Reset();
-        device.Reset();
-    }
-
-    bool GpuFractalSolver::Impl::InitializeDeviceLocked() noexcept
-    {
-        ReleaseDeviceResourcesLocked();
-
         const D3D_FEATURE_LEVEL featureLevels[]{ D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
         D3D_FEATURE_LEVEL flOut{};
 
@@ -281,7 +164,6 @@ namespace Mandelbrot
 
         if (!device || !context)
         {
-            ReleaseDeviceResourcesLocked();
             return false;
         }
 
@@ -292,7 +174,6 @@ namespace Mandelbrot
         cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(device->CreateBuffer(&cbDesc, nullptr, &constantBuffer)))
         {
-            ReleaseDeviceResourcesLocked();
             return false;
         }
 
@@ -305,7 +186,6 @@ namespace Mandelbrot
         metaDesc.StructureByteStride = 8;
         if (FAILED(device->CreateBuffer(&metaDesc, nullptr, &blaMetaBuf)))
         {
-            ReleaseDeviceResourcesLocked();
             return false;
         }
         D3D11_SHADER_RESOURCE_VIEW_DESC metaSrvDesc{};
@@ -313,36 +193,93 @@ namespace Mandelbrot
         metaSrvDesc.Buffer.NumElements = 32;
         if (FAILED(device->CreateShaderResourceView(blaMetaBuf.Get(), &metaSrvDesc, &blaMetaSrv)))
         {
-            ReleaseDeviceResourcesLocked();
             return false;
         }
 
-        // Fixed small GPU-resident buffers for fused movie post-processing
+        D3D11_BUFFER_DESC indirectDesc{};
+        indirectDesc.ByteWidth = 16;
+        indirectDesc.Usage = D3D11_USAGE_DEFAULT;
+        indirectDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        indirectDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC indirectUavDesc{};
+        indirectUavDesc.Format = DXGI_FORMAT_R32_UINT;
+        indirectUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        indirectUavDesc.Buffer.NumElements = 4;
+        if (FAILED(device->CreateBuffer(&indirectDesc, nullptr, &indirectArgsBuf)) ||
+            FAILED(device->CreateUnorderedAccessView(indirectArgsBuf.Get(), &indirectUavDesc, &indirectArgsUav)))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    void GpuDeviceContext::MarkAvailable() noexcept
+    {
+        recoveryBackoffSec = 2;
+        nextRecoveryAttempt = {};
+        nextRecoverySteadyNs.store(0, std::memory_order_release);
+        available.store(true, std::memory_order_release);
+    }
+
+    void GpuDeviceContext::RecordRecoveryBackoff() noexcept
+    {
+        nextRecoveryAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(recoveryBackoffSec);
+        nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
+        recoveryBackoffSec = std::min<uint32_t>(30u, recoveryBackoffSec * 2u);
+    }
+
+    void GpuDeviceContext::UnbindComputeResources() noexcept
+    {
+        if (!context) return;
+        ID3D11UnorderedAccessView* nullUavs[6]{};
+        context->CSSetUnorderedAccessViews(0, 6, nullUavs, nullptr);
+        ID3D11ShaderResourceView* nullSrvs[9]{};
+        context->CSSetShaderResources(0, 9, nullSrvs);
+    }
+
+    void GpuDeviceContext::Release() noexcept
+    {
+        available.store(false, std::memory_order_release);
+        usingSoftwareAdapter.store(false, std::memory_order_release);
+
+        for (auto& s : shaders) s.Reset();
+        constantBuffer.Reset();
+        indirectArgsBuf.Reset();
+        indirectArgsUav.Reset();
+        blaMetaBuf.Reset();
+        blaMetaSrv.Reset();
+        context.Reset();
+        device.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // GpuBufferPool
+    // -------------------------------------------------------------------------
+
+    bool GpuBufferPool::InitializeFixedBuffers(ID3D11Device* device) noexcept
+    {
+        if (!device) return false;
+
         D3D11_BUFFER_DESC counterDesc{};
         counterDesc.ByteWidth = 16;
         counterDesc.Usage = D3D11_USAGE_DEFAULT;
         counterDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(device->CreateBuffer(&counterDesc, nullptr, &subCounterBuf)))
-        {
-            ReleaseDeviceResourcesLocked();
-            return false;
-        }
+
         D3D11_UNORDERED_ACCESS_VIEW_DESC counterUavDesc{};
         counterUavDesc.Format = DXGI_FORMAT_R32_UINT;
         counterUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         counterUavDesc.Buffer.NumElements = 4;
-        if (FAILED(device->CreateUnorderedAccessView(subCounterBuf.Get(), &counterUavDesc, &subCounterUav)))
-        {
-            ReleaseDeviceResourcesLocked();
-            return false;
-        }
+
         D3D11_SHADER_RESOURCE_VIEW_DESC counterSrvDesc{};
         counterSrvDesc.Format = DXGI_FORMAT_R32_UINT;
         counterSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
         counterSrvDesc.Buffer.NumElements = 4;
-        if (FAILED(device->CreateShaderResourceView(subCounterBuf.Get(), &counterSrvDesc, &subCounterSrv)))
+
+        if (FAILED(device->CreateBuffer(&counterDesc, nullptr, &subCounterBuf)) ||
+            FAILED(device->CreateUnorderedAccessView(subCounterBuf.Get(), &counterUavDesc, &subCounterUav)) ||
+            FAILED(device->CreateShaderResourceView(subCounterBuf.Get(), &counterSrvDesc, &subCounterSrv)))
         {
-            ReleaseDeviceResourcesLocked();
             return false;
         }
 
@@ -352,40 +289,95 @@ namespace Mandelbrot
                 FAILED(device->CreateUnorderedAccessView(activeCountBuf[i].Get(), &counterUavDesc, &activeCountUav[i])) ||
                 FAILED(device->CreateShaderResourceView(activeCountBuf[i].Get(), &counterSrvDesc, &activeCountSrv[i])))
             {
-                ReleaseDeviceResourcesLocked();
                 return false;
             }
         }
 
-        D3D11_BUFFER_DESC indirectDesc{};
-        indirectDesc.ByteWidth = 16;
-        indirectDesc.Usage = D3D11_USAGE_DEFAULT;
-        indirectDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-        indirectDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
-        if (FAILED(device->CreateBuffer(&indirectDesc, nullptr, &indirectArgsBuf)) ||
-            FAILED(device->CreateUnorderedAccessView(indirectArgsBuf.Get(), &counterUavDesc, &indirectArgsUav)))
+        return true;
+    }
+
+    void GpuBufferPool::Release() noexcept
+    {
+        outItersBuf.Reset(); outItersStaging.Reset(); outItersUav.Reset(); outItersSrv.Reset();
+        outItersCapElems = 0; outItersStagingCapBytes = 0;
+
+        subIdxBuf.Reset(); subIdxSrv.Reset(); subIdxCapElems = 0;
+
+        subOutBuf.Reset(); subOutStaging.Reset(); subOutUav.Reset(); subOutSrv.Reset();
+        subOutCapFloats = 0; subOutStagingCapBytes = 0;
+
+        subCounterBuf.Reset(); subCounterStaging.Reset(); subCounterUav.Reset(); subCounterSrv.Reset();
+        subCounterStagingCapBytes = 0;
+
+        activeStateBuf.Reset(); activeStateUav.Reset(); activeStateCapElems = 0;
+        activeCycleBuf.Reset(); activeCycleUav.Reset(); activeCycleCapElems = 0;
+
+        for (int i = 0; i < 2; ++i)
         {
-            ReleaseDeviceResourcesLocked();
-            return false;
+            activeIdxBuf[i].Reset(); activeIdxUav[i].Reset(); activeIdxSrv[i].Reset();
+            activeIdxCapElems[i] = 0;
+            activeCountBuf[i].Reset(); activeCountUav[i].Reset(); activeCountSrv[i].Reset();
         }
+
+        gpuSubIdxBuf.Reset(); gpuSubIdxUav.Reset(); gpuSubIdxSrv.Reset(); gpuSubIdxCapElems = 0;
+
+        pixelSubInfoBuf.Reset(); pixelSubInfoStaging.Reset(); pixelSubInfoUav.Reset(); pixelSubInfoSrv.Reset();
+        pixelSubInfoCapElems = 0; pixelSubInfoStagingCapBytes = 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // GpuPerturbResources
+    // -------------------------------------------------------------------------
+
+    void GpuPerturbResources::Release() noexcept
+    {
+        colCoordsBuf.Reset(); rowCoordsBuf.Reset(); colCoordsSrv.Reset(); rowCoordsSrv.Reset();
+        colCoordsCapFloats = 0; rowCoordsCapFloats = 0;
+
+        colCoordsExpBuf.Reset(); rowCoordsExpBuf.Reset(); colCoordsExpSrv.Reset(); rowCoordsExpSrv.Reset();
+        colCoordsExpCapElems = 0; rowCoordsExpCapElems = 0;
+        hasUploadedCols = false;
+
+        orbitFastBuf.Reset(); orbitFastSrv.Reset(); orbitFastCapElems = 0;
+        orbitFullBuf.Reset(); orbitFullSrv.Reset(); orbitFullCapElems = 0;
+        blaF32Buf.Reset(); blaF32Srv.Reset(); blaF32CapElems = 0;
+        blaExpBuf.Reset(); blaExpSrv.Reset(); blaExpCapElems = 0;
+
+        uploadedCachePtr = nullptr;
+        uploadedOrbitVersion = 0;
+        uploadedRefLen = -1;
+        uploadedHasDeepExpOrbit = false;
+
+        uploadedBlaCachePtr = nullptr;
+        uploadedBlaOrbitVersion = 0;
+        uploadedBlaRefLen = -1;
+        uploadedBlaCMax = 0.0;
+        uploadedBlaForceDeepExp = false;
+        uploadedHasBlaF32 = false;
+        uploadedHasBlaExp = false;
+        blaBuilder.Clear();
+    }
+
+    // -------------------------------------------------------------------------
+    // GpuMovieFrameState
+    // -------------------------------------------------------------------------
+
+    bool GpuMovieFrameState::InitializeFixedBuffers(ID3D11Device* device) noexcept
+    {
+        if (!device) return false;
 
         D3D11_BUFFER_DESC lutDesc{};
         lutDesc.ByteWidth = static_cast<UINT>(kPaletteLutSize * sizeof(uint32_t));
         lutDesc.Usage = D3D11_USAGE_DYNAMIC;
         lutDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         lutDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(device->CreateBuffer(&lutDesc, nullptr, &paletteLutBuf)))
-        {
-            ReleaseDeviceResourcesLocked();
-            return false;
-        }
         D3D11_SHADER_RESOURCE_VIEW_DESC lutSrvDesc{};
         lutSrvDesc.Format = DXGI_FORMAT_R32_UINT;
         lutSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
         lutSrvDesc.Buffer.NumElements = static_cast<UINT>(kPaletteLutSize);
-        if (FAILED(device->CreateShaderResourceView(paletteLutBuf.Get(), &lutSrvDesc, &paletteLutSrv)))
+        if (FAILED(device->CreateBuffer(&lutDesc, nullptr, &paletteLutBuf)) ||
+            FAILED(device->CreateShaderResourceView(paletteLutBuf.Get(), &lutSrvDesc, &paletteLutSrv)))
         {
-            ReleaseDeviceResourcesLocked();
             return false;
         }
 
@@ -394,55 +386,102 @@ namespace Mandelbrot
         histDesc.Usage = D3D11_USAGE_DYNAMIC;
         histDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         histDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(device->CreateBuffer(&histDesc, nullptr, &histCdfBuf)))
-        {
-            ReleaseDeviceResourcesLocked();
-            return false;
-        }
         D3D11_SHADER_RESOURCE_VIEW_DESC histSrvDesc{};
         histSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
         histSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
         histSrvDesc.Buffer.NumElements = static_cast<UINT>(kHistogramCdfSize);
-        if (FAILED(device->CreateShaderResourceView(histCdfBuf.Get(), &histSrvDesc, &histCdfSrv)))
+        if (FAILED(device->CreateBuffer(&histDesc, nullptr, &histCdfBuf)) ||
+            FAILED(device->CreateShaderResourceView(histCdfBuf.Get(), &histSrvDesc, &histCdfSrv)))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    void GpuMovieFrameState::ResetActiveFrame() noexcept
+    {
+        movieFullFrameAccum = false;
+        movieShutterBlur = false;
+        movieFrameWidth = 0;
+        movieFrameHeight = 0;
+    }
+
+    void GpuMovieFrameState::Release() noexcept
+    {
+        paletteLutBuf.Reset(); paletteLutSrv.Reset(); uploadedLutHash = 0; hasUploadedLut = false;
+        histCdfBuf.Reset(); histCdfSrv.Reset(); uploadedHistHash = 0; hasUploadedHist = false;
+
+        accumPixelsBuf.Reset(); accumPixelsStaging.Reset(); accumPixelsUav.Reset(); accumPixelsSrv.Reset();
+        accumPixelsCapElems = 0; accumPixelsStagingCapBytes = 0;
+        ResetActiveFrame();
+
+        shutterPixelsBuf.Reset(); shutterPixelsUav.Reset(); shutterPixelsCapElems = 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // GpuFractalSolver::Impl
+    // -------------------------------------------------------------------------
+
+    GpuFractalSolver::Impl::Impl(bool allowSoftware)
+    {
+        dev.allowSoftwareAdapter = allowSoftware;
+        if (!InitializeDeviceLocked())
+        {
+            dev.nextRecoveryAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(dev.recoveryBackoffSec);
+            dev.nextRecoverySteadyNs.store(ToSteadyNs(dev.nextRecoveryAttempt), std::memory_order_release);
+        }
+    }
+
+    void GpuFractalSolver::Impl::ReleaseDeviceResourcesLocked() noexcept
+    {
+        movie.Release();
+        perturb.Release();
+        buffers.Release();
+        dev.Release();
+    }
+
+    bool GpuFractalSolver::Impl::InitializeDeviceLocked() noexcept
+    {
+        ReleaseDeviceResourcesLocked();
+
+        if (!dev.CreateDeviceAndSharedBuffers() ||
+            !buffers.InitializeFixedBuffers(dev.device.Get()) ||
+            !movie.InitializeFixedBuffers(dev.device.Get()))
         {
             ReleaseDeviceResourcesLocked();
             return false;
         }
 
-        recoveryBackoffSec = 2;
-        nextRecoveryAttempt = {};
-        nextRecoverySteadyNs.store(0, std::memory_order_release);
-        available.store(true, std::memory_order_release);
+        dev.MarkAvailable();
         return true;
     }
 
     bool GpuFractalSolver::Impl::TryRecoverDeviceLocked() noexcept
     {
-        if (available.load(std::memory_order_acquire)) return true;
+        if (dev.available.load(std::memory_order_acquire)) return true;
         const auto now = std::chrono::steady_clock::now();
-        if (now < nextRecoveryAttempt) return false;
+        if (now < dev.nextRecoveryAttempt) return false;
         if (InitializeDeviceLocked()) return true;
-        nextRecoveryAttempt = now + std::chrono::seconds(recoveryBackoffSec);
-        nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
-        recoveryBackoffSec = std::min<uint32_t>(30u, recoveryBackoffSec * 2u);
+        dev.RecordRecoveryBackoff();
         return false;
     }
 
     bool GpuFractalSolver::Impl::EnsureAvailableWithRecovery() noexcept
     {
-        if (available.load(std::memory_order_acquire)) return true;
+        if (dev.available.load(std::memory_order_acquire)) return true;
         const int64_t nowNs = ToSteadyNs(std::chrono::steady_clock::now());
-        if (nowNs < nextRecoverySteadyNs.load(std::memory_order_acquire))
+        if (nowNs < dev.nextRecoverySteadyNs.load(std::memory_order_acquire))
         {
             return false;
         }
-        std::lock_guard lock(mutex);
+        std::lock_guard lock(dev.mutex);
         return TryRecoverDeviceLocked();
     }
 
     bool GpuFractalSolver::Impl::CanSupportConfig(const FractalConfig& config) const noexcept
     {
-        if (!available.load(std::memory_order_acquire) || config.width <= 0 || config.height <= 0 || config.maxIterations < 0 ||
+        if (!dev.available.load(std::memory_order_acquire) || config.width <= 0 || config.height <= 0 || config.maxIterations < 0 ||
             !std::isfinite(config.zoom) || !(config.zoom > 0.0))
         {
             return false;
@@ -521,7 +560,7 @@ namespace Mandelbrot
         }
 
         ComPtr<ID3D11Buffer> newBuf;
-        if (FAILED(device->CreateBuffer(&desc, nullptr, &newBuf)))
+        if (FAILED(dev.device->CreateBuffer(&desc, nullptr, &newBuf)))
         {
             CheckDeviceLost();
             return false;
@@ -536,7 +575,7 @@ namespace Mandelbrot
             uavDesc.Format = viewFormat;
             uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
             uavDesc.Buffer.NumElements = static_cast<UINT>(allocElems);
-            if (FAILED(device->CreateUnorderedAccessView(newBuf.Get(), &uavDesc, &newUav)))
+            if (FAILED(dev.device->CreateUnorderedAccessView(newBuf.Get(), &uavDesc, &newUav)))
             {
                 CheckDeviceLost();
                 return false;
@@ -550,7 +589,7 @@ namespace Mandelbrot
             srvDesc.Format = viewFormat;
             srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
             srvDesc.Buffer.NumElements = static_cast<UINT>(allocElems);
-            if (FAILED(device->CreateShaderResourceView(newBuf.Get(), &srvDesc, &newSrv)))
+            if (FAILED(dev.device->CreateShaderResourceView(newBuf.Get(), &srvDesc, &newSrv)))
             {
                 CheckDeviceLost();
                 return false;
@@ -634,7 +673,7 @@ namespace Mandelbrot
         stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 
         ComPtr<ID3D11Buffer> newStaging;
-        if (FAILED(device->CreateBuffer(&stageDesc, nullptr, &newStaging)))
+        if (FAILED(dev.device->CreateBuffer(&stageDesc, nullptr, &newStaging)))
         {
             CheckDeviceLost();
             return false;
@@ -647,11 +686,9 @@ namespace Mandelbrot
 
     void GpuFractalSolver::Impl::CheckDeviceLost() noexcept
     {
-        if (device && FAILED(device->GetDeviceRemovedReason()))
+        if (dev.device && FAILED(dev.device->GetDeviceRemovedReason()))
         {
-            nextRecoveryAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(recoveryBackoffSec);
-            nextRecoverySteadyNs.store(ToSteadyNs(nextRecoveryAttempt), std::memory_order_release);
-            recoveryBackoffSec = std::min<uint32_t>(30u, recoveryBackoffSec * 2u);
+            dev.RecordRecoveryBackoff();
             ReleaseDeviceResourcesLocked();
         }
     }
@@ -660,13 +697,13 @@ namespace Mandelbrot
     {
         if (bytes == 0) return true;
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (FAILED(context->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+        if (FAILED(dev.context->Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
         {
             CheckDeviceLost();
             return false;
         }
         std::memcpy(mapped.pData, src, bytes);
-        context->Unmap(buf, 0);
+        dev.context->Unmap(buf, 0);
         return true;
     }
 
@@ -679,22 +716,22 @@ namespace Mandelbrot
             hash ^= lutData[i];
             hash *= 1099511628211ULL;
         }
-        if (hasUploadedLut && hash == uploadedLutHash)
+        if (movie.hasUploadedLut && hash == movie.uploadedLutHash)
         {
             return true;
         }
-        if (!UploadBufferDiscard(paletteLutBuf.Get(), lutData, kPaletteLutSize * sizeof(uint32_t)))
+        if (!UploadBufferDiscard(movie.paletteLutBuf.Get(), lutData, kPaletteLutSize * sizeof(uint32_t)))
         {
             return false;
         }
-        uploadedLutHash = hash;
-        hasUploadedLut = true;
+        movie.uploadedLutHash = hash;
+        movie.hasUploadedLut = true;
         return true;
     }
 
     bool GpuFractalSolver::Impl::EnsureHistCdfUploaded(const float* histData)
     {
-        if (!histData || !histCdfBuf) return false;
+        if (!histData || !movie.histCdfBuf) return false;
         uint64_t hash = 14695981039346656037ULL;
         for (size_t i = 0; i < kHistogramCdfSize; ++i)
         {
@@ -703,37 +740,37 @@ namespace Mandelbrot
             hash ^= bits;
             hash *= 1099511628211ULL;
         }
-        if (hasUploadedHist && hash == uploadedHistHash)
+        if (movie.hasUploadedHist && hash == movie.uploadedHistHash)
         {
             return true;
         }
-        if (!UploadBufferDiscard(histCdfBuf.Get(), histData, kHistogramCdfSize * sizeof(float)))
+        if (!UploadBufferDiscard(movie.histCdfBuf.Get(), histData, kHistogramCdfSize * sizeof(float)))
         {
             return false;
         }
-        uploadedHistHash = hash;
-        hasUploadedHist = true;
+        movie.uploadedHistHash = hash;
+        movie.hasUploadedHist = true;
         return true;
     }
 
     ID3D11ComputeShader* GpuFractalSolver::Impl::EnsureShader(GpuShaderId id)
     {
-        auto& slot = shaders[static_cast<size_t>(id)];
+        const size_t idx = static_cast<size_t>(id);
+        auto& slot = dev.shaders[idx];
         if (slot)
         {
             return slot.Get();
         }
-        if (!device)
+        if (!dev.device)
         {
             return nullptr;
         }
-        ID3DBlob* blob = GetCompiledShaderBlob(id);
-        if (!blob)
+        const auto& span = kPrebuiltShaders[idx];
+        if (!span.data || span.size == 0)
         {
             return nullptr;
         }
-        if (FAILED(device->CreateComputeShader(
-            blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &slot)) || !slot)
+        if (FAILED(dev.device->CreateComputeShader(span.data, span.size, nullptr, &slot)) || !slot)
         {
             CheckDeviceLost();
             slot.Reset();
@@ -754,7 +791,7 @@ namespace Mandelbrot
         }
         ID3D11ComputeShader* cs = EnsureShader(id);
         if (!cs) return false;
-        context->CSSetShader(cs, nullptr, 0);
+        dev.context->CSSetShader(cs, nullptr, 0);
         return true;
     }
 
@@ -770,91 +807,19 @@ namespace Mandelbrot
         }
         ID3D11ComputeShader* cs = EnsureShader(id);
         if (!cs) return false;
-        context->CSSetShader(cs, nullptr, 0);
+        dev.context->CSSetShader(cs, nullptr, 0);
         return true;
     }
 
     void GpuFractalSolver::Impl::UnbindComputeResources() noexcept
     {
-        if (!context) return;
-        ID3D11UnorderedAccessView* nullUavs[6]{};
-        context->CSSetUnorderedAccessViews(0, 6, nullUavs, nullptr);
-        ID3D11ShaderResourceView* nullSrvs[9]{};
-        context->CSSetShaderResources(0, 9, nullSrvs);
+        dev.UnbindComputeResources();
     }
 
     void GpuFractalSolver::PrecompileShaders(const std::atomic<bool>* cancelToken)
     {
-        // Compile interactive compute shader bytecode in zoom-progression order so crossing
-        // zoom = 16, BLA activation, maxIter > 2048, or zoom = 1e22 never stalls live motion.
-        static constexpr std::array<GpuShaderId, 20> kInteractiveOrder{ {
-            GpuShaderId::PostDetect,
-            GpuShaderId::PostBuildIndirect,
-            GpuShaderId::PostBuildActiveIndirect,
-            GpuShaderId::PostResolve,
-            GpuShaderId::ShallowPrim,
-            GpuShaderId::ShallowSub,
-            GpuShaderId::LdsPrim,
-            GpuShaderId::LdsSub,
-            GpuShaderId::LdsBlaPrim,
-            GpuShaderId::LdsBlaSub,
-            GpuShaderId::LdsBlaStage0,
-            GpuShaderId::LdsBlaResume,
-            GpuShaderId::LdsBlaSubStage0,
-            GpuShaderId::LdsBlaSubResume,
-            GpuShaderId::DeepExpPrim,
-            GpuShaderId::DeepExpSub,
-            GpuShaderId::DeepExpStage0,
-            GpuShaderId::DeepExpResume,
-            GpuShaderId::DeepExpSubStage0,
-            GpuShaderId::DeepExpSubResume
-        } };
-
-        if (cancelToken && cancelToken->load(std::memory_order_relaxed)) return;
-
-        std::atomic<size_t> nextIdx{ 0 };
-        auto runWorker = [&](bool restorePriority)
-        {
-#ifdef _WIN32
-            const HANDLE self = GetCurrentThread();
-            const int prevPriority = restorePriority ? GetThreadPriority(self) : THREAD_PRIORITY_ERROR_RETURN;
-            SetThreadPriority(self, THREAD_PRIORITY_LOWEST);
-            struct PriorityRestorer
-            {
-                HANDLE thread;
-                int priority;
-                ~PriorityRestorer()
-                {
-                    if (priority != THREAD_PRIORITY_ERROR_RETURN)
-                    {
-                        SetThreadPriority(thread, priority);
-                    }
-                }
-            } priorityRestorer{ self, prevPriority };
-#else
-            (void)restorePriority;
-#endif
-            for (;;)
-            {
-                if (cancelToken && cancelToken->load(std::memory_order_relaxed)) break;
-                const size_t idx = nextIdx.fetch_add(1, std::memory_order_relaxed);
-                if (idx >= kInteractiveOrder.size()) break;
-                (void)GetCompiledShaderBlob(kInteractiveOrder[idx]);
-            }
-        };
-
-        const unsigned hw = std::thread::hardware_concurrency();
-        const unsigned totalThreads = std::clamp(hw / 4u, 1u, 2u);
-        std::vector<std::thread> helpers;
-        helpers.reserve(totalThreads > 1u ? totalThreads - 1u : 0u);
-        for (unsigned t = 1u; t < totalThreads; ++t)
-        {
-            helpers.emplace_back([&]() { runWorker(false); });
-        }
-        runWorker(true);
-        for (auto& th : helpers)
-        {
-            if (th.joinable()) th.join();
-        }
+        // All 21 compute shaders are precompiled at build time into embedded DXBC bytecode
+        // via MSBuild <FxCompile>, eliminating runtime D3DCompile overhead and d3dcompiler_47.dll.
+        (void)cancelToken;
     }
 }

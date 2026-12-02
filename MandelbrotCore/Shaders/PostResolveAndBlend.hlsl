@@ -1,220 +1,6 @@
-#include "GpuFractalShaders.h"
-
-namespace Mandelbrot::detail
-{
-    namespace
-    {
-        // Shader 5: GPU Boundary Detection + 16x16 Tile Compaction + Indirect Dispatch Argument Builder.
-        constexpr const char* kPostDetectShaderSrc = R"(
-cbuffer PostParams : register(b0)
-{
-    uint width;
-    uint bandHeight;
-    uint visibleRows;
-    uint topHalo;
-    uint destRowOffset;
-    uint fractalType;
-    uint smoothFlag;
-    uint invertFlag;
-    float frequency;
-    float phaseOffset;
-    uint interiorColor;
-    uint avgRgb;
-    uint subGroupThreads;
-    uint subRayOffset, subRayLimit, keyframeOversampled;
-    uint skipX0, skipY0, skipX1, skipY1;
-    float lightDirX, lightDirY, lightDirZ, lightStrength;
-    float histMin, histInvSpan;
-    uint histEnabled;
-    float histCycles;
-    uint filterPaletteFlag, pad0, pad1, pad2;
-};
-
-struct GpuPixelSubInfo
-{
-    uint slot;
-    float weight;
-};
-
-StructuredBuffer<float> InIters : register(t0);
-Buffer<uint> InSubCounter : register(t5);
-
-RWBuffer<uint> OutSubpixelIndices : register(u0);
-RWStructuredBuffer<GpuPixelSubInfo> OutPixelSubInfo : register(u1);
-RWBuffer<uint> OutSubCounter : register(u2);
-
-groupshared uint s_groupCount;
-groupshared uint s_groupBase;
-)" MANDEL_HLSL_NEWTON_HELPERS R"(
-[numthreads(16, 16, 1)]
-void CSDetectBoundaries(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
-{
-    if (gi == 0u) s_groupCount = 0u;
-    GroupMemoryBarrierWithGroupSync();
-
-    bool inBounds = (tid.x < width && tid.y < visibleRows);
-    bool skipped = (tid.x >= skipX0 && tid.x < skipX1 && tid.y >= skipY0 && tid.y < skipY1);
-    bool valid = inBounds && !skipped;
-    float weight = 0.0f;
-    uint fullIdx = 0u;
-
-    if (valid)
-    {
-        uint y = tid.y + topHalo;
-        uint x = tid.x;
-        fullIdx = y * width + x;
-        float center = InIters[fullIdx];
-        uint x0 = (x > 0u) ? (x - 1u) : 0u;
-        uint x1 = min(width - 1u, x + 1u);
-        uint y0 = (y > 0u) ? (y - 1u) : 0u;
-        uint y1 = min(bandHeight - 1u, y + 1u);
-
-        if (center < 0.0f)
-        {
-            bool boundary = false;
-            [loop]
-            for (uint ny = y0; ny <= y1 && !boundary; ++ny)
-            {
-                uint rowBase = ny * width;
-                [loop]
-                for (uint nx = x0; nx <= x1; ++nx)
-                {
-                    if (InIters[rowBase + nx] >= 0.0f) { boundary = true; break; }
-                }
-            }
-            weight = boundary ? 1.0f : 0.0f;
-        }
-        else
-        {
-            float variation = 0.0f;
-            bool boundary = false;
-            float a = (fractalType == 7u) ? DecodeNewtonSteps(center) : center;
-            [loop]
-            for (uint ny = y0; ny <= y1; ++ny)
-            {
-                uint rowBase = ny * width;
-                [loop]
-                for (uint nx = x0; nx <= x1; ++nx)
-                {
-                    if (nx == x && ny == y) continue;
-                    float neighbor = InIters[rowBase + nx];
-                    if (neighbor < 0.0f) { boundary = true; continue; }
-                    bool sameBasin = (fractalType != 7u) || (NewtonBasin(center) == NewtonBasin(neighbor));
-                    if (!sameBasin || (smoothFlag == 0u && center != neighbor))
-                    {
-                        boundary = true;
-                    }
-                    float b = (fractalType == 7u) ? DecodeNewtonSteps(neighbor) : neighbor;
-                    variation = max(variation, abs(a - b) / (10.0f + min(a, b)));
-                }
-            }
-            float freqScale = max(frequency, 1.0f);
-            float varMin = (keyframeOversampled != 0u) ? max(0.015f, 0.12f / freqScale) : 0.015f;
-            float varSpan = (keyframeOversampled != 0u) ? max(0.065f, 0.18f / freqScale) : 0.065f;
-            float t = saturate((variation - varMin) / varSpan);
-            weight = boundary ? 1.0f : (t * t * (3.0f - 2.0f * t));
-        }
-    }
-
-    uint localOffset = 0u;
-    if (valid && weight > 0.0f)
-    {
-        InterlockedAdd(s_groupCount, 1u, localOffset);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (gi == 0u && s_groupCount > 0u)
-    {
-        InterlockedAdd(OutSubCounter[0], s_groupCount, s_groupBase);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (inBounds)
-    {
-        GpuPixelSubInfo info;
-        if (valid && weight > 0.0f)
-        {
-            uint slot = s_groupBase + localOffset;
-            OutSubpixelIndices[slot] = fullIdx;
-            info.slot = slot;
-            info.weight = weight;
-        }
-        else
-        {
-            info.slot = 0xFFFFFFFFu;
-            info.weight = 0.0f;
-        }
-        OutPixelSubInfo[tid.y * width + tid.x] = info;
-    }
-}
-
-[numthreads(1, 1, 1)]
-void CSBuildIndirectArgs(uint3 tid : SV_DispatchThreadID)
-{
-    uint totalRays = InSubCounter[0] * 4u;
-    uint rem = (totalRays > subRayOffset) ? (totalRays - subRayOffset) : 0u;
-    uint subTotal = (subRayLimit > 0u) ? min(rem, subRayLimit) : rem;
-    uint groups = (subTotal > 0u) ? ((subTotal + subGroupThreads - 1u) / subGroupThreads) : 0u;
-    OutSubpixelIndices[0] = (groups > 32768u) ? 32768u : groups;
-    OutSubpixelIndices[1] = (groups > 32768u) ? ((groups + 32767u) / 32768u) : 1u;
-    OutSubpixelIndices[2] = 1u;
-}
-
-[numthreads(1, 1, 1)]
-void CSBuildActiveIndirectArgs(uint3 tid : SV_DispatchThreadID)
-{
-    uint activeTotal = InSubCounter[0];
-    uint groups = (activeTotal > 0u) ? ((activeTotal + subGroupThreads - 1u) / subGroupThreads) : 0u;
-    OutSubpixelIndices[0] = (groups > 32768u) ? 32768u : groups;
-    OutSubpixelIndices[1] = (groups > 32768u) ? ((groups + 32767u) / 32768u) : 1u;
-    OutSubpixelIndices[2] = 1u;
-}
-)";
-
-#define MANDEL_HLSL_SRGB_HELPERS \
-"\nfloat SrgbByteToLinear(uint byteVal)\n" \
-"{\n" \
-"    float v = float(byteVal) * (1.0f / 255.0f);\n" \
-"    return (v <= 0.04045f) ? (v * (1.0f / 12.92f)) : pow((v + 0.055f) * (1.0f / 1.055f), 2.4f);\n" \
-"}\n\n" \
-"uint LinearToSrgbByte(float lin)\n" \
-"{\n" \
-"    float v = floor(clamp(lin * 4096.0f + 0.5f, 0.0f, 4096.0f)) * (1.0f / 4096.0f);\n" \
-"    float s = (v <= 0.0031308f) ? (12.92f * v) : (1.055f * pow(max(v, 0.0f), 1.0f / 2.4f) - 0.055f);\n" \
-"    return uint(clamp(s * 255.0f + 0.5f, 0.0f, 255.0f));\n" \
-"}\n"
-
-        // Shader 6: Fused GPU 4x Supersampled Palette Coloring.
-        constexpr const char* kPostResolveShaderSrc = R"(
-cbuffer PostParams : register(b0)
-{
-    uint width;
-    uint bandHeight;
-    uint visibleRows;
-    uint topHalo;
-    uint destRowOffset;
-    uint fractalType;
-    uint smoothFlag;
-    uint invertFlag;
-    float frequency;
-    float phaseOffset;
-    uint interiorColor;
-    uint avgRgb;
-    uint subGroupThreads;
-    uint subRayOffset, subRayLimit, keyframeOversampled;
-    uint skipX0, skipY0, skipX1, skipY1;
-    float lightDirX, lightDirY, lightDirZ, lightStrength;
-    float histMin, histInvSpan;
-    uint histEnabled;
-    float histCycles;
-    uint filterPaletteFlag, pad0, pad1, pad2;
-};
-
-struct GpuPixelSubInfo
-{
-    uint slot;
-    float weight;
-};
+#include "MoviePostCommon.hlsli"
+#include "PhaseCurve.hlsli"
+#include "Srgb.hlsli"
 
 StructuredBuffer<float> InIters : register(t0);
 StructuredBuffer<GpuPixelSubInfo> InPixelSubInfo : register(t1);
@@ -223,7 +9,7 @@ Buffer<uint> PaletteLut : register(t3);
 Buffer<float> HistCdf : register(t4);
 
 RWStructuredBuffer<uint> OutAccumPixels : register(u0);
-)" MANDEL_HLSL_NEWTON_HELPERS R"(
+
 float LookupHistCdf(float rawVal)
 {
     float norm = saturate((rawVal - histMin) * histInvSpan);
@@ -235,7 +21,7 @@ float LookupHistCdf(float rawVal)
 
 float MapIterToPhase(float iterVal)
 {
-    float raw = (iterVal <= 0.0f) ? 0.0f : (1.6f * log(1.0f + iterVal * 0.1f));
+    float raw = (iterVal <= 0.0f) ? 0.0f : (kPhaseLogScale * log(1.0f + iterVal * kPhaseInvKnee));
     if (histEnabled != 0u)
     {
         return LookupHistCdf(raw) * histCycles * frequency;
@@ -243,18 +29,11 @@ float MapIterToPhase(float iterVal)
     return raw * frequency;
 }
 
-float HeightFromIterGpu(float value)
-{
-    if (value < 0.0f) return -1.0f;
-    float iter = (fractalType == 7u) ? DecodeNewtonSteps(value) : value;
-    return 1.6f * log(1.0f + iter * 0.1f);
-}
-
 float SampleHeightGpu(int sx, int sy, float fallbackH)
 {
     uint cx = uint(clamp(sx, 0, int(width) - 1));
     uint cy = uint(clamp(sy, 0, int(bandHeight) - 1));
-    float h = HeightFromIterGpu(InIters[cy * width + cx]);
+    float h = HeightFromIterGpu(InIters[cy * width + cx], fractalType);
     return (h >= 0.0f) ? h : fallbackH;
 }
 
@@ -301,7 +80,7 @@ uint ColorIterationGpu(float value)
     {
         int root = NewtonBasin(value);
         float iter = DecodeNewtonSteps(value);
-        float rootBase = float(root % 3) * (1.0f / 3.0f);
+        float rootBase = float(uint(max(root, 0)) % 3u) * (1.0f / 3.0f);
         float compressedIter = 12.0f * log(1.0f + iter * (1.0f / 12.0f));
         float rawRing = (histEnabled != 0u)
             ? (LookupHistCdf(compressedIter) * frequency + phaseOffset)
@@ -325,9 +104,9 @@ uint ColorIterationGpu(float value)
     }
     return SamplePaletteLut(MapIterToPhase(value) + phaseOffset);
 }
-)" MANDEL_HLSL_SRGB_HELPERS R"(
+
 [numthreads(16, 16, 1)]
-void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
+void main(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= width || tid.y >= visibleRows) return;
 
@@ -371,7 +150,7 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
 
     uint resolvedColor = centerColor;
     float safeLightStrength = isfinite(lightStrength) ? clamp(lightStrength, 0.0f, 2.5f) : 0.0f;
-    float lightCenterH = (safeLightStrength > 0.0f) ? HeightFromIterGpu(centerIter) : -1.0f;
+    float lightCenterH = (safeLightStrength > 0.0f) ? HeightFromIterGpu(centerIter, fractalType) : -1.0f;
     float lightEscapedFrac = (centerIter >= 0.0f) ? 1.0f : 0.0f;
 
     GpuPixelSubInfo info = InPixelSubInfo[tid.y * width + tid.x];
@@ -403,7 +182,7 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
                 {
                     if (sIter[s] >= 0.0f)
                     {
-                        if (centerIter < 0.0f) hSum += HeightFromIterGpu(sIter[s]);
+                        if (centerIter < 0.0f) hSum += HeightFromIterGpu(sIter[s], fractalType);
                         ++escapedCount;
                     }
                 }
@@ -533,134 +312,4 @@ void CSResolveAndBlend(uint3 tid : SV_DispatchThreadID)
     }
 
     OutAccumPixels[dstIdx] = resolvedColor;
-}
-)";
-
-        // Shader 7: Analytical 180-degree camera-trajectory shutter motion blur in linear light.
-        constexpr const char* kPostShutterShaderSrc = R"(
-cbuffer ShutterParams : register(b0)
-{
-    uint width;
-    uint height;
-    uint tapCount;
-    uint pad0;
-    float4 taps[7];
-};
-
-StructuredBuffer<uint> InRawPixels : register(t0);
-RWStructuredBuffer<uint> OutShutterPixels : register(u0);
-)" MANDEL_HLSL_SRGB_HELPERS R"(
-float3 DecodeBgraLinear(uint c)
-{
-    return float3(
-        SrgbByteToLinear(c & 255u),
-        SrgbByteToLinear((c >> 8) & 255u),
-        SrgbByteToLinear((c >> 16) & 255u));
-}
-
-[numthreads(16, 16, 1)]
-void CSShutterMotionBlur(uint3 tid : SV_DispatchThreadID)
-{
-    if (tid.x >= width || tid.y >= height) return;
-
-    uint idx = tid.y * width + tid.x;
-    uint centerColor = InRawPixels[idx];
-    if (tapCount <= 1u)
-    {
-        OutShutterPixels[idx] = centerColor;
-        return;
-    }
-
-    float halfW = float(width) * 0.5f;
-    float halfH = float(height) * 0.5f;
-    float relX = float(tid.x) + 0.5f - halfW;
-    float relY = float(tid.y) + 0.5f - halfH;
-
-    float4 firstTap = taps[0];
-    float4 lastTap = taps[tapCount - 1u];
-    float spanX = abs((lastTap.x - firstTap.x) + relX * (lastTap.z - firstTap.z));
-    float spanY = abs((lastTap.y - firstTap.y) + relY * (lastTap.z - firstTap.z));
-    if (max(spanX, spanY) < 0.125f)
-    {
-        OutShutterPixels[idx] = centerColor;
-        return;
-    }
-
-    float maxPx = float(width - 1u);
-    float maxPy = float(height - 1u);
-    float3 sumLin = float3(0.0f, 0.0f, 0.0f);
-    uint validCount = 0u;
-    bool allEqualCenter = true;
-
-    [loop]
-    for (uint k = 0u; k < tapCount; ++k)
-    {
-        float4 tap = taps[k];
-        float px = halfW + tap.x + relX * tap.z - 0.5f;
-        float py = halfH + tap.y + relY * tap.z - 0.5f;
-        if (px < 0.0f || px > maxPx || py < 0.0f || py > maxPy)
-            continue;
-
-        uint x0 = uint(px);
-        uint y0 = uint(py);
-        uint x1 = min(x0 + 1u, width - 1u);
-        uint y1 = min(y0 + 1u, height - 1u);
-        float fx = px - float(x0);
-        float fy = py - float(y0);
-
-        uint c00 = InRawPixels[y0 * width + x0];
-        uint c10 = InRawPixels[y0 * width + x1];
-        uint c01 = InRawPixels[y1 * width + x0];
-        uint c11 = InRawPixels[y1 * width + x1];
-
-        if (c00 == c10 && c00 == c01 && c00 == c11)
-        {
-            if (c00 != centerColor) allEqualCenter = false;
-            sumLin += DecodeBgraLinear(c00);
-        }
-        else
-        {
-            allEqualCenter = false;
-            float w00 = (1.0f - fx) * (1.0f - fy);
-            float w10 = fx * (1.0f - fy);
-            float w01 = (1.0f - fx) * fy;
-            float w11 = fx * fy;
-            sumLin += DecodeBgraLinear(c00) * w00
-                    + DecodeBgraLinear(c10) * w10
-                    + DecodeBgraLinear(c01) * w01
-                    + DecodeBgraLinear(c11) * w11;
-        }
-        ++validCount;
-    }
-
-    if (validCount == 0u || allEqualCenter)
-    {
-        OutShutterPixels[idx] = centerColor;
-        return;
-    }
-
-    float3 avgLin = sumLin * (1.0f / float(validCount));
-    OutShutterPixels[idx] = 0xFF000000u
-        | (LinearToSrgbByte(avgLin.z) << 16)
-        | (LinearToSrgbByte(avgLin.y) << 8)
-        | LinearToSrgbByte(avgLin.x);
-}
-)";
-#undef MANDEL_HLSL_SRGB_HELPERS
-    }
-
-    const char* GetMovieDetectShaderSource() noexcept
-    {
-        return kPostDetectShaderSrc;
-    }
-
-    const char* GetMovieResolveShaderSource() noexcept
-    {
-        return kPostResolveShaderSrc;
-    }
-
-    const char* GetMovieShutterShaderSource() noexcept
-    {
-        return kPostShutterShaderSrc;
-    }
 }

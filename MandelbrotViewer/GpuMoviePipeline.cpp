@@ -17,36 +17,36 @@ namespace Mandelbrot
             return false;
         }
 
-        std::lock_guard lock(m_impl->mutex);
+        std::lock_guard lock(m_impl->dev.mutex);
         if (!m_impl->TryRecoverDeviceLocked())
         {
             return false;
         }
-        m_impl->movieFullFrameAccum = false;
-        m_impl->lastMovieFrameUsedFullAccum = false;
-        m_impl->movieShutterBlur = false;
-        m_impl->movieFrameWidth = 0;
-        m_impl->movieFrameHeight = 0;
+        m_impl->movie.ResetActiveFrame();
+        m_impl->movie.lastMovieFrameUsedFullAccum = false;
+
         const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
-        if (allowFullFrameAccum && totalPixels <= m_impl->fullFrameAccumMaxPixels)
+        if (allowFullFrameAccum && totalPixels <= m_impl->movie.fullFrameAccumMaxPixels)
         {
             if (!m_impl->EnsureStructuredUavSrvBuffer(
                     totalPixels, sizeof(uint32_t),
-                    m_impl->accumPixelsBuf, m_impl->accumPixelsUav, m_impl->accumPixelsSrv, m_impl->accumPixelsCapElems) ||
+                    m_impl->movie.accumPixelsBuf, m_impl->movie.accumPixelsUav,
+                    m_impl->movie.accumPixelsSrv, m_impl->movie.accumPixelsCapElems) ||
                 (enableShutterBlur && !m_impl->EnsureStructuredUavBuffer(
                     totalPixels, sizeof(uint32_t),
-                    m_impl->shutterPixelsBuf, m_impl->shutterPixelsUav, m_impl->shutterPixelsCapElems)) ||
+                    m_impl->movie.shutterPixelsBuf, m_impl->movie.shutterPixelsUav,
+                    m_impl->movie.shutterPixelsCapElems)) ||
                 !m_impl->EnsureStagingReadBuffer(
                     totalPixels * sizeof(uint32_t),
-                    m_impl->accumPixelsStaging, m_impl->accumPixelsStagingCapBytes))
+                    m_impl->movie.accumPixelsStaging, m_impl->movie.accumPixelsStagingCapBytes))
             {
                 return false;
             }
-            m_impl->movieFullFrameAccum = true;
-            m_impl->lastMovieFrameUsedFullAccum = true;
-            m_impl->movieShutterBlur = enableShutterBlur;
-            m_impl->movieFrameWidth = width;
-            m_impl->movieFrameHeight = height;
+            m_impl->movie.movieFullFrameAccum = true;
+            m_impl->movie.lastMovieFrameUsedFullAccum = true;
+            m_impl->movie.movieShutterBlur = enableShutterBlur;
+            m_impl->movie.movieFrameWidth = width;
+            m_impl->movie.movieFrameHeight = height;
         }
         return true;
     }
@@ -76,12 +76,12 @@ namespace Mandelbrot
             return false;
         }
 
-        std::lock_guard lock(m_impl->mutex);
+        std::lock_guard lock(m_impl->dev.mutex);
         if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(bandConfig))
         {
             return false;
         }
-        if (!m_impl->movieFullFrameAccum && !ioBandPixels)
+        if (!m_impl->movie.movieFullFrameAccum && !ioBandPixels)
         {
             return false;
         }
@@ -113,25 +113,29 @@ namespace Mandelbrot
 
         if (!m_impl->EnsureStructuredUavSrvBuffer(
                 bandPixels, sizeof(float),
-                m_impl->outItersBuf, m_impl->outItersUav, m_impl->outItersSrv, m_impl->outItersCapElems) ||
+                m_impl->buffers.outItersBuf, m_impl->buffers.outItersUav,
+                m_impl->buffers.outItersSrv, m_impl->buffers.outItersCapElems) ||
             !m_impl->EnsureTypedUavSrvBuffer(
                 visiblePixels, sizeof(uint32_t), DXGI_FORMAT_R32_UINT,
-                m_impl->gpuSubIdxBuf, m_impl->gpuSubIdxUav, m_impl->gpuSubIdxSrv, m_impl->gpuSubIdxCapElems) ||
+                m_impl->buffers.gpuSubIdxBuf, m_impl->buffers.gpuSubIdxUav,
+                m_impl->buffers.gpuSubIdxSrv, m_impl->buffers.gpuSubIdxCapElems) ||
             !m_impl->EnsureStructuredUavSrvBuffer(
                 visiblePixels, sizeof(GpuPixelSubInfo),
-                m_impl->pixelSubInfoBuf, m_impl->pixelSubInfoUav, m_impl->pixelSubInfoSrv, m_impl->pixelSubInfoCapElems) ||
+                m_impl->buffers.pixelSubInfoBuf, m_impl->buffers.pixelSubInfoUav,
+                m_impl->buffers.pixelSubInfoSrv, m_impl->buffers.pixelSubInfoCapElems) ||
             !m_impl->EnsureStructuredUavSrvBuffer(
                 visiblePixels * 4, sizeof(float),
-                m_impl->subOutBuf, m_impl->subOutUav, m_impl->subOutSrv, m_impl->subOutCapFloats))
+                m_impl->buffers.subOutBuf, m_impl->buffers.subOutUav,
+                m_impl->buffers.subOutSrv, m_impl->buffers.subOutCapFloats))
         {
             return false;
         }
 
-        if (m_impl->movieFullFrameAccum)
+        if (m_impl->movie.movieFullFrameAccum)
         {
-            if (width != m_impl->movieFrameWidth ||
-                destRowOffset + visibleRows > m_impl->movieFrameHeight ||
-                static_cast<size_t>(destRowOffset + visibleRows) * static_cast<size_t>(width) > m_impl->accumPixelsCapElems)
+            if (width != m_impl->movie.movieFrameWidth ||
+                destRowOffset + visibleRows > m_impl->movie.movieFrameHeight ||
+                static_cast<size_t>(destRowOffset + visibleRows) * static_cast<size_t>(width) > m_impl->movie.accumPixelsCapElems)
             {
                 return false;
             }
@@ -140,17 +144,18 @@ namespace Mandelbrot
         {
             if (!m_impl->EnsureStructuredUavSrvBuffer(
                     visiblePixels, sizeof(uint32_t),
-                    m_impl->accumPixelsBuf, m_impl->accumPixelsUav, m_impl->accumPixelsSrv, m_impl->accumPixelsCapElems) ||
+                    m_impl->movie.accumPixelsBuf, m_impl->movie.accumPixelsUav,
+                    m_impl->movie.accumPixelsSrv, m_impl->movie.accumPixelsCapElems) ||
                 !m_impl->EnsureStagingReadBuffer(
                     visiblePixels * sizeof(uint32_t),
-                    m_impl->accumPixelsStaging, m_impl->accumPixelsStagingCapBytes))
+                    m_impl->movie.accumPixelsStaging, m_impl->movie.accumPixelsStagingCapBytes))
             {
                 return false;
             }
         }
 
-        ID3D11Buffer* cbs[]{ m_impl->constantBuffer.Get() };
-        m_impl->context->CSSetConstantBuffers(0, 1, cbs);
+        ID3D11Buffer* cbs[]{ m_impl->dev.constantBuffer.Get() };
+        m_impl->dev.context->CSSetConstantBuffers(0, 1, cbs);
         m_impl->UnbindComputeResources();
 
         // Clamp visible skip rect first, then enforce the 1-px primary halo inset invariant against
@@ -203,7 +208,7 @@ namespace Mandelbrot
         postCb.bandHeight = static_cast<uint32_t>(bandHeight);
         postCb.visibleRows = static_cast<uint32_t>(visibleRows);
         postCb.topHalo = static_cast<uint32_t>(topHalo);
-        postCb.destRowOffset = m_impl->movieFullFrameAccum ? static_cast<uint32_t>(destRowOffset) : 0u;
+        postCb.destRowOffset = m_impl->movie.movieFullFrameAccum ? static_cast<uint32_t>(destRowOffset) : 0u;
         postCb.fractalType = static_cast<uint32_t>(bandConfig.fractalType);
         postCb.smoothFlag = bandConfig.smooth ? 1u : 0u;
         postCb.invertFlag = colorParams.invert ? 1u : 0u;
@@ -254,46 +259,46 @@ namespace Mandelbrot
         // Step E: Fused 4x supersampled palette coloring into the full-frame (or strip) BGRA buffer
         const UINT visGroupX = static_cast<UINT>((width + 15) / 16);
         const UINT visGroupY = static_cast<UINT>((visibleRows + 15) / 16);
-        ID3D11UnorderedAccessView* resolveUavs[3]{ m_impl->accumPixelsUav.Get(), nullptr, nullptr };
-        m_impl->context->CSSetUnorderedAccessViews(0, 3, resolveUavs, nullptr);
+        ID3D11UnorderedAccessView* resolveUavs[3]{ m_impl->movie.accumPixelsUav.Get(), nullptr, nullptr };
+        m_impl->dev.context->CSSetUnorderedAccessViews(0, 3, resolveUavs, nullptr);
 
         ID3D11ShaderResourceView* resolveSrvs[8]{
-            m_impl->outItersSrv.Get(),
-            m_impl->pixelSubInfoSrv.Get(),
-            m_impl->subOutSrv.Get(),
-            m_impl->paletteLutSrv.Get(),
-            useHist ? m_impl->histCdfSrv.Get() : nullptr,
+            m_impl->buffers.outItersSrv.Get(),
+            m_impl->buffers.pixelSubInfoSrv.Get(),
+            m_impl->buffers.subOutSrv.Get(),
+            m_impl->movie.paletteLutSrv.Get(),
+            useHist ? m_impl->movie.histCdfSrv.Get() : nullptr,
             nullptr,
             nullptr,
             nullptr
         };
-        m_impl->context->CSSetShaderResources(0, 8, resolveSrvs);
+        m_impl->dev.context->CSSetShaderResources(0, 8, resolveSrvs);
 
         ID3D11ComputeShader* csResolve = m_impl->EnsureShader(GpuShaderId::PostResolve);
-        if (!csResolve || !m_impl->UploadBufferDiscard(m_impl->constantBuffer.Get(), &postCb, sizeof(postCb)))
+        if (!csResolve || !m_impl->UploadBufferDiscard(m_impl->dev.constantBuffer.Get(), &postCb, sizeof(postCb)))
         {
             m_impl->UnbindComputeResources();
             return false;
         }
-        m_impl->context->CSSetShader(csResolve, nullptr, 0);
-        m_impl->context->Dispatch(visGroupX, visGroupY, 1);
+        m_impl->dev.context->CSSetShader(csResolve, nullptr, 0);
+        m_impl->dev.context->Dispatch(visGroupX, visGroupY, 1);
 
         m_impl->UnbindComputeResources();
 
         // For 8K+ frames exceeding single-buffer full-frame accumulation, read back only this strip;
         // otherwise flush queued GPU dispatches immediately so CPU band setup overlaps with GPU execution.
-        if (!m_impl->movieFullFrameAccum)
+        if (!m_impl->movie.movieFullFrameAccum)
         {
             const size_t stripBytes = visiblePixels * sizeof(uint32_t);
             if (!m_impl->ReadbackBuffer(
-                m_impl->accumPixelsBuf.Get(), m_impl->accumPixelsStaging.Get(), ioBandPixels, stripBytes))
+                m_impl->movie.accumPixelsBuf.Get(), m_impl->movie.accumPixelsStaging.Get(), ioBandPixels, stripBytes))
             {
                 return false;
             }
         }
         else
         {
-            m_impl->context->Flush();
+            m_impl->dev.context->Flush();
         }
 
         return true;
@@ -310,17 +315,14 @@ namespace Mandelbrot
             return false;
         }
 
-        std::lock_guard lock(m_impl->mutex);
-        const bool wasFullAccum = m_impl->movieFullFrameAccum;
-        const bool useShutter = m_impl->movieShutterBlur;
-        const int expectedW = m_impl->movieFrameWidth;
-        const int expectedH = m_impl->movieFrameHeight;
-        m_impl->movieFullFrameAccum = false;
-        m_impl->movieShutterBlur = false;
-        m_impl->movieFrameWidth = 0;
-        m_impl->movieFrameHeight = 0;
+        std::lock_guard lock(m_impl->dev.mutex);
+        const bool wasFullAccum = m_impl->movie.movieFullFrameAccum;
+        const bool useShutter = m_impl->movie.movieShutterBlur;
+        const int expectedW = m_impl->movie.movieFrameWidth;
+        const int expectedH = m_impl->movie.movieFrameHeight;
+        m_impl->movie.ResetActiveFrame();
 
-        if (!m_impl->available.load(std::memory_order_acquire) || width <= 0 || height <= 0)
+        if (!m_impl->dev.available.load(std::memory_order_acquire) || width <= 0 || height <= 0)
         {
             return false;
         }
@@ -336,18 +338,19 @@ namespace Mandelbrot
         const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
         const size_t totalBytes = totalPixels * sizeof(uint32_t);
         if (width != expectedW || height != expectedH ||
-            totalPixels > m_impl->accumPixelsCapElems ||
-            totalBytes > m_impl->accumPixelsStagingCapBytes)
+            totalPixels > m_impl->movie.accumPixelsCapElems ||
+            totalBytes > m_impl->movie.accumPixelsStagingCapBytes)
         {
             return false;
         }
 
-        ID3D11Buffer* readbackSrc = m_impl->accumPixelsBuf.Get();
+        ID3D11Buffer* readbackSrc = m_impl->movie.accumPixelsBuf.Get();
         if (useShutter && shutterParams && shutterParams->tapCount > 1)
         {
             if (!m_impl->EnsureStructuredUavBuffer(
                     totalPixels, sizeof(uint32_t),
-                    m_impl->shutterPixelsBuf, m_impl->shutterPixelsUav, m_impl->shutterPixelsCapElems))
+                    m_impl->movie.shutterPixelsBuf, m_impl->movie.shutterPixelsUav,
+                    m_impl->movie.shutterPixelsCapElems))
             {
                 return false;
             }
@@ -363,13 +366,13 @@ namespace Mandelbrot
                 shutterCb.taps[k].scale = shutterParams->scale[k];
             }
 
-            if (!m_impl->UploadBufferDiscard(m_impl->constantBuffer.Get(), &shutterCb, sizeof(shutterCb)))
+            if (!m_impl->UploadBufferDiscard(m_impl->dev.constantBuffer.Get(), &shutterCb, sizeof(shutterCb)))
             {
                 return false;
             }
 
-            ID3D11Buffer* cbs[]{ m_impl->constantBuffer.Get() };
-            m_impl->context->CSSetConstantBuffers(0, 1, cbs);
+            ID3D11Buffer* cbs[]{ m_impl->dev.constantBuffer.Get() };
+            m_impl->dev.context->CSSetConstantBuffers(0, 1, cbs);
             m_impl->UnbindComputeResources();
 
             ID3D11ComputeShader* csShutter = m_impl->EnsureShader(GpuShaderId::PostShutter);
@@ -377,21 +380,21 @@ namespace Mandelbrot
             {
                 return false;
             }
-            ID3D11UnorderedAccessView* uavs[3]{ m_impl->shutterPixelsUav.Get(), nullptr, nullptr };
-            m_impl->context->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
-            ID3D11ShaderResourceView* srvs[8]{ m_impl->accumPixelsSrv.Get() };
-            m_impl->context->CSSetShaderResources(0, 8, srvs);
-            m_impl->context->CSSetShader(csShutter, nullptr, 0);
-            m_impl->context->Dispatch(
+            ID3D11UnorderedAccessView* uavs[3]{ m_impl->movie.shutterPixelsUav.Get(), nullptr, nullptr };
+            m_impl->dev.context->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
+            ID3D11ShaderResourceView* srvs[8]{ m_impl->movie.accumPixelsSrv.Get() };
+            m_impl->dev.context->CSSetShaderResources(0, 8, srvs);
+            m_impl->dev.context->CSSetShader(csShutter, nullptr, 0);
+            m_impl->dev.context->Dispatch(
                 static_cast<UINT>((width + 15) / 16),
                 static_cast<UINT>((height + 15) / 16),
                 1);
             m_impl->UnbindComputeResources();
-            readbackSrc = m_impl->shutterPixelsBuf.Get();
+            readbackSrc = m_impl->movie.shutterPixelsBuf.Get();
         }
 
         return m_impl->ReadbackBuffer(
-            readbackSrc, m_impl->accumPixelsStaging.Get(), outFramePixels, totalBytes);
+            readbackSrc, m_impl->movie.accumPixelsStaging.Get(), outFramePixels, totalBytes);
     }
 
     void GpuFractalSolver::AbortMovieFrame() noexcept
@@ -400,11 +403,8 @@ namespace Mandelbrot
         {
             return;
         }
-        std::lock_guard lock(m_impl->mutex);
-        m_impl->movieFullFrameAccum = false;
-        m_impl->movieShutterBlur = false;
-        m_impl->movieFrameWidth = 0;
-        m_impl->movieFrameHeight = 0;
+        std::lock_guard lock(m_impl->dev.mutex);
+        m_impl->movie.ResetActiveFrame();
     }
 
     bool GpuFractalSolver::TryRenderInteractiveFrame(
@@ -433,8 +433,8 @@ namespace Mandelbrot
             return false;
         }
 
-        std::lock_guard lock(m_impl->mutex);
-        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(config) || m_impl->movieFullFrameAccum)
+        std::lock_guard lock(m_impl->dev.mutex);
+        if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(config) || m_impl->movie.movieFullFrameAccum)
         {
             return false;
         }
@@ -486,29 +486,34 @@ namespace Mandelbrot
         const bool needIterReadback = (outIterations != nullptr) || buildHistogram;
         if (!m_impl->EnsureStructuredUavSrvBuffer(
                 totalPixels, sizeof(float),
-                m_impl->outItersBuf, m_impl->outItersUav, m_impl->outItersSrv, m_impl->outItersCapElems) ||
+                m_impl->buffers.outItersBuf, m_impl->buffers.outItersUav,
+                m_impl->buffers.outItersSrv, m_impl->buffers.outItersCapElems) ||
             !m_impl->EnsureTypedUavSrvBuffer(
                 totalPixels, sizeof(uint32_t), DXGI_FORMAT_R32_UINT,
-                m_impl->gpuSubIdxBuf, m_impl->gpuSubIdxUav, m_impl->gpuSubIdxSrv, m_impl->gpuSubIdxCapElems) ||
+                m_impl->buffers.gpuSubIdxBuf, m_impl->buffers.gpuSubIdxUav,
+                m_impl->buffers.gpuSubIdxSrv, m_impl->buffers.gpuSubIdxCapElems) ||
             !m_impl->EnsureStructuredUavSrvBuffer(
                 totalPixels, sizeof(GpuPixelSubInfo),
-                m_impl->pixelSubInfoBuf, m_impl->pixelSubInfoUav, m_impl->pixelSubInfoSrv, m_impl->pixelSubInfoCapElems) ||
+                m_impl->buffers.pixelSubInfoBuf, m_impl->buffers.pixelSubInfoUav,
+                m_impl->buffers.pixelSubInfoSrv, m_impl->buffers.pixelSubInfoCapElems) ||
             !m_impl->EnsureStructuredUavSrvBuffer(
                 totalPixels * 4, sizeof(float),
-                m_impl->subOutBuf, m_impl->subOutUav, m_impl->subOutSrv, m_impl->subOutCapFloats) ||
+                m_impl->buffers.subOutBuf, m_impl->buffers.subOutUav,
+                m_impl->buffers.subOutSrv, m_impl->buffers.subOutCapFloats) ||
             !m_impl->EnsureStructuredUavSrvBuffer(
                 totalPixels, sizeof(uint32_t),
-                m_impl->accumPixelsBuf, m_impl->accumPixelsUav, m_impl->accumPixelsSrv, m_impl->accumPixelsCapElems) ||
+                m_impl->movie.accumPixelsBuf, m_impl->movie.accumPixelsUav,
+                m_impl->movie.accumPixelsSrv, m_impl->movie.accumPixelsCapElems) ||
             !m_impl->EnsureStagingReadBuffer(
-                totalPixels * sizeof(uint32_t), m_impl->accumPixelsStaging, m_impl->accumPixelsStagingCapBytes) ||
+                totalPixels * sizeof(uint32_t), m_impl->movie.accumPixelsStaging, m_impl->movie.accumPixelsStagingCapBytes) ||
             (needIterReadback && !m_impl->EnsureStagingReadBuffer(
-                totalPixels * sizeof(float), m_impl->outItersStaging, m_impl->outItersStagingCapBytes)))
+                totalPixels * sizeof(float), m_impl->buffers.outItersStaging, m_impl->buffers.outItersStagingCapBytes)))
         {
             return false;
         }
 
-        ID3D11Buffer* cbs[]{ m_impl->constantBuffer.Get() };
-        m_impl->context->CSSetConstantBuffers(0, 1, cbs);
+        ID3D11Buffer* cbs[]{ m_impl->dev.constantBuffer.Get() };
+        m_impl->dev.context->CSSetConstantBuffers(0, 1, cbs);
         m_impl->UnbindComputeResources();
 
         // Pass 1: Primary center pixel evaluation
@@ -560,8 +565,8 @@ namespace Mandelbrot
                 iterTarget.resize(totalPixels);
             }
             if (!m_impl->ReadbackBuffer(
-                    m_impl->outItersBuf.Get(),
-                    m_impl->outItersStaging.Get(),
+                    m_impl->buffers.outItersBuf.Get(),
+                    m_impl->buffers.outItersStaging.Get(),
                     iterTarget.data(),
                     totalPixels * sizeof(float)))
             {
@@ -614,27 +619,27 @@ namespace Mandelbrot
 
         // Pass 3: Fused GPU supersampled palette coloring + lighting + histogram resolve
         ID3D11ComputeShader* csResolve = m_impl->EnsureShader(GpuShaderId::PostResolve);
-        if (!csResolve || !m_impl->UploadBufferDiscard(m_impl->constantBuffer.Get(), &postCb, sizeof(postCb)))
+        if (!csResolve || !m_impl->UploadBufferDiscard(m_impl->dev.constantBuffer.Get(), &postCb, sizeof(postCb)))
         {
             m_impl->UnbindComputeResources();
             return false;
         }
 
-        ID3D11UnorderedAccessView* resolveUavs[3]{ m_impl->accumPixelsUav.Get(), nullptr, nullptr };
-        m_impl->context->CSSetUnorderedAccessViews(0, 3, resolveUavs, nullptr);
+        ID3D11UnorderedAccessView* resolveUavs[3]{ m_impl->movie.accumPixelsUav.Get(), nullptr, nullptr };
+        m_impl->dev.context->CSSetUnorderedAccessViews(0, 3, resolveUavs, nullptr);
         ID3D11ShaderResourceView* resolveSrvs[8]{
-            m_impl->outItersSrv.Get(),
-            m_impl->pixelSubInfoSrv.Get(),
-            m_impl->subOutSrv.Get(),
-            m_impl->paletteLutSrv.Get(),
-            useHist ? m_impl->histCdfSrv.Get() : nullptr,
+            m_impl->buffers.outItersSrv.Get(),
+            m_impl->buffers.pixelSubInfoSrv.Get(),
+            m_impl->buffers.subOutSrv.Get(),
+            m_impl->movie.paletteLutSrv.Get(),
+            useHist ? m_impl->movie.histCdfSrv.Get() : nullptr,
             nullptr,
             nullptr,
             nullptr
         };
-        m_impl->context->CSSetShaderResources(0, 8, resolveSrvs);
-        m_impl->context->CSSetShader(csResolve, nullptr, 0);
-        m_impl->context->Dispatch(
+        m_impl->dev.context->CSSetShaderResources(0, 8, resolveSrvs);
+        m_impl->dev.context->CSSetShader(csResolve, nullptr, 0);
+        m_impl->dev.context->Dispatch(
             static_cast<UINT>((width + 15) / 16),
             static_cast<UINT>((height + 15) / 16),
             1);
@@ -648,37 +653,37 @@ namespace Mandelbrot
         // Queue both staging copies before mapping so there is only one GPU wait.
         const size_t pixelBytes = totalPixels * sizeof(uint32_t);
         D3D11_BOX pixBox{ 0, 0, 0, static_cast<UINT>(pixelBytes), 1, 1 };
-        m_impl->context->CopySubresourceRegion(
-            m_impl->accumPixelsStaging.Get(), 0, 0, 0, 0, m_impl->accumPixelsBuf.Get(), 0, &pixBox);
+        m_impl->dev.context->CopySubresourceRegion(
+            m_impl->movie.accumPixelsStaging.Get(), 0, 0, 0, 0, m_impl->movie.accumPixelsBuf.Get(), 0, &pixBox);
 
         const bool copyItersNow = (outIterations != nullptr) && !iterationsReadBack;
         const size_t iterBytes = totalPixels * sizeof(float);
         if (copyItersNow)
         {
             D3D11_BOX iterBox{ 0, 0, 0, static_cast<UINT>(iterBytes), 1, 1 };
-            m_impl->context->CopySubresourceRegion(
-                m_impl->outItersStaging.Get(), 0, 0, 0, 0, m_impl->outItersBuf.Get(), 0, &iterBox);
+            m_impl->dev.context->CopySubresourceRegion(
+                m_impl->buffers.outItersStaging.Get(), 0, 0, 0, 0, m_impl->buffers.outItersBuf.Get(), 0, &iterBox);
         }
 
         D3D11_MAPPED_SUBRESOURCE mappedPixels{};
-        if (FAILED(m_impl->context->Map(m_impl->accumPixelsStaging.Get(), 0, D3D11_MAP_READ, 0, &mappedPixels)))
+        if (FAILED(m_impl->dev.context->Map(m_impl->movie.accumPixelsStaging.Get(), 0, D3D11_MAP_READ, 0, &mappedPixels)))
         {
             m_impl->CheckDeviceLost();
             return false;
         }
         std::memcpy(outPixels.data(), mappedPixels.pData, pixelBytes);
-        m_impl->context->Unmap(m_impl->accumPixelsStaging.Get(), 0);
+        m_impl->dev.context->Unmap(m_impl->movie.accumPixelsStaging.Get(), 0);
 
         if (copyItersNow)
         {
             D3D11_MAPPED_SUBRESOURCE mappedIters{};
-            if (FAILED(m_impl->context->Map(m_impl->outItersStaging.Get(), 0, D3D11_MAP_READ, 0, &mappedIters)))
+            if (FAILED(m_impl->dev.context->Map(m_impl->buffers.outItersStaging.Get(), 0, D3D11_MAP_READ, 0, &mappedIters)))
             {
                 m_impl->CheckDeviceLost();
                 return false;
             }
             std::memcpy(outIterations->data(), mappedIters.pData, iterBytes);
-            m_impl->context->Unmap(m_impl->outItersStaging.Get(), 0);
+            m_impl->dev.context->Unmap(m_impl->buffers.outItersStaging.Get(), 0);
         }
 
         outElapsedMs = std::chrono::duration<double, std::milli>(

@@ -80,9 +80,21 @@
       <WarningLevel>Level4</WarningLevel>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <OpenMPSupport>true</OpenMPSupport>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\MandelbrotViewer;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\MandelbrotViewer;$(ProjectDir)$(IntDir)Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <FxCompile>
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+      <HeaderFileOutput>$(ProjectDir)$(IntDir)Shaders\%(Filename).h</HeaderFileOutput>
+      <VariableName>g_%(Filename)</VariableName>
+      <ObjectFileOutput></ObjectFileOutput>
+      <DisableOptimizations>false</DisableOptimizations>
+      <EnableDebuggingInformation>false</EnableDebuggingInformation>
+      <AdditionalIncludeDirectories>$(ProjectDir)Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/O3 %(AdditionalOptions)</AdditionalOptions>
+    </FxCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
@@ -117,7 +129,6 @@
     <ClInclude Include="..\MandelbrotViewer\DeepZoomSolver.h" />
     <ClInclude Include="..\MandelbrotViewer\GpuSolverTypes.h" />
     <ClInclude Include="..\MandelbrotViewer\GpuMandelbrotBla.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalShaders.h" />
     <ClInclude Include="..\MandelbrotViewer\GpuFractalSolver.h" />
     <ClInclude Include="..\MandelbrotViewer\GpuFractalSolverImpl.h" />
     <ClInclude Include="..\MandelbrotViewer\MandelbrotSimd.h" />
@@ -167,10 +178,6 @@
     <ClCompile Include="..\MandelbrotViewer\DeepReferenceCache.cpp" />
     <ClCompile Include="..\MandelbrotViewer\DeepZoomSolver.cpp" />
     <ClCompile Include="..\MandelbrotViewer\GpuMandelbrotBla.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuShallowShader.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuPerturbLdsShaders.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuDeepExpShader.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuMovieShaders.cpp" />
     <ClCompile Include="..\MandelbrotViewer\GpuComputeContext.cpp" />
     <ClCompile Include="..\MandelbrotViewer\GpuSolverPrep.cpp" />
     <ClCompile Include="..\MandelbrotViewer\GpuFractalSolver.cpp" />
@@ -178,7 +185,45 @@
     <ClCompile Include="..\MandelbrotViewer\MandelbrotEngine.cpp" />
     <ClCompile Include="..\MandelbrotViewer\ColorTheme.cpp" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\PhaseCurve.hlsli" />
+    <None Include="Shaders\OrbitColor.hlsli" />
+    <None Include="Shaders\Srgb.hlsli" />
+    <None Include="Shaders\WorkgroupCompact.hlsli" />
+    <None Include="Shaders\PerturbCommon.hlsli" />
+    <None Include="Shaders\MoviePostCommon.hlsli" />
+    <None Include="Shaders\ShallowCommon.hlsli" />
+    <None Include="Shaders\PerturbLdsCommon.hlsli" />
+    <None Include="Shaders\PerturbLdsBlaCommon.hlsli" />
+    <None Include="Shaders\PerturbDeepExpCommon.hlsli" />
+  </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="Shaders\ShallowPrimary.hlsl" />
+    <FxCompile Include="Shaders\ShallowSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsPrimary.hlsl" />
+    <FxCompile Include="Shaders\LdsSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaPrimary.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaStage0.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaResume.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubStage0.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubResume.hlsl" />
+    <FxCompile Include="Shaders\DeepExpPrimary.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubpixels.hlsl" />
+    <FxCompile Include="Shaders\DeepExpStage0.hlsl" />
+    <FxCompile Include="Shaders\DeepExpResume.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubStage0.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubResume.hlsl" />
+    <FxCompile Include="Shaders\PostDetectBoundaries.hlsl" />
+    <FxCompile Include="Shaders\PostBuildIndirect.hlsl" />
+    <FxCompile Include="Shaders\PostBuildActiveIndirect.hlsl" />
+    <FxCompile Include="Shaders\PostResolveAndBlend.hlsl" />
+    <FxCompile Include="Shaders\PostShutterMotionBlur.hlsl" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <Target Name="EnsureShaderHeaderDir" BeforeTargets="FxCompile">
+    <MakeDir Directories="$(ProjectDir)$(IntDir)Shaders" />
+  </Target>
 </Project>

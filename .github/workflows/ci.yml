@@ -177,6 +177,38 @@ jobs:
             & $ccacheCmd.Source --show-stats
           }
 
+      - name: Verify no runtime d3dcompiler dependency (${{ matrix.platform }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -Property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "dumpbin.exe" -Recurse |
+            Where-Object { $_.FullName -match "Hostx64\\x64\\dumpbin\.exe$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $dumpbin) {
+            throw "dumpbin.exe not found under $vsPath"
+          }
+          $bins = @(
+            ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.exe",
+            ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.com",
+            ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.Tests.exe"
+          )
+          foreach ($bin in $bins) {
+            if (-not (Test-Path $bin)) {
+              throw "Expected binary not found: $bin"
+            }
+            $imports = & $dumpbin.FullName /nologo /imports $bin
+            if ($LASTEXITCODE -ne 0) {
+              throw "dumpbin /imports failed for $bin (exit code $LASTEXITCODE)"
+            }
+            if ($imports -match "d3dcompiler") {
+              throw "Unexpected d3dcompiler runtime import found in $bin"
+            }
+            Write-Host "Verified no d3dcompiler import in $bin"
+          }
+
       - name: Run unit tests (${{ matrix.platform }})
         if: matrix.run_tests
         shell: pwsh
