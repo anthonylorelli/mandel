@@ -73,7 +73,7 @@ groupshared uint s_groupBase;
 
 void Renorm2(inout float mx, inout float my, inout int e)
 {
-    if (!isfinite(mx) || !isfinite(my))
+    if (((asuint(mx) & 0x7F800000u) == 0x7F800000u) || ((asuint(my) & 0x7F800000u) == 0x7F800000u))
     {
         mx = 0.5f;
         my = 0.0f;

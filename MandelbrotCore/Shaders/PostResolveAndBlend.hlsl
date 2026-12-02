@@ -22,11 +22,7 @@ float LookupHistCdf(float rawVal)
 float MapIterToPhase(float iterVal)
 {
     float raw = (iterVal <= 0.0f) ? 0.0f : (kPhaseLogScale * log(1.0f + iterVal * kPhaseInvKnee));
-    if (histEnabled != 0u)
-    {
-        return LookupHistCdf(raw) * histCycles * frequency;
-    }
-    return raw * frequency;
+    return (histEnabled != 0u) ? (LookupHistCdf(raw) * histCycles * frequency) : (raw * frequency);
 }
 
 float SampleHeightGpu(int sx, int sy, float fallbackH)
@@ -48,29 +44,37 @@ uint SamplePaletteLut(float phase)
 uint ColorAtPhaseGpu(float basePhase, float deltaU)
 {
     float uCenter = basePhase + phaseOffset;
-    if (deltaU <= 0.04f) return SamplePaletteLut(uCenter);
-    float span = min(deltaU, 1.0f);
-    uint c0 = SamplePaletteLut(uCenter - 0.375f * span);
-    uint c1 = SamplePaletteLut(uCenter - 0.125f * span);
-    uint c2 = SamplePaletteLut(uCenter + 0.125f * span);
-    uint c3 = SamplePaletteLut(uCenter + 0.375f * span);
-    float r = float(((c0 >> 16) & 255u) + ((c1 >> 16) & 255u) + ((c2 >> 16) & 255u) + ((c3 >> 16) & 255u)) * 0.25f;
-    float g = float(((c0 >> 8) & 255u)  + ((c1 >> 8) & 255u)  + ((c2 >> 8) & 255u)  + ((c3 >> 8) & 255u))  * 0.25f;
-    float b = float((c0 & 255u)         + (c1 & 255u)         + (c2 & 255u)         + (c3 & 255u))         * 0.25f;
-    if (deltaU > 0.20f)
+    uint result = 0u;
+    if (deltaU <= 0.04f)
     {
-        float damp = clamp(deltaU - 0.20f, 0.0f, 0.72f);
-        float avgR = float((avgRgb >> 16) & 255u);
-        float avgG = float((avgRgb >> 8) & 255u);
-        float avgB = float(avgRgb & 255u);
-        r = r * (1.0f - damp) + avgR * damp;
-        g = g * (1.0f - damp) + avgG * damp;
-        b = b * (1.0f - damp) + avgB * damp;
+        result = SamplePaletteLut(uCenter);
     }
-    return 0xFF000000u |
-        (uint(clamp(r + 0.5f, 0.0f, 255.0f)) << 16) |
-        (uint(clamp(g + 0.5f, 0.0f, 255.0f)) << 8) |
-        uint(clamp(b + 0.5f, 0.0f, 255.0f));
+    else
+    {
+        float span = min(deltaU, 1.0f);
+        uint c0 = SamplePaletteLut(uCenter - 0.375f * span);
+        uint c1 = SamplePaletteLut(uCenter - 0.125f * span);
+        uint c2 = SamplePaletteLut(uCenter + 0.125f * span);
+        uint c3 = SamplePaletteLut(uCenter + 0.375f * span);
+        float r = float(((c0 >> 16) & 255u) + ((c1 >> 16) & 255u) + ((c2 >> 16) & 255u) + ((c3 >> 16) & 255u)) * 0.25f;
+        float g = float(((c0 >> 8) & 255u)  + ((c1 >> 8) & 255u)  + ((c2 >> 8) & 255u)  + ((c3 >> 8) & 255u))  * 0.25f;
+        float b = float((c0 & 255u)         + (c1 & 255u)         + (c2 & 255u)         + (c3 & 255u))         * 0.25f;
+        if (deltaU > 0.20f)
+        {
+            float damp = clamp(deltaU - 0.20f, 0.0f, 0.72f);
+            float avgR = float((avgRgb >> 16) & 255u);
+            float avgG = float((avgRgb >> 8) & 255u);
+            float avgB = float(avgRgb & 255u);
+            r = r * (1.0f - damp) + avgR * damp;
+            g = g * (1.0f - damp) + avgG * damp;
+            b = b * (1.0f - damp) + avgB * damp;
+        }
+        result = 0xFF000000u |
+            (uint(clamp(r + 0.5f, 0.0f, 255.0f)) << 16) |
+            (uint(clamp(g + 0.5f, 0.0f, 255.0f)) << 8) |
+            uint(clamp(b + 0.5f, 0.0f, 255.0f));
+    }
+    return result;
 }
 
 uint ColorIterationGpu(float value)
