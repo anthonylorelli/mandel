@@ -67,6 +67,8 @@
     <ClInclude Include="MovieCli.h"><Filter>Cli</Filter></ClInclude>
 
     <ClInclude Include="ConsoleAscii.h"><Filter>Ascii</Filter></ClInclude>
+    <ClInclude Include="ConsoleTerminal.h"><Filter>Ascii</Filter></ClInclude>
+    <ClInclude Include="AsciiRasterizer.h"><Filter>Ascii</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="FractalCatalog.cpp"><Filter>Core</Filter></ClCompile>
@@ -101,6 +103,9 @@
     <ClCompile Include="MovieCli.cpp"><Filter>Cli</Filter></ClCompile>
 
     <ClCompile Include="ConsoleAscii.cpp"><Filter>Ascii</Filter></ClCompile>
+    <ClCompile Include="ConsoleTerminal.cpp"><Filter>Ascii</Filter></ClCompile>
+    <ClCompile Include="AsciiRasterizer.cpp"><Filter>Ascii</Filter></ClCompile>
+    <ClCompile Include="ConsoleAsciiSession.cpp"><Filter>Ascii</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="Shaders\PhaseCurve.hlsli"><Filter>Shaders</Filter></None>

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "ConsoleAscii.h"
+#include "ConsoleTerminal.h"
 #include "MovieCli.h"
 #include "ViewState.h"
 #include <atomic>
@@ -879,11 +880,221 @@ TEST_CASE(ConsoleAscii, Phase2ACliValidationAndOptionsValidate)
         ConsoleAsciiOptions bad = opts;
         bad.once = true;
         bad.autoZoom = true;
-        bool threw = false;
-        try { bad.Validate(); }
-        catch (const std::invalid_argument&) { threw = true; }
-        ASSERT_TRUE(threw);
+        ASSERT_THROWS(bad.Validate(), std::invalid_argument);
     }
 }
+
+TEST_CASE(ConsoleAscii, M13_ColoringModeInvalidatesTemporalHistoryAndLargeCharsetNoTruncation)
+{
+    // 1. ColoringMode change must invalidate temporal reprojection instead of blending old history.
+    {
+        const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
+        const int cols = 8;
+        const int rows = 4;
+        const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+        const std::vector<float> iters(n, 10.0f);
+
+        FractalConfig cfgA;
+        cfgA.width = cols;
+        cfgA.height = rows;
+        cfgA.SetCenter(-0.75, 0.0);
+        cfgA.zoom = 2.0;
+        cfgA.coloringMode = ColoringMode::EscapeTime;
+
+        const std::vector<uint32_t> darkPixels(n, 0xFF202020u);
+        const std::vector<uint32_t> brightPixels(n, 0xFFF0F0F0u);
+
+        AsciiTemporalState state;
+        (void)RenderAsciiFrameStabilized(iters, darkPixels, cfgA, cols, rows, ramp, AsciiColorMode::None, &state);
+        ASSERT_TRUE(state.valid);
+
+        // Switch coloringMode: stabilized output must match fresh (unfiltered) render, not blend dark history.
+        FractalConfig cfgB = cfgA;
+        cfgB.coloringMode = ColoringMode::StripeAverage;
+        const std::string switched = RenderAsciiFrameStabilized(iters, brightPixels, cfgB, cols, rows, ramp, AsciiColorMode::None, &state);
+        const std::string fresh = RenderAsciiFrame(iters, brightPixels, cols, rows, cols, rows, ramp, AsciiColorMode::None);
+        ASSERT_TRUE(switched == fresh);
+    }
+
+    // 2. Custom charset longer than 256 characters must preserve rampIdx > 255 without uint8_t wraparound.
+    {
+        std::string largeRamp(300, '.');
+        largeRamp[0] = ' ';
+        largeRamp[299] = '#';
+        ASSERT_TRUE(IsValidAsciiCharset(largeRamp));
+
+        const int cols = 4;
+        const int rows = 2;
+        const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+        FractalConfig cfg;
+        cfg.width = cols;
+        cfg.height = rows;
+        cfg.SetCenter(-0.75, 0.0);
+        cfg.zoom = 2.0;
+
+        const std::vector<float> iters(n, 12.0f);
+        const std::vector<uint32_t> whitePixels(n, 0xFFFFFFFFu);
+
+        AsciiTemporalState state;
+        const std::string f1 = RenderAsciiFrameStabilized(iters, whitePixels, cfg, cols, rows, largeRamp, AsciiColorMode::None, &state);
+        ASSERT_EQ('#', f1[0]);
+        ASSERT_EQ(299u, static_cast<unsigned>(state.cells[0].rampIdx));
+
+        // Second frame with identical input must still keep index 299 ('#') under hysteresis (no 299->43 wrap).
+        const std::string f2 = RenderAsciiFrameStabilized(iters, whitePixels, cfg, cols, rows, largeRamp, AsciiColorMode::None, &state);
+        ASSERT_EQ('#', f2[0]);
+        ASSERT_EQ(299u, static_cast<unsigned>(state.cells[0].rampIdx));
+    }
+}
+
+TEST_CASE(ConsoleAscii, M13_MixedAxisResamplingAndClearToEndOfScreen)
+{
+    const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
+
+    // 1. Mixed upsample X (pixelWidth=4 < cols=20) + downsample Y (pixelHeight=32 > rows=10):
+    //    every single cell must sample at least one bright exterior pixel (zero blank gaps).
+    {
+        const int pw = 4, ph = 32, cols = 20, rows = 10;
+        const size_t n = static_cast<size_t>(pw) * static_cast<size_t>(ph);
+        const std::vector<float> iters(n, 15.0f);
+        const std::vector<uint32_t> white(n, 0xFFFFFFFFu);
+        const std::string frame = RenderAsciiFrame(iters, white, pw, ph, cols, rows, ramp, AsciiColorMode::None);
+        const auto lines = SplitLines(frame);
+        ASSERT_EQ(static_cast<size_t>(rows), lines.size());
+        for (const auto& line : lines)
+        {
+            ASSERT_EQ(static_cast<size_t>(cols), line.size());
+            for (char c : line)
+            {
+                ASSERT_EQ(ramp.back(), c);
+            }
+        }
+    }
+
+    // 2. Mixed downsample X (pixelWidth=40 > cols=12) + upsample Y (pixelHeight=3 < rows=15):
+    //    every single cell must also be non-blank.
+    {
+        const int pw = 40, ph = 3, cols = 12, rows = 15;
+        const size_t n = static_cast<size_t>(pw) * static_cast<size_t>(ph);
+        const std::vector<float> iters(n, 15.0f);
+        const std::vector<uint32_t> white(n, 0xFFFFFFFFu);
+        const std::string frame = RenderAsciiFrame(iters, white, pw, ph, cols, rows, ramp, AsciiColorMode::None);
+        const auto lines = SplitLines(frame);
+        ASSERT_EQ(static_cast<size_t>(rows), lines.size());
+        for (const auto& line : lines)
+        {
+            ASSERT_EQ(static_cast<size_t>(cols), line.size());
+            for (char c : line)
+            {
+                ASSERT_EQ(ramp.back(), c);
+            }
+        }
+    }
+
+    // 3. Interactive redraw must emit clear-to-end-of-screen (\x1b[J) to prevent stale bottom rows.
+    {
+        const auto parsed = ParseMovieCli({
+            L"--ascii", L"--auto-zoom", L"--cols", L"32", L"--rows", L"10",
+            L"--frames", L"2", L"--fps", L"60", L"--cpu"
+        });
+        ASSERT_TRUE(parsed.action == CliAction::ConsoleAscii);
+        std::ostringstream out;
+        std::wostringstream err;
+        ASSERT_EQ(0, RunConsoleAsciiCli(parsed.consoleOptions, out, err, nullptr, true));
+        ASSERT_TRUE(err.str().empty());
+        ASSERT_TRUE(out.str().find("\x1b[J") != std::string::npos);
+    }
+}
+
+TEST_CASE(ConsoleAscii, M13_EscapeParserAndSessionResetView)
+{
+    // 1. Escape parser decodes CSI arrows, modified CSI arrows, SS3 arrows, split sequences, and multi-key bursts.
+    {
+        detail::ConsoleEscapeParser parser;
+
+        // SS3 arrows (\x1bOA..D) must map to pan actions, never Quit.
+        parser.Feed("\x1bOA\x1bOB\x1bOC\x1bOD");
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanUp);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanDown);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanRight);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanLeft);
+        ASSERT_TRUE(parser.NextAction(true) == ConsoleKeyAction::None);
+
+        // Split multi-byte SS3 arrival: \x1b, then O, then C.
+        parser.Feed("\x1b");
+        ASSERT_TRUE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::None);
+        parser.Feed("O");
+        ASSERT_TRUE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::None);
+        parser.Feed("C");
+        ASSERT_FALSE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanRight);
+
+        // Parameterized CSI arrow + multi-key ASCII burst in one read.
+        parser.Feed("\x1b[1;5A+-\x1b[D");
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanUp);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::ZoomInStep);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::ZoomOutStep);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanLeft);
+
+        // Bare Escape flushed after timeout maps to Quit.
+        parser.Feed("\x1b");
+        ASSERT_TRUE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(true) == ConsoleKeyAction::Quit);
+        ASSERT_FALSE(parser.HasBufferedBytes());
+    }
+
+    // 2. ResetView clears toggled auto-target and restores initial direction; NextFractal syncs iterations.
+    {
+        ConsoleAsciiOptions opts;
+        opts.autoTarget = false;
+        opts.zoomIn = true;
+        opts.autoScaleIterations = true;
+        opts.baseIterations = 300;
+        opts.useGpu = false;
+
+        ConsoleAsciiSession session(opts, 40, 14);
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ToggleAutoTarget));
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ToggleDirection));
+        ASSERT_TRUE(session.IsAutoTarget());
+        ASSERT_FALSE(session.IsZoomIn());
+
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ResetView));
+        ASSERT_FALSE(session.IsAutoTarget());
+        ASSERT_TRUE(session.IsZoomIn());
+
+        // ZoomInStep / ZoomOutStep must zoom around exact center with zero BigFloat drift.
+        const BigFloat centerXBefore = session.Config().hpCenterX;
+        const BigFloat centerYBefore = session.Config().hpCenterY;
+        const double zoomBefore = session.Config().zoom;
+        for (int i = 0; i < 6; ++i)
+        {
+            ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomInStep));
+            ASSERT_TRUE(session.Config().hpCenterX == centerXBefore);
+            ASSERT_TRUE(session.Config().hpCenterY == centerYBefore);
+        }
+        const int deepIters = session.Config().maxIterations;
+        for (int i = 0; i < 6; ++i)
+        {
+            ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomOutStep));
+            ASSERT_TRUE(session.Config().hpCenterX == centerXBefore);
+            ASSERT_TRUE(session.Config().hpCenterY == centerYBefore);
+        }
+        ASSERT_NEAR(zoomBefore, session.Config().zoom, 1e-12);
+
+        // Zoom deep again so iterations grow, then switch fractal via NextFractal and confirm iterations re-sync.
+        for (int i = 0; i < 6; ++i)
+        {
+            ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomInStep));
+        }
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::NextFractal));
+        const int expectedAfterSwitch = MandelbrotEngine::RecommendMaxIterations(
+            session.Config().zoom, session.Config().fractalType, opts.baseIterations);
+        ASSERT_EQ(expectedAfterSwitch, session.Config().maxIterations);
+        ASSERT_LE(session.Config().maxIterations, deepIters);
+    }
+}
+
 
 

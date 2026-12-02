@@ -130,7 +130,7 @@ namespace Mandelbrot
     const char* GetAsciiCharsetPresetName(AsciiCharsetPreset preset) noexcept;
     const char* GetAsciiColorModeName(AsciiColorMode mode) noexcept;
 
-    // Validates that a custom charset has at least 2 printable 7-bit ASCII characters (0x20..0x7E).
+    // Validates that a custom charset has 2..65535 printable 7-bit ASCII characters (0x20..0x7E).
     bool IsValidAsciiCharset(std::string_view chars) noexcept;
 
     // Maps an 8-bit RGB color to the closest 8-bit ANSI 256-color palette index.
@@ -142,7 +142,7 @@ namespace Mandelbrot
         float linR{ 0.0f };
         float linG{ 0.0f };
         float linB{ 0.0f };
-        uint8_t rampIdx{ 0 };
+        uint16_t rampIdx{ 0 };
     };
 
     struct AsciiTemporalState
