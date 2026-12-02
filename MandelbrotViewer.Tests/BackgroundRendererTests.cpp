@@ -327,7 +327,6 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
 {
     Notifications notifications;
     BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
-    ASSERT_TRUE(renderer.IsGpuAvailable());
 
     std::vector<float> displayed;
     std::vector<SubpixelSamples> displayedSamples;
@@ -344,6 +343,7 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     auto res1 = renderer.TakeCompleted(displayed, {}, &displayedSamples);
     ASSERT_TRUE(res1.has_value());
     ASSERT_FALSE(res1->error != nullptr);
+    ASSERT_TRUE(renderer.IsGpuAvailable());
     const size_t total1 = static_cast<size_t>(animCfg.width) * static_cast<size_t>(animCfg.height);
     ASSERT_EQ(total1, displayed.size());
     for (float v : displayed)
@@ -378,7 +378,6 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
 {
     Notifications notifications;
     BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
-    ASSERT_TRUE(renderer.IsGpuAvailable());
 
     auto colorReq = std::make_shared<RenderColorRequest>();
     colorReq->theme.SetPreset(PresetTheme::Inferno);
@@ -411,6 +410,7 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     auto gpuRes = renderer.TakeCompleted(displayedIters, {}, &displayedSamples, &displayedPixels);
     ASSERT_TRUE(gpuRes.has_value());
     ASSERT_FALSE(gpuRes->error != nullptr);
+    ASSERT_TRUE(renderer.IsGpuAvailable());
     ASSERT_TRUE(gpuRes->hasColoredPixels);
     ASSERT_EQ(uint64_t{ 42 }, gpuRes->paletteVersion);
     const size_t gpuCount = static_cast<size_t>(gpuCfg.width) * gpuCfg.height;
