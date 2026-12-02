@@ -113,6 +113,13 @@ namespace Mandelbrot
                 throw std::invalid_argument("Auto-Pick Target requires zooming in on a fractal's main view.");
         }
 
+        void ValidateForEncoding() const
+        {
+            Validate();
+            if (width < 2 || height < 2 || (width & 1) != 0 || (height & 1) != 0)
+                throw std::invalid_argument("Movie encoding requires even width and height >= 2x2 for 4:2:0 video.");
+        }
+
         MandelbrotConfig CameraAt(double frameIndex) const
         {
             auto camera = start;

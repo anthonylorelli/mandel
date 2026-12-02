@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -18,7 +19,13 @@ namespace Mandelbrot
     class MovieWriter
     {
     public:
-        MovieWriter(const std::wstring& path, int width, int height, int fps, MovieCodec codec = MovieCodec::H264);
+        MovieWriter(
+            const std::wstring& path,
+            int width,
+            int height,
+            int fps,
+            MovieCodec codec = MovieCodec::H264,
+            const std::atomic<bool>* cancelToken = nullptr);
         ~MovieWriter();
         MovieWriter(const MovieWriter&) = delete;
         MovieWriter& operator=(const MovieWriter&) = delete;

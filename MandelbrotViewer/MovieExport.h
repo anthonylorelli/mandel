@@ -45,6 +45,7 @@ namespace Mandelbrot
     private:
         void Run(MoviePlan plan, std::wstring destination);
         std::atomic<bool> m_cancel{};
+        std::atomic<bool> m_renderAbort{};
         std::atomic<uint32_t> m_completed{};
         std::atomic<float> m_fraction{};
         std::atomic<bool> m_planning{};

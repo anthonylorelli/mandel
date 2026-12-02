@@ -9,7 +9,7 @@ namespace Mandelbrot
         Validate();
         m_autoTargets.clear();
         if (!autoRetarget) return true;
-        MandelbrotEngine engine;
+        MandelbrotEngine engine(useGpu ? ExecutionMode::Gpu : ExecutionMode::Automatic);
         auto probe = start;
         // Analyze the same small viewport at every output resolution and frame rate.
         // Target decisions depend on footage time and magnification, not render speed.

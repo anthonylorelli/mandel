@@ -2,7 +2,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objbase.h>
 #include "MovieExport.h"
+#include "ExportPathUtils.h"
 #include "MovieFrameRenderer.h"
 #include "MovieZoomPyramid.h"
 #include "GpuFractalSolver.h"
@@ -13,12 +15,23 @@
 #include <filesystem>
 #include <system_error>
 
+#pragma comment(lib, "ole32.lib")
+
 namespace Mandelbrot
 {
     namespace
     {
         struct Canceled {};
         void ThrowIfCanceled(const std::atomic<bool>& cancel) { if (cancel.load(std::memory_order_relaxed)) throw Canceled{}; }
+
+        struct ScopedThreadComMta
+        {
+            HRESULT status{ CoInitializeEx(nullptr, COINIT_MULTITHREADED) };
+            ~ScopedThreadComMta() noexcept
+            {
+                if (SUCCEEDED(status)) CoUninitialize();
+            }
+        };
     }
 
     MovieExporter::MovieExporter(MoviePlan plan, std::wstring destination)
@@ -28,7 +41,7 @@ namespace Mandelbrot
     {
         if (destination.empty())
             throw std::invalid_argument("Movie export destination path is empty.");
-        plan.Validate();
+        plan.ValidateForEncoding();
         m_planning.store(plan.autoRetarget);
         m_worker = std::thread([this, plan = std::move(plan), destination = std::move(destination)]() mutable
         { Run(std::move(plan), std::move(destination)); });
@@ -39,6 +52,7 @@ namespace Mandelbrot
         {
             std::lock_guard lock(m_queueMutex);
             m_cancel.store(true, std::memory_order_release);
+            m_renderAbort.store(true, std::memory_order_release);
         }
         m_queueCv.notify_all();
     }
@@ -57,23 +71,17 @@ namespace Mandelbrot
     }
     void MovieExporter::Run(MoviePlan plan, std::wstring destination)
     {
-        std::filesystem::path staging;
+        std::wstring stagingWin32;
         bool ownsStaging = false;
         try
         {
             if (!plan.PrepareAutoTargets(m_cancel)) throw Canceled{};
             m_planning.store(false);
-            static std::atomic<uint64_t> sequence{};
-            for (;;)
+            const std::wstring destWin32 = detail::ToExtendedWin32Path(destination);
+            stagingWin32 = detail::CreateUniqueSiblingStagingFile(destination, "Cannot create movie output");
+            ownsStaging = true;
             {
-                staging = destination + L".rendering-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence) + L".tmp";
-                HANDLE handle = CreateFileW(staging.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (handle != INVALID_HANDLE_VALUE) { CloseHandle(handle); ownsStaging = true; break; }
-                if (GetLastError() != ERROR_FILE_EXISTS) throw std::system_error(GetLastError(), std::system_category(), "Cannot create movie output");
-                staging.clear();
-            }
-            {
-                MovieWriter writer(staging.wstring(), plan.width, plan.height, plan.fps, plan.codec);
+                MovieWriter writer(stagingWin32, plan.width, plan.height, plan.fps, plan.codec, &m_renderAbort);
                 MandelbrotEngine engine(plan.useGpu ? ExecutionMode::Gpu : ExecutionMode::Automatic);
                 const double peakZoom = std::max(plan.start.zoom, plan.endZoom);
                 if (!plan.start.juliaSet)
@@ -99,6 +107,7 @@ namespace Mandelbrot
 
                 std::thread encoderThread([&]()
                 {
+                    ScopedThreadComMta comMta;
                     auto lastPreview = std::chrono::steady_clock::now();
                     try
                     {
@@ -122,9 +131,9 @@ namespace Mandelbrot
                             }
                             m_queueCv.notify_one();
 
-                            ThrowIfCanceled(m_cancel);
+                            if (m_cancel.load(std::memory_order_acquire)) break;
                             writer.WriteFrame(item.pixels);
-                            ThrowIfCanceled(m_cancel);
+                            if (m_cancel.load(std::memory_order_acquire)) break;
                             m_currentZoom.store(plan.ZoomAt(static_cast<double>(item.frame)), std::memory_order_relaxed);
                             m_completed.store(item.frame + 1);
                             const auto now = std::chrono::steady_clock::now();
@@ -140,6 +149,8 @@ namespace Mandelbrot
                     {
                         std::lock_guard lock(m_queueMutex);
                         writerException = std::current_exception();
+                        // Immediately abort in-flight frame rendering without marking user cancellation.
+                        m_renderAbort.store(true, std::memory_order_release);
                     }
                     {
                         std::lock_guard lock(m_queueMutex);
@@ -172,9 +183,15 @@ namespace Mandelbrot
                     if (writerException) std::rethrow_exception(writerException);
                 };
 
+                auto checkAbort = [&]()
+                {
+                    checkWriterError();
+                    ThrowIfCanceled(m_cancel);
+                };
+
                 auto enqueueFrame = [&](uint32_t frameIdx, std::vector<uint32_t>&& framePixels)
                 {
-                    ThrowIfCanceled(m_cancel);
+                    checkAbort();
                     {
                         std::unique_lock lock(m_queueMutex);
                         m_queueCv.wait(lock, [&]
@@ -207,8 +224,7 @@ namespace Mandelbrot
                             const int maxNeeded = std::max(assign.primaryKeyframe, assign.secondaryKeyframe);
                             if (maxNeeded > maxReadyKf) break;
 
-                            ThrowIfCanceled(m_cancel);
-                            checkWriterError();
+                            checkAbort();
 
                             const FractalConfig outCam = plan.CameraAt(static_cast<double>(nextFrameToEmit));
                             GpuMovieShutterParams shutter{};
@@ -233,8 +249,8 @@ namespace Mandelbrot
                                 outCam,
                                 hasShutter ? &shutter : nullptr,
                                 framePixels,
-                                m_cancel);
-                            ThrowIfCanceled(m_cancel);
+                                m_renderAbort);
+                            checkAbort();
                             enqueueFrame(nextFrameToEmit, std::move(framePixels));
                             ++nextFrameToEmit;
                         }
@@ -252,8 +268,7 @@ namespace Mandelbrot
                         const int numKf = static_cast<int>(pyramid.keyframes.size());
                         for (int k = 0; k < numKf; ++k)
                         {
-                            ThrowIfCanceled(m_cancel);
-                            checkWriterError();
+                            checkAbort();
 
                             const bool chunkBoundary = (k % kZoomOutEqualizeChunk) == 0;
                             if (plan.autoScaleIterations && !chunkBoundary)
@@ -273,11 +288,11 @@ namespace Mandelbrot
                                 plan,
                                 kfCam,
                                 innerRect.valid ? &innerRect : nullptr,
-                                m_cancel,
+                                m_renderAbort,
                                 [this](float f) { m_fraction.store(std::clamp(f, 0.0f, 1.0f)); },
                                 kfBandRows,
                                 &engine);
-                            ThrowIfCanceled(m_cancel);
+                            checkAbort();
 
                             if (innerRect.valid)
                             {
@@ -287,8 +302,8 @@ namespace Mandelbrot
                                     prevKfPixels,
                                     pyramid.keyframes[static_cast<size_t>(k - 1)].camera,
                                     innerRect,
-                                    m_cancel);
-                                ThrowIfCanceled(m_cancel);
+                                    m_renderAbort);
+                                checkAbort();
                             }
 
                             emitReadyFrames(k, [&](int idx) -> const std::vector<uint32_t>&
@@ -327,8 +342,7 @@ namespace Mandelbrot
                             for (size_t step = 0; step < chunkCount; ++step)
                             {
                                 const size_t k = chunkEnd - 1 - step;
-                                ThrowIfCanceled(m_cancel);
-                                checkWriterError();
+                                checkAbort();
 
                                 const auto& kfCam = pyramid.keyframes[k].camera;
                                 KeyframeInnerRect innerRect{};
@@ -341,7 +355,7 @@ namespace Mandelbrot
                                     plan,
                                     kfCam,
                                     innerRect.valid ? &innerRect : nullptr,
-                                    m_cancel,
+                                    m_renderAbort,
                                     [this, step, chunkCount](float f)
                                     {
                                         const float combined = (static_cast<float>(step) + std::clamp(f, 0.0f, 1.0f)) / static_cast<float>(chunkCount);
@@ -349,7 +363,7 @@ namespace Mandelbrot
                                     },
                                     kfBandRows,
                                     &engine);
-                                ThrowIfCanceled(m_cancel);
+                                checkAbort();
 
                                 if (innerRect.valid)
                                 {
@@ -359,8 +373,8 @@ namespace Mandelbrot
                                         chunkPixels[k + 1 - chunkStart],
                                         pyramid.keyframes[k + 1].camera,
                                         innerRect,
-                                        m_cancel);
-                                    ThrowIfCanceled(m_cancel);
+                                        m_renderAbort);
+                                    checkAbort();
                                 }
                                 chunkPixels[k - chunkStart] = std::move(rendered);
                             }
@@ -390,9 +404,8 @@ namespace Mandelbrot
                 {
                     for (uint32_t frame = 0; frame < m_total; ++frame)
                     {
-                        ThrowIfCanceled(m_cancel);
-                        checkWriterError();
-                        auto pixels = RenderMovieFrame(plan, frame, m_cancel,
+                        checkAbort();
+                        auto pixels = RenderMovieFrame(plan, frame, m_renderAbort,
                             [this](float fraction) { m_fraction.store(fraction); }, exportBandRows, &engine);
                         enqueueFrame(frame, std::move(pixels));
                     }
@@ -404,14 +417,13 @@ namespace Mandelbrot
                 }
                 m_queueCv.notify_all();
                 if (encoderThread.joinable()) encoderThread.join();
-                if (writerException) std::rethrow_exception(writerException);
-                ThrowIfCanceled(m_cancel);
+                checkAbort();
                 writer.Finish();
             }
             ThrowIfCanceled(m_cancel);
-            if (!MoveFileExW(staging.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            if (!MoveFileExW(stagingWin32.c_str(), destWin32.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 throw std::system_error(GetLastError(), std::system_category(), "Cannot save completed movie");
-            staging.clear();
+            stagingWin32.clear();
         }
         catch (const Canceled&) { std::lock_guard lock(m_mutex); m_canceled = true; }
         catch (const std::exception& error)
@@ -447,7 +459,7 @@ namespace Mandelbrot
 #endif
         }
         catch (...) { std::lock_guard lock(m_mutex); m_error = L"Unexpected movie export error."; }
-        if (ownsStaging && !staging.empty()) { std::error_code ignored; std::filesystem::remove(staging, ignored); }
+        if (ownsStaging && !stagingWin32.empty()) { DeleteFileW(stagingWin32.c_str()); }
         m_planning.store(false);
         std::lock_guard lock(m_mutex);
         m_endTime = std::chrono::steady_clock::now();

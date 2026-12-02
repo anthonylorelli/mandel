@@ -19,7 +19,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -38,6 +41,10 @@ namespace Mandelbrot
 
     namespace
     {
+        constexpr DWORD kDefaultOutputBufferBytes = 4 * 1024 * 1024;
+        constexpr DWORD kMaxOutputBufferBytes = 64 * 1024 * 1024;
+        constexpr auto kAsyncEventTimeout = std::chrono::seconds(30);
+
         void Check(HRESULT hr, const char* context = "Movie video encoding failed")
         {
             if (FAILED(hr))
@@ -67,11 +74,63 @@ namespace Mandelbrot
             }
         };
 
+        // Ensures the calling thread has an initialized COM apartment without churning
+        // CoInitializeEx/CoUninitialize on every encoded frame when already initialized.
+        struct ScopedThreadComGuard
+        {
+            HRESULT status{ S_OK };
+            bool initializedHere{ false };
+            DWORD ownerThread{ GetCurrentThreadId() };
+
+            ScopedThreadComGuard() noexcept
+            {
+                APTTYPE aptType{};
+                APTTYPEQUALIFIER aptQual{};
+                if (SUCCEEDED(CoGetApartmentType(&aptType, &aptQual)))
+                {
+                    return;
+                }
+                status = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                if (SUCCEEDED(status))
+                {
+                    initializedHere = true;
+                }
+            }
+
+            bool Ok() const noexcept
+            {
+                return SUCCEEDED(status) || status == RPC_E_CHANGED_MODE;
+            }
+
+            ~ScopedThreadComGuard() noexcept
+            {
+                if (initializedHere && GetCurrentThreadId() == ownerThread)
+                {
+                    CoUninitialize();
+                }
+            }
+        };
+
         struct MediaFoundationSession
         {
-            HRESULT status{ MFStartup(MF_VERSION) };
-            MediaFoundationSession() { Check(status, "Media Foundation initialization failed"); }
-            ~MediaFoundationSession() noexcept { if (SUCCEEDED(status)) MFShutdown(); }
+            bool started{ false };
+
+            void Start()
+            {
+                if (!started)
+                {
+                    Check(MFStartup(MF_VERSION), "Media Foundation initialization failed");
+                    started = true;
+                }
+            }
+
+            ~MediaFoundationSession() noexcept
+            {
+                if (started)
+                {
+                    MFShutdown();
+                }
+            }
         };
 
         struct ScopedActivate
@@ -108,12 +167,132 @@ namespace Mandelbrot
                 }
             }
         };
+
+        // Self-contained COM callback for BeginGetEvent/EndGetEvent so cancellation or timeout
+        // teardown in MovieWriter::Impl cannot dangle if MF delivers a late callback.
+        class AsyncEventWaiter final : public IMFAsyncCallback
+        {
+        public:
+            AsyncEventWaiter()
+                : m_event(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+            {
+                if (!m_event)
+                {
+                    Check(HRESULT_FROM_WIN32(GetLastError()), "Failed to create encoder event handle");
+                }
+            }
+
+            ~AsyncEventWaiter() noexcept
+            {
+                if (m_event) CloseHandle(m_event);
+            }
+
+            STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+            {
+                if (!ppv) return E_POINTER;
+                if (riid == __uuidof(IUnknown) || riid == __uuidof(IMFAsyncCallback))
+                {
+                    *ppv = static_cast<IMFAsyncCallback*>(this);
+                    AddRef();
+                    return S_OK;
+                }
+                *ppv = nullptr;
+                return E_NOINTERFACE;
+            }
+
+            STDMETHODIMP_(ULONG) AddRef() override
+            {
+                return m_refCount.fetch_add(1, std::memory_order_relaxed) + 1;
+            }
+
+            STDMETHODIMP_(ULONG) Release() override
+            {
+                const ULONG remaining = m_refCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
+                if (remaining == 0) delete this;
+                return remaining;
+            }
+
+            STDMETHODIMP GetParameters(DWORD* pdwFlags, DWORD* pdwQueue) override
+            {
+                if (!pdwFlags || !pdwQueue) return E_POINTER;
+                *pdwFlags = 0;
+                *pdwQueue = MFASYNC_CALLBACK_QUEUE_MULTITHREADED;
+                return S_OK;
+            }
+
+            STDMETHODIMP Invoke(IMFAsyncResult* pAsyncResult) override
+            {
+                {
+                    std::lock_guard lock(m_mutex);
+                    if (!m_abandoned)
+                    {
+                        m_result = pAsyncResult;
+                    }
+                }
+                SetEvent(m_event);
+                return S_OK;
+            }
+
+            void Abandon() noexcept
+            {
+                ComPtr<IMFAsyncResult> stale;
+                {
+                    std::lock_guard lock(m_mutex);
+                    m_abandoned = true;
+                    stale = std::move(m_result);
+                }
+                SetEvent(m_event);
+            }
+
+            HANDLE EventHandle() const noexcept { return m_event; }
+
+            ComPtr<IMFAsyncResult> TakeResult()
+            {
+                std::lock_guard lock(m_mutex);
+                return std::move(m_result);
+            }
+
+        private:
+            std::atomic<ULONG> m_refCount{ 1 };
+            std::mutex m_mutex;
+            HANDLE m_event{ nullptr };
+            bool m_abandoned{ false };
+            ComPtr<IMFAsyncResult> m_result;
+        };
+
+        void CopyAttributeIfMissing(IMFAttributes* src, IMFAttributes* dst, REFGUID key) noexcept
+        {
+            if (!src || !dst) return;
+            PROPVARIANT item{};
+            PropVariantInit(&item);
+            if (FAILED(dst->GetItem(key, nullptr)) && SUCCEEDED(src->GetItem(key, &item)))
+            {
+                dst->SetItem(key, item);
+            }
+            PropVariantClear(&item);
+        }
+
+        void ConfigureCodecApiProperties(IMFTransform* candidate) noexcept
+        {
+            ComPtr<ICodecAPI> codecApi;
+            if (FAILED(candidate->QueryInterface(IID_PPV_ARGS(&codecApi))) || !codecApi) return;
+
+            VARIANT bFrames{};
+            bFrames.vt = VT_UI4;
+            bFrames.ulVal = 0;
+            codecApi->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &bFrames);
+
+            VARIANT lowLat{};
+            lowLat.vt = VT_BOOL;
+            lowLat.boolVal = VARIANT_TRUE;
+            codecApi->SetValue(&CODECAPI_AVEncCommonLowLatency, &lowLat);
+        }
     }
 
     struct MovieWriter::Impl
     {
         // Member declaration order enforces reverse teardown:
-        // eventGen -> mft -> chosenActivate -> D3D/DXGI -> mfSession -> comInit.
+        // pendingEventWaiter -> eventGen -> mft -> chosenActivate -> D3D/DXGI -> mfSession -> comInit.
         ScopedComInit comInit;
         MediaFoundationSession mfSession;
         ComPtr<ID3D11Device> d3dDevice;
@@ -122,22 +301,71 @@ namespace Mandelbrot
         ScopedActivate chosenActivate;
         ComPtr<IMFTransform> mft;
         ComPtr<IMFMediaEventGenerator> eventGen;
+        ComPtr<AsyncEventWaiter> pendingEventWaiter;
 
         Mp4FileWriter muxer;
+        const std::atomic<bool>* cancelToken{ nullptr };
         int width{}, height{}, codedW{}, codedH{}, fps{};
         MovieCodec activeCodec{ MovieCodec::H264 };
         bool isAsync{};
+        bool d3dManagerAttached{};
         bool providesSamples{};
         bool streamingStarted{};
         bool finished{};
         DWORD inId{}, outId{};
-        DWORD outBufSize{ 4 * 1024 * 1024 };
+        DWORD outBufSize{ kDefaultOutputBufferBytes };
         uint32_t needInputCount{};
         uint64_t submittedFrames{};
 
         std::vector<uint8_t> vps, sps, pps;
         std::vector<std::pair<const uint8_t*, size_t>> scratchNalus;
         std::vector<uint8_t> scratchMp4Sample;
+
+        bool IsCanceled() const noexcept
+        {
+            return cancelToken != nullptr && cancelToken->load(std::memory_order_acquire);
+        }
+
+        bool ConfigureAsyncAndD3D(IMFTransform* candidate, bool hw, bool& outIsAsync, bool& outD3dAttached) noexcept
+        {
+            outIsAsync = false;
+            outD3dAttached = false;
+            ComPtr<IMFAttributes> attrs;
+            if (FAILED(candidate->GetAttributes(&attrs)) || !attrs)
+            {
+                // Synchronous MFTs may legitimately omit attributes; async MFTs expose IMFMediaEventGenerator.
+                ComPtr<IMFMediaEventGenerator> probeGen;
+                if (SUCCEEDED(candidate->QueryInterface(IID_PPV_ARGS(&probeGen))))
+                {
+                    return false;
+                }
+                return true;
+            }
+
+            UINT32 asyncFlag = 0;
+            attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncFlag);
+            if (asyncFlag != 0)
+            {
+                if (FAILED(attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE)))
+                {
+                    return false;
+                }
+                outIsAsync = true;
+            }
+
+            UINT32 d3dAware = 0;
+            attrs->GetUINT32(MF_SA_D3D11_AWARE, &d3dAware);
+            if (hw && d3dAware != 0 && dxgiManager)
+            {
+                if (SUCCEEDED(candidate->ProcessMessage(
+                        MFT_MESSAGE_SET_D3D_MANAGER,
+                        reinterpret_cast<ULONG_PTR>(dxgiManager.Get()))))
+                {
+                    outD3dAttached = true;
+                }
+            }
+            return true;
+        }
 
         bool ConfigureMftTypes(IMFTransform* candidate, DWORD candIn, DWORD candOut, MovieCodec codec, int tryW, int tryH)
         {
@@ -248,20 +476,47 @@ namespace Mandelbrot
                     if (FAILED(activates.list[i]->ActivateObject(IID_PPV_ARGS(&candidate))))
                         break;
 
-                    ComPtr<IMFAttributes> attrs;
-                    UINT32 asyncFlag = 0;
-                    if (SUCCEEDED(candidate->GetAttributes(&attrs)) && attrs)
+                    bool candAsync = false;
+                    bool candD3dAttached = false;
+                    bool candStreamingStarted = false;
+
+                    auto rejectCandidate = [&]()
                     {
-                        attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncFlag);
-                        if (asyncFlag) attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
-                        UINT32 d3dAware = 0;
-                        attrs->GetUINT32(MF_SA_D3D11_AWARE, &d3dAware);
-                        if (hw && d3dAware && dxgiManager)
+                        if (candidate)
                         {
-                            candidate->ProcessMessage(
-                                MFT_MESSAGE_SET_D3D_MANAGER,
-                                reinterpret_cast<ULONG_PTR>(dxgiManager.Get()));
+                            if (candStreamingStarted)
+                            {
+                                candidate->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+                            }
+                            if (candD3dAttached)
+                            {
+                                candidate->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+                            }
                         }
+                        if (pendingEventWaiter) pendingEventWaiter->Abandon();
+                        pendingEventWaiter.Reset();
+                        eventGen.Reset();
+                        mft.Reset();
+                        candidate.Reset();
+                        codedW = 0;
+                        codedH = 0;
+                        isAsync = false;
+                        d3dManagerAttached = false;
+                        providesSamples = false;
+                        streamingStarted = false;
+                        inId = 0;
+                        outId = 0;
+                        outBufSize = kDefaultOutputBufferBytes;
+                        vps.clear();
+                        sps.clear();
+                        pps.clear();
+                        activates.list[i]->ShutdownObject();
+                    };
+
+                    if (!ConfigureAsyncAndD3D(candidate.Get(), hw, candAsync, candD3dAttached))
+                    {
+                        rejectCandidate();
+                        continue;
                     }
 
                     DWORD candIn = 0, candOut = 0;
@@ -271,32 +526,7 @@ namespace Mandelbrot
                         candOut = 0;
                     }
 
-                    ComPtr<ICodecAPI> codecApi;
-                    if (SUCCEEDED(candidate.As(&codecApi)))
-                    {
-                        VARIANT bFrames{};
-                        bFrames.vt = VT_UI4;
-                        bFrames.ulVal = 0;
-                        codecApi->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &bFrames);
-
-                        VARIANT lowLat{};
-                        lowLat.vt = VT_BOOL;
-                        lowLat.boolVal = VARIANT_TRUE;
-                        codecApi->SetValue(&CODECAPI_AVEncCommonLowLatency, &lowLat);
-                    }
-
-                    auto rejectCandidate = [&]()
-                    {
-                        eventGen.Reset();
-                        mft.Reset();
-                        candidate.Reset();
-                        providesSamples = false;
-                        outBufSize = 0;
-                        vps.clear();
-                        sps.clear();
-                        pps.clear();
-                        activates.list[i]->ShutdownObject();
-                    };
+                    ConfigureCodecApiProperties(candidate.Get());
 
                     if (!ConfigureMftTypes(candidate.Get(), candIn, candOut, codec, tryW, tryH))
                     {
@@ -304,8 +534,12 @@ namespace Mandelbrot
                         continue;
                     }
 
+                    // Re-apply low-latency / zero-B-frame hints after type negotiation in case
+                    // the MFT resets codec properties when output/input media types are set.
+                    ConfigureCodecApiProperties(candidate.Get());
+
                     ComPtr<IMFMediaEventGenerator> candEventGen;
-                    if (asyncFlag != 0 && FAILED(candidate.As(&candEventGen)))
+                    if (candAsync && FAILED(candidate.As(&candEventGen)))
                     {
                         rejectCandidate();
                         continue;
@@ -314,7 +548,8 @@ namespace Mandelbrot
                     codedW = tryW;
                     codedH = tryH;
                     activeCodec = codec;
-                    isAsync = (asyncFlag != 0);
+                    isAsync = candAsync;
+                    d3dManagerAttached = candD3dAttached;
                     inId = candIn;
                     outId = candOut;
                     mft = candidate;
@@ -322,8 +557,13 @@ namespace Mandelbrot
 
                     UpdateOutputStreamInfo();
                     CaptureSequenceHeader();
-                    if (FAILED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)) ||
-                        FAILED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)))
+                    if (FAILED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)))
+                    {
+                        rejectCandidate();
+                        continue;
+                    }
+                    candStreamingStarted = true;
+                    if (FAILED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)))
                     {
                         rejectCandidate();
                         continue;
@@ -345,7 +585,7 @@ namespace Mandelbrot
             if (SUCCEEDED(mft->GetOutputStreamInfo(outId, &osi)))
             {
                 providesSamples = (osi.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
-                const DWORD minFallback = static_cast<DWORD>(std::max<size_t>(4 * 1024 * 1024, static_cast<size_t>(codedW) * codedH));
+                const DWORD minFallback = static_cast<DWORD>(std::max<size_t>(kDefaultOutputBufferBytes, static_cast<size_t>(codedW) * codedH));
                 outBufSize = std::max<DWORD>(osi.cbSize, minFallback);
             }
         }
@@ -442,10 +682,62 @@ namespace Mandelbrot
                 isKey);
         }
 
-        // Pulls a single output buffer from the MFT. Returns false if the MFT needs more input.
-        bool PullOneOutput(const char* errorContext)
+        void RenegotiateOutputType(const char* errorContext)
         {
-            for (int renegotiate = 0; renegotiate < 4; ++renegotiate)
+            const GUID wantSubtype = (activeCodec == MovieCodec::Hevc) ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+            ComPtr<IMFMediaType> prevOut;
+            mft->GetOutputCurrentType(outId, &prevOut);
+
+            ComPtr<IMFMediaType> chosenOut;
+            for (DWORD idx = 0;; ++idx)
+            {
+                ComPtr<IMFMediaType> avail;
+                if (FAILED(mft->GetOutputAvailableType(outId, idx, &avail))) break;
+                GUID sub{};
+                if (SUCCEEDED(avail->GetGUID(MF_MT_SUBTYPE, &sub)) && sub == wantSubtype)
+                {
+                    chosenOut = avail;
+                    break;
+                }
+            }
+            if (!chosenOut) Check(MF_E_INVALIDMEDIATYPE, errorContext);
+
+            // Preserve configured color/frame-size/frame-rate/profile/bitrate attributes if the new type omits them.
+            if (prevOut)
+            {
+                ComPtr<IMFMediaType> enriched;
+                if (SUCCEEDED(MFCreateMediaType(&enriched)) && SUCCEEDED(chosenOut->CopyAllItems(enriched.Get())))
+                {
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_FRAME_SIZE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_INTERLACE_MODE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_MPEG2_PROFILE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_AVG_BITRATE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_FRAME_RATE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_PIXEL_ASPECT_RATIO);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_VIDEO_PRIMARIES);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_TRANSFER_FUNCTION);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_YUV_MATRIX);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_VIDEO_NOMINAL_RANGE);
+                    if (SUCCEEDED(mft->SetOutputType(outId, enriched.Get(), 0)))
+                    {
+                        UpdateOutputStreamInfo();
+                        CaptureSequenceHeader();
+                        return;
+                    }
+                }
+            }
+
+            Check(mft->SetOutputType(outId, chosenOut.Get(), 0), errorContext);
+            UpdateOutputStreamInfo();
+            CaptureSequenceHeader();
+        }
+
+        // Pulls a single output buffer from the MFT. Returns false if the MFT needs more input
+        // or (in async mode) just completed stream-change renegotiation awaiting the next event.
+        bool PullOneOutput(const char* errorContext, bool* outIncomplete = nullptr)
+        {
+            if (outIncomplete) *outIncomplete = false;
+            for (int attempt = 0; attempt < 5; ++attempt)
             {
                 MFT_OUTPUT_DATA_BUFFER odb{};
                 odb.dwStreamID = outId;
@@ -472,28 +764,32 @@ namespace Mandelbrot
                 if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return false;
                 if (hr == MF_E_TRANSFORM_STREAM_CHANGE)
                 {
-                    const GUID wantSubtype = (activeCodec == MovieCodec::Hevc) ? MFVideoFormat_HEVC : MFVideoFormat_H264;
-                    ComPtr<IMFMediaType> chosenOut;
-                    for (DWORD idx = 0;; ++idx)
-                    {
-                        ComPtr<IMFMediaType> avail;
-                        if (FAILED(mft->GetOutputAvailableType(outId, idx, &avail))) break;
-                        GUID sub{};
-                        if (SUCCEEDED(avail->GetGUID(MF_MT_SUBTYPE, &sub)) && sub == wantSubtype)
-                        {
-                            chosenOut = avail;
-                            break;
-                        }
-                        if (!chosenOut) chosenOut = avail;
-                    }
-                    if (!chosenOut) Check(E_FAIL, errorContext);
-                    Check(mft->SetOutputType(outId, chosenOut.Get(), 0));
+                    RenegotiateOutputType(errorContext);
+                    // Per the Media Foundation async MFT protocol, never invoke ProcessOutput
+                    // a second time for the same METransformHaveOutput event after a stream change.
+                    if (isAsync) return false;
+                    continue;
+                }
+                if (!providesSamples &&
+                    (hr == MF_E_BUFFERTOOSMALL || hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)) &&
+                    outBufSize < kMaxOutputBufferBytes)
+                {
+                    const DWORD prevSize = outBufSize;
                     UpdateOutputStreamInfo();
-                    CaptureSequenceHeader();
+                    outBufSize = std::min<DWORD>(
+                        kMaxOutputBufferBytes,
+                        std::max<DWORD>(outBufSize, prevSize * 2));
                     continue;
                 }
                 Check(hr, errorContext);
-                HandleEncodedSample(odb.pSample);
+                if (odb.pSample && (odb.dwStatus & MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE) == 0)
+                {
+                    HandleEncodedSample(odb.pSample);
+                }
+                if (outIncomplete)
+                {
+                    *outIncomplete = (odb.dwStatus & MFT_OUTPUT_DATA_BUFFER_INCOMPLETE) != 0;
+                }
                 return true;
             }
             Check(E_FAIL, errorContext);
@@ -502,10 +798,60 @@ namespace Mandelbrot
 
         void PullOneAsyncOutput()
         {
-            PullOneOutput("Hardware video encoder output failed");
+            bool incomplete = false;
+            do
+            {
+                if (!PullOneOutput("Hardware video encoder output failed", &incomplete)) break;
+            } while (incomplete && !IsCanceled());
         }
 
-        void WaitAsyncInputReady()
+        // Waits for the next async MFT event with cancellation polling and a watchdog timeout.
+        // Returns false if canceled before an event arrived.
+        bool GetNextAsyncEvent(IMFMediaEvent** outEvent, const char* context)
+        {
+            if (IsCanceled()) return false;
+            if (!pendingEventWaiter)
+            {
+                ComPtr<AsyncEventWaiter> waiter;
+                waiter.Attach(new AsyncEventWaiter());
+                Check(eventGen->BeginGetEvent(waiter.Get(), nullptr), context);
+                pendingEventWaiter = std::move(waiter);
+            }
+
+            const auto deadline = std::chrono::steady_clock::now() + kAsyncEventTimeout;
+            for (;;)
+            {
+                if (IsCanceled())
+                {
+                    pendingEventWaiter->Abandon();
+                    pendingEventWaiter.Reset();
+                    return false;
+                }
+                const DWORD waitRes = WaitForSingleObject(pendingEventWaiter->EventHandle(), 50);
+                if (waitRes == WAIT_OBJECT_0)
+                {
+                    ComPtr<IMFAsyncResult> result = pendingEventWaiter->TakeResult();
+                    pendingEventWaiter.Reset();
+                    Check(eventGen->EndGetEvent(result.Get(), outEvent), context);
+                    return true;
+                }
+                if (waitRes != WAIT_TIMEOUT)
+                {
+                    const DWORD err = GetLastError();
+                    pendingEventWaiter->Abandon();
+                    pendingEventWaiter.Reset();
+                    Check(HRESULT_FROM_WIN32(err), context);
+                }
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    pendingEventWaiter->Abandon();
+                    pendingEventWaiter.Reset();
+                    throw std::runtime_error(std::string(context) + " (timed out waiting for encoder event).");
+                }
+            }
+        }
+
+        bool WaitAsyncInputReady()
         {
             auto processEvent = [&](IMFMediaEvent* ev)
             {
@@ -522,11 +868,13 @@ namespace Mandelbrot
             while (needInputCount == 0)
             {
                 ComPtr<IMFMediaEvent> ev;
-                Check(eventGen->GetEvent(0, &ev), "Hardware video encoder event wait failed");
+                if (!GetNextAsyncEvent(&ev, "Hardware video encoder event wait failed")) return false;
                 processEvent(ev.Get());
+                if (IsCanceled()) return false;
             }
 
-            for (;;)
+            // Drain any immediately queued events only while no BeginGetEvent is outstanding.
+            while (!pendingEventWaiter && !IsCanceled())
             {
                 ComPtr<IMFMediaEvent> ev;
                 const HRESULT hr = eventGen->GetEvent(MF_EVENT_FLAG_NO_WAIT, &ev);
@@ -535,21 +883,33 @@ namespace Mandelbrot
                 if (!ev) break;
                 processEvent(ev.Get());
             }
+            return !IsCanceled();
         }
 
         void DrainSyncOutputs()
         {
-            while (PullOneOutput("Video encoder ProcessOutput failed"))
+            while (!IsCanceled() && PullOneOutput("Video encoder ProcessOutput failed"))
             {
             }
         }
 
-        Impl(const std::wstring& path, int w, int h, int rate, MovieCodec requestedCodec)
-            : width(w), height(h), fps(rate), activeCodec(requestedCodec)
+        Impl(
+            const std::wstring& path,
+            int w,
+            int h,
+            int rate,
+            MovieCodec requestedCodec,
+            const std::atomic<bool>* cancel)
+            : cancelToken(cancel), width(w), height(h), fps(rate), activeCodec(requestedCodec)
         {
             if (!comInit.Ok()) Check(comInit.status, "COM initialization failed");
-            if (w < 1 || h < 1 || w > 7680 || h > 4320 || rate < 1 || rate > 120)
-                throw std::invalid_argument("Invalid movie writer dimensions or frame rate.");
+            if (w < 2 || h < 2 || (w & 1) != 0 || (h & 1) != 0 ||
+                w > 7680 || h > 4320 || rate < 1 || rate > 120)
+            {
+                throw std::invalid_argument(
+                    "Invalid movie writer dimensions or frame rate (4:2:0 encoding requires even dimensions >= 2x2).");
+            }
+            mfSession.Start();
 
             if (SUCCEEDED(D3D11CreateDevice(
                 nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
@@ -564,12 +924,14 @@ namespace Mandelbrot
                     dxgiManager->ResetDevice(d3dDevice.Get(), resetToken);
             }
 
+            // Honor the requested codec (HW then SW) before falling back to the alternate codec
+            // (e.g., 8K H.264 requests still fall through to HEVC HW/SW when H.264 rejects 8K).
             const MovieCodec alternateCodec = (requestedCodec == MovieCodec::Hevc)
                 ? MovieCodec::H264
                 : MovieCodec::Hevc;
             if (!TryInitEncoder(requestedCodec, true) &&
-                !TryInitEncoder(alternateCodec, true) &&
                 !TryInitEncoder(requestedCodec, false) &&
+                !TryInitEncoder(alternateCodec, true) &&
                 !TryInitEncoder(alternateCodec, false))
             {
                 throw std::runtime_error("No compatible H.264 or HEVC encoder is available for the requested movie dimensions.");
@@ -580,12 +942,21 @@ namespace Mandelbrot
 
         ~Impl() noexcept
         {
-            ScopedComInit threadCom;
-            if (mft && streamingStarted && !finished)
+            ScopedThreadComGuard threadCom;
+            if (mft)
             {
-                mft->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-                mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+                if (streamingStarted && !finished)
+                {
+                    mft->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+                    mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+                }
+                if (d3dManagerAttached)
+                {
+                    mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+                }
             }
+            if (pendingEventWaiter) pendingEventWaiter->Abandon();
+            pendingEventWaiter.Reset();
             eventGen.Reset();
             mft.Reset();
             chosenActivate.Reset();
@@ -596,12 +967,13 @@ namespace Mandelbrot
 
         void Write(const std::vector<uint32_t>& pixels)
         {
+            if (IsCanceled()) return;
             if (finished || pixels.size() != static_cast<size_t>(width) * height)
                 throw std::invalid_argument("Movie frame dimensions do not match the stream.");
             if (submittedFrames == 3600ULL * 120ULL)
                 throw std::runtime_error("Movie exceeds the supported duration.");
 
-            ScopedComInit threadCom;
+            ScopedThreadComGuard threadCom;
             if (!threadCom.Ok()) Check(threadCom.status, "COM initialization failed");
             const DWORD nv12Bytes = static_cast<DWORD>(static_cast<size_t>(codedW) * codedH * 3 / 2);
             ComPtr<IMFMediaBuffer> buffer;
@@ -620,13 +992,13 @@ namespace Mandelbrot
             const LONGLONG nextTicks = static_cast<LONGLONG>((submittedFrames + 1) * 10'000'000ULL / static_cast<uint64_t>(fps));
             Check(sample->SetSampleTime(startTicks));
             Check(sample->SetSampleDuration(nextTicks - startTicks));
-            ++submittedFrames;
 
             if (isAsync)
             {
-                WaitAsyncInputReady();
+                if (!WaitAsyncInputReady()) return;
                 --needInputCount;
                 Check(mft->ProcessInput(inId, sample.Get(), 0), "Hardware video encoder input failed");
+                ++submittedFrames;
             }
             else
             {
@@ -634,28 +1006,31 @@ namespace Mandelbrot
                 if (hr == MF_E_NOTACCEPTING)
                 {
                     DrainSyncOutputs();
+                    if (IsCanceled()) return;
                     hr = mft->ProcessInput(inId, sample.Get(), 0);
                 }
                 Check(hr, "Video encoder ProcessInput failed");
+                ++submittedFrames;
                 DrainSyncOutputs();
             }
         }
 
         void Finish()
         {
-            if (finished) return;
+            if (finished || IsCanceled()) return;
             if (submittedFrames == 0) throw std::runtime_error("Cannot save a movie with no frames.");
 
-            ScopedComInit threadCom;
+            ScopedThreadComGuard threadCom;
             if (!threadCom.Ok()) Check(threadCom.status, "COM initialization failed");
-            Check(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, inId));
+            // Per Media Foundation spec, ulParam for MFT_MESSAGE_NOTIFY_END_OF_STREAM must be 0.
+            Check(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0));
             Check(mft->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0));
             if (isAsync)
             {
                 for (;;)
                 {
                     ComPtr<IMFMediaEvent> ev;
-                    Check(eventGen->GetEvent(0, &ev), "Hardware video encoder drain failed");
+                    if (!GetNextAsyncEvent(&ev, "Hardware video encoder drain failed")) return;
                     MediaEventType met = MEUnknown;
                     Check(ev->GetType(&met));
                     HRESULT evStatus = S_OK;
@@ -664,11 +1039,13 @@ namespace Mandelbrot
                     if (met == METransformHaveOutput) PullOneAsyncOutput();
                     else if (met == METransformDrainComplete) break;
                     else if (met == MEError) Check(E_FAIL, "Hardware video encoder failed during drain");
+                    if (IsCanceled()) return;
                 }
             }
             else
             {
                 DrainSyncOutputs();
+                if (IsCanceled()) return;
             }
             mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
             streamingStarted = false;
@@ -678,8 +1055,14 @@ namespace Mandelbrot
         }
     };
 
-    MovieWriter::MovieWriter(const std::wstring& path, int width, int height, int fps, MovieCodec codec)
-        : m_impl(std::make_unique<Impl>(path, width, height, fps, codec)) {}
+    MovieWriter::MovieWriter(
+        const std::wstring& path,
+        int width,
+        int height,
+        int fps,
+        MovieCodec codec,
+        const std::atomic<bool>* cancelToken)
+        : m_impl(std::make_unique<Impl>(path, width, height, fps, codec, cancelToken)) {}
     MovieWriter::~MovieWriter() = default;
     void MovieWriter::WriteFrame(const std::vector<uint32_t>& bgra) { m_impl->Write(bgra); }
     void MovieWriter::Finish() { m_impl->Finish(); }

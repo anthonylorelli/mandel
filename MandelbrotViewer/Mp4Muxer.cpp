@@ -243,7 +243,8 @@ namespace Mandelbrot::detail
         m_file.exceptions(std::ios::failbit | std::ios::badbit);
         m_file.open(std::filesystem::path(path), std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
         const auto ftyp = Box("ftyp");
-        Four("isom"); U32(512); Four("isom"); Four("mp42");
+        Four("isom"); U32(512);
+        Four("isom"); Four("iso2"); Four("iso6"); Four("mp41"); Four("mp42");
         Four(codec == MovieCodec::Hevc ? "hvc1" : "avc1");
         End(ftyp);
         m_mediaPos = Pos();
@@ -274,6 +275,17 @@ namespace Mandelbrot::detail
     {
         if (m_entries.empty() || sps.empty() || pps.empty() || (codec == MovieCodec::Hevc && vps.empty()))
             throw std::runtime_error("Video encoder did not produce valid MP4 stream headers.");
+        if (sps.size() > 65535u || pps.size() > 65535u || vps.size() > 65535u)
+            throw std::runtime_error("Video parameter set exceeds 16-bit MP4 box length limit.");
+
+        bool hasCompositionOffsets = false;
+        int32_t minCts = m_entries[0].ctsOffset;
+        for (const auto& e : m_entries)
+        {
+            if (e.ctsOffset != 0) hasCompositionOffsets = true;
+            if (e.ctsOffset < minCts) minCts = e.ctsOffset;
+        }
+        const int64_t firstMediaTime = static_cast<int64_t>(m_entries[0].ctsOffset) - static_cast<int64_t>(minCts);
 
         const auto end = Pos();
         m_file.seekp(m_mediaPos + 8);
@@ -285,6 +297,18 @@ namespace Mandelbrot::detail
         const auto mvhd = Box("mvhd"); U32(0); Zero(8); U32(static_cast<uint32_t>(fps)); U32(count); U32(1u << 16); U16(0x100); Zero(10); Matrix(); Zero(24); U32(2); End(mvhd);
         const auto trak = Box("trak");
         const auto tkhd = Box("tkhd"); U32(3); Zero(8); U32(1); U32(0); U32(count); Zero(16); Matrix(); U32(static_cast<uint32_t>(width) << 16); U32(static_cast<uint32_t>(height) << 16); End(tkhd);
+        if (hasCompositionOffsets && firstMediaTime > 0)
+        {
+            const auto edts = Box("edts");
+            const auto elst = Box("elst");
+            U32(0); // version 0, flags 0
+            U32(1); // entry_count = 1
+            U32(count);
+            U32(static_cast<uint32_t>(firstMediaTime));
+            U16(1); U16(0); // media_rate = 1.0 (fixed 16.16)
+            End(elst);
+            End(edts);
+        }
         const auto mdia = Box("mdia");
         const auto mdhd = Box("mdhd"); U32(0); Zero(8); U32(static_cast<uint32_t>(fps)); U32(count); U16(0x55c4); U16(0); End(mdhd);
         const auto hdlr = Box("hdlr"); U32(0); U32(0); Four("vide"); Zero(12); Bytes("Fractal\0", 8); End(hdlr);
@@ -301,12 +325,13 @@ namespace Mandelbrot::detail
 
         if (codec == MovieCodec::H264)
         {
+            const auto spsRbsp = UnescapeRbsp(sps.data(), sps.size());
             const auto avcC = Box("avcC");
-            const uint8_t profileIdc = sps.size() > 1 ? sps[1] : 100;
+            const uint8_t profileIdc = spsRbsp.size() > 1 ? spsRbsp[1] : 100;
             U8(1);
             U8(profileIdc);
-            U8(sps.size() > 2 ? sps[2] : 0);
-            U8(sps.size() > 3 ? sps[3] : 40);
+            U8(spsRbsp.size() > 2 ? spsRbsp[2] : 0);
+            U8(spsRbsp.size() > 3 ? spsRbsp[3] : 40);
             U8(0xFF); // 4-byte NAL length prefix
             U8(0xE1); // 1 SPS
             U16(static_cast<uint16_t>(sps.size()));
@@ -314,9 +339,9 @@ namespace Mandelbrot::detail
             U8(1); // 1 PPS
             U16(static_cast<uint16_t>(pps.size()));
             Bytes(pps.data(), pps.size());
-            if (profileIdc == 100 || profileIdc == 110 || profileIdc == 122 || profileIdc == 244 ||
-                profileIdc == 44  || profileIdc == 83  || profileIdc == 86  || profileIdc == 118 ||
-                profileIdc == 128 || profileIdc == 134 || profileIdc == 138 || profileIdc == 139)
+            // ISO/IEC 14496-15 §5.3.3.1.2 mandates chroma/bit-depth extension bytes only for
+            // profile_idc in {100, 110, 122, 144}.
+            if (profileIdc == 100 || profileIdc == 110 || profileIdc == 122 || profileIdc == 144)
             {
                 U8(0xFD); // chroma_format = 1 (4:2:0)
                 U8(0xF8); // bit_depth_luma_minus8 = 0
@@ -327,18 +352,28 @@ namespace Mandelbrot::detail
         }
         else
         {
-            const auto spsRbsp = UnescapeRbsp(sps.data(), sps.size());
+            HevcSpsInfo spsInfo{};
+            const bool parsedSps = ParseHevcSpsInfo(sps.data(), sps.size(), spsInfo);
             const auto hvcC = Box("hvcC");
             U8(1);
-            if (spsRbsp.size() >= 15) Bytes(spsRbsp.data() + 3, 12);
-            else { U8(0x01); U32(0x60000000u); U32(0xB0000000u); U16(0); U8(150); }
+            if (parsedSps)
+            {
+                Bytes(spsInfo.profileTierLevel, 12);
+            }
+            else
+            {
+                const auto spsRbsp = UnescapeRbsp(sps.data(), sps.size());
+                if (spsRbsp.size() >= 15) Bytes(spsRbsp.data() + 3, 12);
+                else { U8(0x01); U32(0x60000000u); U32(0xB0000000u); U16(0); U8(150); }
+            }
             U16(0xF000); // min_spatial_segmentation_idc = 0
             U8(0xFC);    // parallelismType = 0
-            U8(0xFD);    // chromaFormat = 1 (4:2:0)
-            U8(0xF8);    // bitDepthLumaMinus8 = 0
-            U8(0xF8);    // bitDepthChromaMinus8 = 0
+            U8(static_cast<uint8_t>(0xFCu | (spsInfo.chromaFormatIdc & 3u)));
+            U8(static_cast<uint8_t>(0xF8u | (spsInfo.bitDepthLumaMinus8 & 7u)));
+            U8(static_cast<uint8_t>(0xF8u | (spsInfo.bitDepthChromaMinus8 & 7u)));
             U16(0);      // avgFrameRate = 0
-            U8(0x0F);    // numTemporalLayers = 1, temporalIdNested = 1, lengthSizeMinusOne = 3
+            const uint8_t numTempLayers = std::clamp<uint8_t>(spsInfo.numTemporalLayers, 1u, 7u);
+            U8(static_cast<uint8_t>(((numTempLayers & 7u) << 3) | ((spsInfo.temporalIdNested & 1u) << 2) | 3u));
             const uint8_t numArrays =
                 static_cast<uint8_t>((vps.empty() ? 0 : 1) + (sps.empty() ? 0 : 1) + (pps.empty() ? 0 : 1));
             U8(numArrays);
@@ -362,17 +397,30 @@ namespace Mandelbrot::detail
 
         const auto stts = Box("stts"); U32(0); U32(1); U32(count); U32(1); End(stts);
 
-        const bool hasCompositionOffsets = std::any_of(m_entries.begin(), m_entries.end(),
-            [](const Mp4SampleEntry& e) { return e.ctsOffset != 0; });
         if (hasCompositionOffsets)
         {
-            const auto ctts = Box("ctts");
-            U32(0x01000000u); // version 1 signed offsets
-            U32(count);
+            std::vector<std::pair<uint32_t, uint32_t>> cttsRuns;
+            cttsRuns.reserve(m_entries.size());
             for (const auto& e : m_entries)
             {
-                U32(1);
-                U32(static_cast<uint32_t>(e.ctsOffset));
+                const uint32_t uOffset = static_cast<uint32_t>(
+                    static_cast<int64_t>(e.ctsOffset) - static_cast<int64_t>(minCts));
+                if (!cttsRuns.empty() && cttsRuns.back().second == uOffset)
+                {
+                    ++cttsRuns.back().first;
+                }
+                else
+                {
+                    cttsRuns.emplace_back(1u, uOffset);
+                }
+            }
+            const auto ctts = Box("ctts");
+            U32(0); // version 0 unsigned composition offsets (shifted by -minCts + elst)
+            U32(static_cast<uint32_t>(cttsRuns.size()));
+            for (const auto& [runCount, uOffset] : cttsRuns)
+            {
+                U32(runCount);
+                U32(uOffset);
             }
             End(ctts);
         }

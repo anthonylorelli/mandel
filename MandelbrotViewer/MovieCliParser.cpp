@@ -227,6 +227,10 @@ namespace Mandelbrot
         std::optional<int> resHeight;
         std::optional<int> overrideWidth;
         std::optional<int> overrideHeight;
+        int argOrder = 0;
+        int resolutionOrder = 0;
+        int widthOrder = 0;
+        int heightOrder = 0;
         std::optional<int> fps;
         std::optional<int> duration;
         std::optional<MovieCodec> codec;
@@ -359,7 +363,7 @@ namespace Mandelbrot
                     if (!detail::TryWideToAscii(val, ascii) || !detail::TryParseFractalType(ascii, ft, impJulia))
                         return fail(L"Unknown fractal type: " + std::wstring(val));
                     fractalType = ft;
-                    if (impJulia) fractalImpliedJulia = impJulia;
+                    fractalImpliedJulia = impJulia;
                 }
                 else if (flagView == L"--bookmark")
                 {
@@ -455,6 +459,7 @@ namespace Mandelbrot
                         return fail(L"Invalid --resolution (use 720p, 1080p, 1440p, 4k, 8k, 16k, or WxH up to 16384): " + std::wstring(val));
                     resWidth = w;
                     resHeight = h;
+                    resolutionOrder = ++argOrder;
                 }
                 else if (flagView == L"--width")
                 {
@@ -463,6 +468,7 @@ namespace Mandelbrot
                     if (!TryParseInt(val, w) || w < 1 || w > MaxStillImageDimension)
                         return fail(L"Invalid --width (expected 1..16384): " + std::wstring(val));
                     overrideWidth = w;
+                    widthOrder = ++argOrder;
                 }
                 else if (flagView == L"--height")
                 {
@@ -471,6 +477,7 @@ namespace Mandelbrot
                     if (!TryParseInt(val, h) || h < 1 || h > MaxStillImageDimension)
                         return fail(L"Invalid --height (expected 1..16384): " + std::wstring(val));
                     overrideHeight = h;
+                    heightOrder = ++argOrder;
                 }
                 else if (flagView == L"--fps")
                 {
@@ -827,6 +834,17 @@ namespace Mandelbrot
             zoomInDirection.has_value() || zoomSpeed.has_value() || endZoom.has_value() ||
             autoTarget.has_value() || seed.has_value();
 
+        auto resolveAxisDim = [](std::optional<int> explicitVal, int explicitOrder, std::optional<int> resVal, int resOrder, int fallback) noexcept
+        {
+            if (explicitVal && resVal)
+            {
+                return (explicitOrder >= resOrder) ? *explicitVal : *resVal;
+            }
+            if (explicitVal) return *explicitVal;
+            if (resVal) return *resVal;
+            return fallback;
+        };
+
         if (exportRequested)
         {
             if (hasAsciiOnlyFlag)
@@ -837,11 +855,11 @@ namespace Mandelbrot
             {
                 return fail(L"Missing output file path for --export-movie.");
             }
-            const int movieW = overrideWidth.value_or(resWidth.value_or(1920));
-            const int movieH = overrideHeight.value_or(resHeight.value_or(1080));
-            if (movieW < 1 || movieW > 7680 || movieH < 1 || movieH > 4320)
+            const int movieW = resolveAxisDim(overrideWidth, widthOrder, resWidth, resolutionOrder, 1920);
+            const int movieH = resolveAxisDim(overrideHeight, heightOrder, resHeight, resolutionOrder, 1080);
+            if (movieW < 2 || movieW > 7680 || movieH < 2 || movieH > 4320 || (movieW & 1) != 0 || (movieH & 1) != 0)
             {
-                return fail(L"Invalid resolution for --export-movie (max 7680x4320 / 8k; use --export-image for up to 16k).");
+                return fail(L"Invalid resolution for --export-movie (requires even dimensions from 2x2 up to 7680x4320 / 8k; use --export-image for up to 16k).");
             }
             if (fps && std::find(MovieFrameRates.begin(), MovieFrameRates.end(), *fps) == MovieFrameRates.end())
             {
@@ -870,8 +888,8 @@ namespace Mandelbrot
             {
                 return fail(L"Missing output file path for --export-image.");
             }
-            const int imgW = overrideWidth.value_or(resWidth.value_or(DefaultStillImageWidth));
-            const int imgH = overrideHeight.value_or(resHeight.value_or(DefaultStillImageHeight));
+            const int imgW = resolveAxisDim(overrideWidth, widthOrder, resWidth, resolutionOrder, DefaultStillImageWidth);
+            const int imgH = resolveAxisDim(overrideHeight, heightOrder, resHeight, resolutionOrder, DefaultStillImageHeight);
             if (imgW < 1 || imgW > MaxStillImageDimension ||
                 imgH < 1 || imgH > MaxStillImageDimension ||
                 static_cast<uint64_t>(imgW) * static_cast<uint64_t>(imgH) > MaxStillImagePixels)
@@ -885,6 +903,14 @@ namespace Mandelbrot
                 codec.has_value() || motionSmoothing.has_value() || cycleSpeed.has_value())
             {
                 return fail(L"Export-only options (--output, --resolution, --codec, --motion-smoothing, --cycle-speed) cannot be combined with --ascii.");
+            }
+            if (asciiCols.has_value() && overrideWidth.has_value())
+            {
+                return fail(L"Cannot combine --cols with --width in --ascii mode.");
+            }
+            if (asciiRows.has_value() && overrideHeight.has_value())
+            {
+                return fail(L"Cannot combine --rows with --height in --ascii mode.");
             }
             if (overrideWidth && (*overrideWidth < MinConsoleCols || *overrideWidth > MaxConsoleCols))
             {
@@ -905,6 +931,16 @@ namespace Mandelbrot
             if (asciiOnce && duration.has_value())
             {
                 return fail(L"Cannot combine --once with --duration.");
+            }
+            if (asciiOnce && (endZoom.has_value() || autoTarget.value_or(false) ||
+                zoomSpeed.has_value() || zoomInDirection.has_value() ||
+                targetX.has_value() || targetY.has_value() || seed.has_value()))
+            {
+                return fail(L"Cannot combine --once with zoom motion or target flags (--end-zoom, --auto-target, --zoom-speed, --direction, --target-x/y, --seed).");
+            }
+            if (asciiFrames.has_value() && *asciiFrames == 1 && asciiAutoZoom.value_or(false))
+            {
+                return fail(L"Cannot combine --frames 1 with --auto-zoom.");
             }
             if (autoTarget.value_or(false) && (targetX.has_value() || targetY.has_value()))
             {
@@ -945,20 +981,15 @@ namespace Mandelbrot
             const int resolvedAsciiRows = asciiRows.value_or(overrideHeight.value_or(0));
             if (exportRequested)
             {
-                if (resWidth && resHeight)
-                {
-                    plan.width = *resWidth;
-                    plan.height = *resHeight;
-                }
-                if (overrideWidth) plan.width = *overrideWidth;
-                if (overrideHeight) plan.height = *overrideHeight;
+                plan.width = resolveAxisDim(overrideWidth, widthOrder, resWidth, resolutionOrder, 1920);
+                plan.height = resolveAxisDim(overrideHeight, heightOrder, resHeight, resolutionOrder, 1080);
                 plan.start.width = plan.width;
                 plan.start.height = plan.height;
             }
             else if (exportImageRequested)
             {
-                plan.width = overrideWidth.value_or(resWidth.value_or(DefaultStillImageWidth));
-                plan.height = overrideHeight.value_or(resHeight.value_or(DefaultStillImageHeight));
+                plan.width = resolveAxisDim(overrideWidth, widthOrder, resWidth, resolutionOrder, DefaultStillImageWidth);
+                plan.height = resolveAxisDim(overrideHeight, heightOrder, resHeight, resolutionOrder, DefaultStillImageHeight);
                 plan.start.width = plan.width;
                 plan.start.height = plan.height;
             }
@@ -974,17 +1005,22 @@ namespace Mandelbrot
             if (fractalType)
             {
                 plan.start.fractalType = *fractalType;
-                if (fractalImpliedJulia)
+                if (fractalImpliedJulia.has_value())
                 {
                     plan.start.juliaSet = *fractalImpliedJulia;
                 }
-                else if (!configPath && !bookmarkName && !juliaRequested)
+                else
                 {
-                    const auto& bms = GetBookmarks(*fractalType);
-                    if (!bms.empty())
+                    // Explicit --fractal clears any juliaSet loaded from --config unless --julia was also passed.
+                    if (!juliaRequested) plan.start.juliaSet = false;
+                    if (!configPath && !bookmarkName && !juliaRequested)
                     {
-                        plan.start.SetCenter(bms[0].centerX, bms[0].centerY);
-                        plan.start.zoom = bms[0].zoom;
+                        const auto& bms = GetBookmarks(*fractalType);
+                        if (!bms.empty())
+                        {
+                            plan.start.SetCenter(bms[0].centerX, bms[0].centerY);
+                            plan.start.zoom = bms[0].zoom;
+                        }
                     }
                 }
             }
@@ -1183,7 +1219,7 @@ namespace Mandelbrot
                     {
                         return fail(L"--auto-target is not supported in Julia mode.");
                     }
-                    if (!consoleOpts.zoomIn)
+                    if (!consoleOpts.zoomIn || (consoleOpts.endZoom.has_value() && *consoleOpts.endZoom <= consoleOpts.start.zoom))
                     {
                         return fail(L"--auto-target requires zooming in.");
                     }
@@ -1215,6 +1251,7 @@ namespace Mandelbrot
                     consoleOpts.autoZoom = false;
                 }
 
+                consoleOpts.Validate();
                 result.action = CliAction::ConsoleAscii;
                 result.consoleOptions = std::move(consoleOpts);
                 return result;
@@ -1259,7 +1296,7 @@ namespace Mandelbrot
                 plan.targetY = targetY.value_or(plan.start.hpCenterY);
             }
 
-            plan.Validate();
+            plan.ValidateForEncoding();
         }
         catch (const std::exception& e)
         {

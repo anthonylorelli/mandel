@@ -751,3 +751,47 @@ TEST_CASE(MovieCli, JsonConfigRejectsOverflowAndRetainsSubDoubleUnderflow)
     }
 }
 
+TEST_CASE(MovieCli, Phase2ARegressionsEvenDimsFractalResetAndFlagPrecedence)
+{
+    // 1. Odd dimensions rejected for --export-movie (4:2:0 video) but allowed for --export-image.
+    ASSERT_TRUE(ParseMovieCli({ L"--export-movie", L"out.mp4", L"--resolution", L"641x480" }).action == CliAction::Error);
+    ASSERT_TRUE(ParseMovieCli({ L"--export-movie", L"out.mp4", L"--width", L"640", L"--height", L"481" }).action == CliAction::Error);
+    const auto oddImage = ParseMovieCli({ L"--export-image", L"out.png", L"--width", L"641", L"--height", L"481" });
+    ASSERT_TRUE(oddImage.action == CliAction::ExportImage);
+    ASSERT_EQ(641, oddImage.imageOptions.plan.width);
+    ASSERT_EQ(481, oddImage.imageOptions.plan.height);
+
+    // 2. Subsequent --fractal clears prior implied Julia state (and overrides Julia loaded from --config).
+    const auto resetMandel = ParseMovieCli({ L"--export-movie", L"m.mp4", L"--fractal", L"julia", L"--fractal", L"mandelbrot" });
+    ASSERT_TRUE(resetMandel.action == CliAction::ExportMovie);
+    ASSERT_FALSE(resetMandel.options.plan.start.juliaSet);
+    ASSERT_TRUE(resetMandel.options.plan.start.fractalType == FractalType::Mandelbrot);
+
+    const auto resetNewton = ParseMovieCli({ L"--export-movie", L"n.mp4", L"--fractal", L"julia", L"--fractal", L"newton" });
+    ASSERT_TRUE(resetNewton.action == CliAction::ExportMovie);
+    ASSERT_FALSE(resetNewton.options.plan.start.juliaSet);
+    ASSERT_TRUE(resetNewton.options.plan.start.fractalType == FractalType::Newton);
+
+    TempFile juliaCfg(L".json");
+    {
+        const std::string json = R"({"fractalType":"Julia","juliaParameterX":-0.7,"juliaParameterY":0.27})";
+        std::ofstream f(juliaCfg.path, std::ios::binary);
+        f.write(json.data(), static_cast<std::streamsize>(json.size()));
+    }
+    const auto cfgOverride = ParseMovieCli({ L"--export-movie", L"n.mp4", L"--config", juliaCfg.path.wstring(), L"--fractal", L"newton" });
+    ASSERT_TRUE(cfgOverride.action == CliAction::ExportMovie);
+    ASSERT_FALSE(cfgOverride.options.plan.start.juliaSet);
+    ASSERT_TRUE(cfgOverride.options.plan.start.fractalType == FractalType::Newton);
+
+    // 3. Last-flag-wins precedence between --resolution and --width/--height.
+    const auto widthThenRes = ParseMovieCli({ L"--export-movie", L"a.mp4", L"--width", L"640", L"--resolution", L"1080p" });
+    ASSERT_TRUE(widthThenRes.action == CliAction::ExportMovie);
+    ASSERT_EQ(1920, widthThenRes.options.plan.width);
+    ASSERT_EQ(1080, widthThenRes.options.plan.height);
+
+    const auto resThenWidth = ParseMovieCli({ L"--export-movie", L"a.mp4", L"--resolution", L"1080p", L"--width", L"640" });
+    ASSERT_TRUE(resThenWidth.action == CliAction::ExportMovie);
+    ASSERT_EQ(640, resThenWidth.options.plan.width);
+    ASSERT_EQ(1080, resThenWidth.options.plan.height);
+}
+

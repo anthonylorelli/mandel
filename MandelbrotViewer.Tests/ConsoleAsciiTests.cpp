@@ -818,4 +818,46 @@ TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHys
     }
 }
 
+TEST_CASE(ConsoleAscii, Phase2ACliValidationAndOptionsValidate)
+{
+    const std::vector<std::vector<std::wstring>> invalidCases{
+        { L"--ascii", L"--cols", L"80", L"--width", L"80" },
+        { L"--ascii", L"--rows", L"24", L"--height", L"24" },
+        { L"--ascii", L"--once", L"--end-zoom", L"100" },
+        { L"--ascii", L"--once", L"--auto-target" },
+        { L"--ascii", L"--once", L"--zoom-speed", L"2.0" },
+        { L"--ascii", L"--once", L"--direction", L"out" },
+        { L"--ascii", L"--once", L"--target-x", L"0.0" },
+        { L"--ascii", L"--frames", L"1", L"--auto-zoom" },
+        { L"--ascii", L"--auto-target", L"--start-zoom", L"10", L"--end-zoom", L"10" }
+    };
+    for (const auto& args : invalidCases)
+    {
+        const auto parsed = ParseMovieCli(args);
+        ASSERT_TRUE(parsed.action == CliAction::Error);
+    }
+
+    // Programmatic ConsoleAsciiOptions::Validate() checks.
+    ConsoleAsciiOptions opts;
+    opts.Validate();
+
+    {
+        ConsoleAsciiOptions bad = opts;
+        bad.cols = 3;
+        bool threw = false;
+        try { bad.Validate(); }
+        catch (const std::invalid_argument&) { threw = true; }
+        ASSERT_TRUE(threw);
+    }
+    {
+        ConsoleAsciiOptions bad = opts;
+        bad.once = true;
+        bad.autoZoom = true;
+        bool threw = false;
+        try { bad.Validate(); }
+        catch (const std::invalid_argument&) { threw = true; }
+        ASSERT_TRUE(threw);
+    }
+}
+
 

@@ -499,6 +499,50 @@ namespace Mandelbrot
         return true;
     }
 
+    void ConsoleAsciiOptions::Validate() const
+    {
+        if ((cols != 0 && (cols < MinConsoleCols || cols > MaxConsoleCols)) ||
+            (rows != 0 && (rows < MinConsoleRows || rows > MaxConsoleRows)) ||
+            !std::isfinite(charAspect) || charAspect < MinConsoleCharAspect || charAspect > MaxConsoleCharAspect ||
+            fps < MinConsoleFps || fps > MaxConsoleFps ||
+            maxDurationSeconds < 0 || maxDurationSeconds > 3600 ||
+            maxFrames < 0 || maxFrames > 1000000 ||
+            !std::isfinite(zoomSpeed) || zoomSpeed < MinConsoleZoomSpeed || zoomSpeed > MaxConsoleZoomSpeed ||
+            !std::isfinite(start.zoom) || start.zoom < MandelbrotEngine::MinZoom || start.zoom > MandelbrotEngine::MaxZoom ||
+            (endZoom.has_value() && (!std::isfinite(*endZoom) || *endZoom < MandelbrotEngine::MinZoom || *endZoom > MandelbrotEngine::MaxZoom)) ||
+            start.maxIterations < 1 || (autoScaleIterations && baseIterations < 1) ||
+            !std::isfinite(start.hpCenterX.ToDouble()) || !std::isfinite(start.hpCenterY.ToDouble()) ||
+            !std::isfinite(targetX.ToDouble()) || !std::isfinite(targetY.ToDouble()) ||
+            !std::isfinite(frequency) || !(frequency > 0.0f) || !std::isfinite(phase))
+        {
+            throw std::invalid_argument("Invalid Console ASCII dimensions, zoom, iteration, or playback parameters.");
+        }
+        if (charsetPreset == AsciiCharsetPreset::Custom && !IsValidAsciiCharset(customCharset))
+        {
+            throw std::invalid_argument("Invalid custom ASCII charset.");
+        }
+        if (!std::isfinite(lighting.azimuthDeg) || !std::isfinite(lighting.elevationDeg) || !std::isfinite(lighting.strength) ||
+            lighting.elevationDeg < DirectionalLightingParams::MinElevationDeg ||
+            lighting.elevationDeg > DirectionalLightingParams::MaxElevationDeg ||
+            lighting.strength < DirectionalLightingParams::MinStrength ||
+            lighting.strength > DirectionalLightingParams::MaxStrength)
+        {
+            throw std::invalid_argument("Invalid 3D directional lighting parameters.");
+        }
+        if (once && (autoZoom || maxFrames > 1 || maxDurationSeconds > 0))
+        {
+            throw std::invalid_argument("Single-frame --once mode cannot be combined with animation or duration limits.");
+        }
+        if (maxFrames == 1 && autoZoom)
+        {
+            throw std::invalid_argument("--auto-zoom cannot be combined with --frames 1.");
+        }
+        if (autoTarget && (start.juliaSet || !zoomIn || (endZoom.has_value() && *endZoom <= start.zoom)))
+        {
+            throw std::invalid_argument("--auto-target requires zooming in on a non-Julia fractal.");
+        }
+    }
+
     uint8_t RgbToAnsi256(uint8_t r, uint8_t g, uint8_t b) noexcept
     {
         // Compare closest 6x6x6 color-cube entry against closest 24-level grayscale ramp entry.
