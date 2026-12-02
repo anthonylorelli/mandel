@@ -906,6 +906,20 @@ TEST_CASE(MandelbrotEngine, NewtonBasinEncoding_SymmetricPrecisionAcrossAllRoots
         ASSERT_EQ(std::bit_cast<uint32_t>(decoded[0]), std::bit_cast<uint32_t>(decoded[1]));
         ASSERT_EQ(std::bit_cast<uint32_t>(decoded[0]), std::bit_cast<uint32_t>(decoded[2]));
     }
+
+    // Non-finite inputs must decode safely as unconverged interior (-1, -1.0f).
+    for (float bad : { std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::infinity(),
+                       -std::numeric_limits<float>::infinity() })
+    {
+        ASSERT_EQ(-1, NewtonBasin(bad));
+        ASSERT_EQ(-1.0f, DecodeNewtonSteps(bad));
+        int outRoot = 123;
+        float outIter = 123.0f;
+        DecodeNewtonIteration(bad, outRoot, outIter);
+        ASSERT_EQ(-1, outRoot);
+        ASSERT_EQ(-1.0f, outIter);
+    }
 }
 
 TEST_CASE(MandelbrotEngine, Compute_Newton_DeepZoomNearOriginAndBoundary)
@@ -1145,7 +1159,6 @@ TEST_CASE(FractalCatalog, DescriptorTables_CompletenessAndAliasUniqueness)
         ASSERT_TRUE(d.type == allTypes[i]);
         ASSERT_TRUE(GetFractalDescriptor(d.type).type == d.type);
         ASSERT_TRUE(d.displayName != nullptr && d.displayName[0] != L'\0');
-        ASSERT_TRUE(d.jsonKey != nullptr && d.jsonKey[0] != '\0');
         ASSERT_GT(d.degree, 1.0);
         ASSERT_NEAR(1.0 / std::log(d.degree), d.invLnDegree, 1e-12);
         ASSERT_FALSE(d.cliAliases.empty());
@@ -1154,7 +1167,7 @@ TEST_CASE(FractalCatalog, DescriptorTables_CompletenessAndAliasUniqueness)
             ASSERT_TRUE(alias != nullptr && alias[0] != '\0');
             ASSERT_TRUE(seenFractalAliases.insert(alias).second);
             FractalType parsed{};
-            std::optional<bool> impliedJulia;
+            std::optional<bool> impliedJulia = true; // Must be cleared on non-Julia alias match
             ASSERT_TRUE(TryParseFractalType(alias, parsed, impliedJulia));
             ASSERT_TRUE(parsed == d.type);
             ASSERT_FALSE(impliedJulia.has_value());

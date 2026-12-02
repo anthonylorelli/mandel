@@ -489,6 +489,13 @@ TEST_CASE(ViewportTransform, PixelCenterAndCanvasPointRoundTripsAndRenderZoomFlo
             ASSERT_NEAR(py + 0.5, outY, 1e-9);
         }
     }
+
+    // PixelsPerUnit() returns 0 whenever IsValid() is false (including height <= 0).
+    MandelbrotConfig zeroHeight = cfg;
+    zeroHeight.height = 0;
+    const auto vtZeroH = ViewportTransform::FromRenderConfig(zeroHeight);
+    ASSERT_FALSE(vtZeroH.IsValid());
+    ASSERT_EQ(0.0, vtZeroH.PixelsPerUnit());
 }
 
 TEST_CASE(MandelbrotEngine, AutoExplore_PickInterestingTargetSupportsJuliaSet)

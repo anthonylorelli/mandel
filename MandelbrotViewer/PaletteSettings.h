@@ -24,6 +24,11 @@ namespace Mandelbrot
         DirectionalLightingParams lighting{};
         bool histogramEqualize{ false };
 
+        operator RecolorStyle() const noexcept
+        {
+            return RecolorStyle{ frequency, phaseOffset, invert, interiorColor, lighting, histogramEqualize };
+        }
+
         bool HasValidFrequencyAndPhase() const noexcept
         {
             return std::isfinite(frequency) && (frequency > 0.0f) && std::isfinite(phaseOffset);

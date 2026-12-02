@@ -140,7 +140,15 @@ namespace Mandelbrot
         }
     };
 
-    struct PaletteSettings;
+    struct RecolorStyle
+    {
+        float frequency{ 1.0f };
+        float phaseOffset{ 0.0f };
+        bool invert{ false };
+        uint32_t interiorColor{ 0xFF000000u };
+        DirectionalLightingParams lighting{};
+        bool histogramEqualize{ false };
+    };
 
     struct RecolorContext
     {
@@ -187,7 +195,7 @@ namespace Mandelbrot
             const std::vector<float>& iterationBuffer,
             uint32_t* pDestPixels,
             size_t count,
-            const PaletteSettings& palette,
+            const RecolorStyle& style,
             const RecolorContext& ctx = {}) const;
 
         // Maps raw iteration count to logarithmic palette phase (before phaseOffset and modulo)

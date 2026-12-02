@@ -344,6 +344,13 @@ TEST_CASE(FramePresentation, HpCenterZeroGuardsAndJuliaLimitChecks)
     const auto viewZero = FrameViewport(frame, 0, 100);
     ASSERT_TRUE(std::isfinite(viewZero.zoom));
 
+    MandelbrotConfig zeroHeight = frame;
+    zeroHeight.height = 0;
+    const auto tZeroH = FrameToViewport(zeroHeight, frame);
+    ASSERT_NEAR(1.0, tZeroH.scale, 1e-12);
+    ASSERT_NEAR(0.0, tZeroH.x, 1e-12);
+    ASSERT_NEAR(0.0, tZeroH.y, 1e-12);
+
     MandelbrotConfig zeroZoom = frame;
     zeroZoom.zoom = 0.0;
     ASSERT_TRUE(std::isfinite(InterpolateCamera(zeroZoom, frame, 0.5).zoom));

@@ -44,7 +44,6 @@ namespace Mandelbrot
             {
                 FractalType::Mandelbrot,
                 L"Mandelbrot Set",
-                "Mandelbrot Set",
                 L"Julia Set",
                 kMandelbrotAliases,
                 kMandelbrotJuliaAliases,
@@ -59,7 +58,6 @@ namespace Mandelbrot
             {
                 FractalType::BurningShip,
                 L"Burning Ship",
-                "Burning Ship",
                 L"Burning Ship Julia Set",
                 kBurningShipAliases,
                 kBurningShipJuliaAliases,
@@ -74,7 +72,6 @@ namespace Mandelbrot
             {
                 FractalType::Tricorn,
                 L"Tricorn (Mandelbar)",
-                "Tricorn (Mandelbar)",
                 nullptr,
                 kTricornAliases,
                 {},
@@ -89,7 +86,6 @@ namespace Mandelbrot
             {
                 FractalType::Celtic,
                 L"Celtic Mandelbrot",
-                "Celtic Mandelbrot",
                 nullptr,
                 kCelticAliases,
                 {},
@@ -104,7 +100,6 @@ namespace Mandelbrot
             {
                 FractalType::Buffalo,
                 L"Buffalo Fractal",
-                "Buffalo Fractal",
                 nullptr,
                 kBuffaloAliases,
                 {},
@@ -119,7 +114,6 @@ namespace Mandelbrot
             {
                 FractalType::CubicMultibrot,
                 L"Cubic Multibrot",
-                "Cubic Multibrot",
                 nullptr,
                 kCubicAliases,
                 {},
@@ -134,7 +128,6 @@ namespace Mandelbrot
             {
                 FractalType::Phoenix,
                 L"Phoenix Fractal",
-                "Phoenix Fractal",
                 nullptr,
                 kPhoenixAliases,
                 {},
@@ -149,7 +142,6 @@ namespace Mandelbrot
             {
                 FractalType::Newton,
                 L"Newton's Fractal",
-                "Newton's Fractal",
                 nullptr,
                 kNewtonAliases,
                 {},
@@ -195,6 +187,7 @@ namespace Mandelbrot
                 if (key == alias)
                 {
                     outType = desc.type;
+                    outImpliedJulia.reset();
                     return true;
                 }
             }

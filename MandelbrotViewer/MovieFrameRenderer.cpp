@@ -499,8 +499,8 @@ namespace Mandelbrot
             {
                 engine.SetExecutionMode(ExecutionMode::Automatic);
             }
-            PaletteSettings keyframePalette = plan.palette;
-            keyframePalette.histogramEqualize = false;
+            RecolorStyle keyframeStyle = plan.palette;
+            keyframeStyle.histogramEqualize = false;
             std::vector<float> iterations;
             std::vector<SubpixelSamples> subpixels;
             std::vector<uint32_t> painted;
@@ -523,8 +523,8 @@ namespace Mandelbrot
                 engine.Compute(band, iterations, &cancel, &subpixels);
                 if (cancel.load(std::memory_order_relaxed)) return false;
 
-                keyframePalette.theme.Recolor(
-                    iterations, painted.data(), bandCount, keyframePalette,
+                plan.palette.theme.Recolor(
+                    iterations, painted.data(), bandCount, keyframeStyle,
                     RecolorContext{ band.fractalType, band.width, &subpixels, false });
 
                 const uint32_t* visBase = painted.data() + static_cast<size_t>(topHalo) * static_cast<size_t>(subW);
@@ -675,8 +675,8 @@ namespace Mandelbrot
         engine.PrepareDeepReference(camera, &cancel);
         if (cancel.load(std::memory_order_relaxed)) return {};
 
-        PaletteSettings framePalette = plan.palette;
-        framePalette.phaseOffset = framePhase;
+        RecolorStyle frameStyle = plan.palette;
+        frameStyle.phaseOffset = framePhase;
 
         for (int row = 0; row < plan.height; row += bandRows)
         {
@@ -699,8 +699,8 @@ namespace Mandelbrot
             if (cancel.load(std::memory_order_relaxed)) return {};
             // Halo rows provide complete 3x3 neighborhoods across band boundaries, making
             // adaptive subpixel refinement and colors independent of render bands.
-            framePalette.theme.Recolor(
-                iterations, painted.data(), bandCount, framePalette,
+            plan.palette.theme.Recolor(
+                iterations, painted.data(), bandCount, frameStyle,
                 RecolorContext{ band.fractalType, band.width, &subpixels, false, histPtr });
             const uint32_t* bandPixels = painted.data() + static_cast<size_t>(topHalo) * plan.width;
             uint32_t* outBand = cpuTargetBase + static_cast<size_t>(row) * plan.width;

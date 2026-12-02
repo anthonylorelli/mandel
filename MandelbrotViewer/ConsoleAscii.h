@@ -229,7 +229,7 @@ namespace Mandelbrot
 
         const FractalConfig& Config() const noexcept { return m_config; }
         const FractalConfig& DisplayedConfig() const noexcept { return m_displayedConfig; }
-        const ColorTheme& Theme() const noexcept { return m_theme; }
+        const ColorTheme& Theme() const noexcept { return m_options.palette.theme; }
         const ConsoleFrameStats& LastStats() const noexcept { return m_lastStats; }
         const BigFloat& TargetX() const noexcept { return m_targetX; }
         const BigFloat& TargetY() const noexcept { return m_targetY; }
@@ -254,7 +254,6 @@ namespace Mandelbrot
         ConsoleAsciiOptions m_options;
         FractalConfig m_config;
         FractalConfig m_displayedConfig;
-        ColorTheme m_theme;
         MandelbrotEngine m_engine;
         std::vector<float> m_iterations;
         std::vector<SubpixelSamples> m_subpixelSamples;

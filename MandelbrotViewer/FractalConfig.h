@@ -28,21 +28,21 @@ namespace Mandelbrot
 
     inline int NewtonBasin(float encoded) noexcept
     {
-        if (encoded < 0.0f) return -1;
+        if (!std::isfinite(encoded) || encoded < 0.0f) return -1;
         const uint32_t basin = std::bit_cast<uint32_t>(encoded) & 3u;
         return static_cast<int>(basin < 3u ? basin : 2u);
     }
 
     inline float DecodeNewtonSteps(float encoded) noexcept
     {
-        if (encoded < 0.0f) return -1.0f;
+        if (!std::isfinite(encoded) || encoded < 0.0f) return -1.0f;
         const uint32_t bits = std::bit_cast<uint32_t>(encoded);
         return std::max(0.0f, std::bit_cast<float>(bits & ~3u) - 1.0f);
     }
 
     inline void DecodeNewtonIteration(float encoded, int& outRoot, float& outIter) noexcept
     {
-        if (encoded < 0.0f)
+        if (!std::isfinite(encoded) || encoded < 0.0f)
         {
             outRoot = -1;
             outIter = -1.0f;

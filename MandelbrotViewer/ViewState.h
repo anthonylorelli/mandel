@@ -154,10 +154,11 @@ namespace Mandelbrot
             ss << L"  \"juliaParameterX\": \"" << EscapeJsonString(safeJuliaX.ToWString(308)) << L"\",\n"
                << L"  \"juliaParameterY\": \"" << EscapeJsonString(safeJuliaY.ToWString(308)) << L"\",\n";
         }
+        const int safeMaxIterations = std::clamp(config.maxIterations, 1, 100000000);
         ss
            << L"  \"width\": " << config.width << L",\n"
            << L"  \"height\": " << config.height << L",\n"
-           << L"  \"maxIterations\": " << config.maxIterations << L",\n"
+           << L"  \"maxIterations\": " << safeMaxIterations << L",\n"
            << L"  \"smooth\": " << (config.smooth ? L"true" : L"false") << L",\n";
         if (config.coloringMode != ColoringMode::EscapeTime)
             ss << L"  \"coloringMode\": \"" << EscapeJsonString(GetColoringModeName(config.coloringMode)) << L"\",\n";

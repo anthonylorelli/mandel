@@ -1047,7 +1047,6 @@ namespace Mandelbrot
         : m_options(options)
         , m_config(options.start)
         , m_displayedConfig(options.start)
-        , m_theme(options.palette.theme)
         , m_engine(options.useGpu ? ExecutionMode::Gpu : ExecutionMode::Automatic)
         , m_isZooming(options.autoZoom)
         , m_zoomIn(options.zoomIn)
@@ -1159,13 +1158,11 @@ namespace Mandelbrot
         }
 
         const auto colorStart = std::chrono::steady_clock::now();
-        PaletteSettings framePalette = m_options.palette;
-        framePalette.theme = m_theme;
-        m_theme.Recolor(
+        m_options.palette.theme.Recolor(
             m_iterations,
             m_pixels.data(),
             pixelCount,
-            framePalette,
+            m_options.palette,
             RecolorContext{ m_config.fractalType, m_config.width, &m_subpixelSamples, true });
         const std::string ascii = RenderAsciiFrameStabilized(
             m_iterations,
@@ -1417,9 +1414,10 @@ namespace Mandelbrot
             const auto& presets = GetAllPresets();
             if (!presets.empty())
             {
-                auto it = std::find(presets.begin(), presets.end(), m_theme.CurrentPreset());
+                auto& theme = m_options.palette.theme;
+                auto it = std::find(presets.begin(), presets.end(), theme.CurrentPreset());
                 const size_t nextIdx = (it == presets.end()) ? 0u : ((static_cast<size_t>(it - presets.begin()) + 1u) % presets.size());
-                m_theme.SetPreset(presets[nextIdx]);
+                theme.SetPreset(presets[nextIdx]);
                 m_temporalState.Reset();
             }
             return true;

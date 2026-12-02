@@ -195,6 +195,7 @@ TEST_CASE(ViewState, SerializeViewStateSanitizesNonFiniteInputsAndRoundTrips)
 
     ViewState bad{};
     bad.config.zoom = qnanD;
+    bad.config.maxIterations = -5;
     bad.config.hpCenterX = BigFloat::FromMantExp(1.0, 2000); // ToDouble() == +inf
     bad.config.hpCenterY = BigFloat::FromMantExp(-1.0, 2000);
     bad.palette.frequency = infF;
@@ -216,6 +217,7 @@ TEST_CASE(ViewState, SerializeViewStateSanitizesNonFiniteInputsAndRoundTrips)
     bool loadedIters = false;
     ApplyViewStateJson(utf8Json, parsed, loadedIters);
     ASSERT_TRUE(loadedIters);
+    ASSERT_EQ(1, parsed.config.maxIterations);
     ASSERT_TRUE(std::isfinite(parsed.config.zoom));
     ASSERT_NEAR(1.0, parsed.config.zoom, 1e-9);
     ASSERT_NEAR(0.0, parsed.config.CenterX(), 1e-9);
@@ -274,18 +276,11 @@ TEST_CASE(ViewState, SerializeViewStateSanitizesNonFiniteInputsAndRoundTrips)
     ASSERT_NEAR(1.5f, roundTripped.palette.lighting.strength, 1e-4f);
 
     // Reject out-of-range BigFloat strings whose ToDouble() overflows to infinity.
-    bool threw = false;
-    try
-    {
-        ViewState overflowOut{};
-        bool dummy = false;
-        ApplyViewStateJson(R"({"centerX": "1e400", "centerY": "0.0"})", overflowOut, dummy);
-    }
-    catch (const std::invalid_argument&)
-    {
-        threw = true;
-    }
-    ASSERT_TRUE(threw);
+    ViewState overflowOut{};
+    bool dummy = false;
+    ASSERT_THROWS(
+        ApplyViewStateJson(R"({"centerX": "1e400", "centerY": "0.0"})", overflowOut, dummy),
+        std::invalid_argument);
 }
 
 

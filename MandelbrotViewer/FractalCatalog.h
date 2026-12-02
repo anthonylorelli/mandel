@@ -24,7 +24,6 @@ namespace Mandelbrot
     {
         FractalType type;
         const wchar_t* displayName;
-        const char* jsonKey;
         const wchar_t* juliaDisplayName;
         std::span<const char* const> cliAliases;
         std::span<const char* const> juliaAliases;

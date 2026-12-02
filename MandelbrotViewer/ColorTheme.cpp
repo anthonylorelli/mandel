@@ -546,17 +546,17 @@ namespace Mandelbrot
         const std::vector<float>& iterationBuffer,
         uint32_t* pDestPixels,
         size_t count,
-        const PaletteSettings& palette,
+        const RecolorStyle& style,
         const RecolorContext& ctx) const
     {
         if (!pDestPixels || iterationBuffer.size() < count || m_lut.empty()) return;
 
-        const float frequency = std::isfinite(palette.frequency) ? palette.frequency : 1.0f;
-        const float phaseOffset = std::isfinite(palette.phaseOffset) ? palette.phaseOffset : 0.0f;
-        const bool invert = palette.invert;
-        const uint32_t interiorColor = palette.interiorColor;
-        const DirectionalLightingParams* lighting = palette.lighting.IsActive() ? &palette.lighting : nullptr;
-        const bool histogramEqualize = palette.histogramEqualize;
+        const float frequency = std::isfinite(style.frequency) ? style.frequency : 1.0f;
+        const float phaseOffset = std::isfinite(style.phaseOffset) ? style.phaseOffset : 0.0f;
+        const bool invert = style.invert;
+        const uint32_t interiorColor = style.interiorColor;
+        const DirectionalLightingParams* lighting = style.lighting.IsActive() ? &style.lighting : nullptr;
+        const bool histogramEqualize = style.histogramEqualize;
         const FractalType fractalType = ctx.fractalType;
         const int width = ctx.width;
         const std::vector<SubpixelSamples>* subpixelSamples = ctx.subpixelSamples;

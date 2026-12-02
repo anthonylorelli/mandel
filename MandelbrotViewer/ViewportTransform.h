@@ -77,7 +77,7 @@ namespace Mandelbrot
 
         double PixelsPerUnit() const noexcept
         {
-            return (width > 0) ? ((zoom / 3.0) * static_cast<double>(width)) : 0.0;
+            return (width > 0 && height > 0) ? ((zoom / 3.0) * static_cast<double>(width)) : 0.0;
         }
 
         // Pixel-center convention: sample index (px, py) lies at canvas position (px + 0.5, py + 0.5).

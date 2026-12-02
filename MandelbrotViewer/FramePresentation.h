@@ -49,10 +49,12 @@ namespace Mandelbrot
     // Pixel-boundary coordinates: a sample at index (x,y) is located at (x+0.5,y+0.5).
     inline FrameTransform FrameToViewport(const MandelbrotConfig& frame, const MandelbrotConfig& view)
     {
-        if (frame.width <= 0 || view.width <= 0 || !(frame.zoom > 0.0) || !(view.zoom > 0.0)) return {};
+        if (frame.width <= 0 || frame.height <= 0 || view.width <= 0 || view.height <= 0 ||
+            !(frame.zoom > 0.0) || !(view.zoom > 0.0)) return {};
+        const auto frameVt = ViewportTransform::FromRenderConfig(frame);
         const auto viewVt = ViewportTransform::FromRenderConfig(view);
         const double pixelsPerUnit = viewVt.PixelsPerUnit();
-        const double scale = (view.zoom / frame.zoom) * (static_cast<double>(view.width) / frame.width);
+        const double scale = (viewVt.zoom / frameVt.zoom) * (static_cast<double>(view.width) / frame.width);
         return { scale,
             view.width * 0.5 - frame.width * 0.5 * scale +
                 (frame.hpCenterX - view.hpCenterX).ToDouble() * pixelsPerUnit,
