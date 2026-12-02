@@ -135,6 +135,7 @@
     <ClInclude Include="..\MandelbrotViewer\Mp4Muxer.h" />
     <ClInclude Include="..\MandelbrotViewer\MovieWriter.h" />
     <ClInclude Include="..\MandelbrotViewer\MovieFrameRenderer.h" />
+    <ClInclude Include="..\MandelbrotViewer\ExportPathUtils.h" />
     <ClInclude Include="..\MandelbrotViewer\ImageExport.h" />
     <ClInclude Include="..\MandelbrotViewer\MovieExport.h" />
     <ClInclude Include="..\MandelbrotViewer\ConsoleAscii.h" />

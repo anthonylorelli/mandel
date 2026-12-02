@@ -822,17 +822,18 @@ namespace Mandelbrot::detail
         const auto rbsp = UnescapeRbsp(nal, len);
         if (rbsp.size() < 16) return false;
 
+        HevcSpsInfo parsed{};
         BitReader r{ rbsp.data() + 2, (rbsp.size() - 2) * 8, 0 };
         (void)r.ReadBits(4); // vps_id
         const uint32_t maxSubLayersMinus1 = r.ReadBits(3);
         const uint32_t temporalIdNesting = r.ReadBit();
         if (r.overflow || maxSubLayersMinus1 > 6u) return false;
 
-        out.numTemporalLayers = static_cast<uint8_t>(maxSubLayersMinus1 + 1u);
-        out.temporalIdNested = static_cast<uint8_t>(temporalIdNesting & 1u);
+        parsed.numTemporalLayers = static_cast<uint8_t>(maxSubLayersMinus1 + 1u);
+        parsed.temporalIdNested = static_cast<uint8_t>(temporalIdNesting & 1u);
         for (int i = 0; i < 12; ++i)
         {
-            out.profileTierLevel[i] = static_cast<uint8_t>(r.ReadBits(8));
+            parsed.profileTierLevel[i] = static_cast<uint8_t>(r.ReadBits(8));
         }
         std::array<uint32_t, 8> subProf{}, subLvl{};
         for (uint32_t i = 0; i < maxSubLayersMinus1; ++i)
@@ -861,9 +862,10 @@ namespace Mandelbrot::detail
         const uint32_t bitDepthChromaMinus8 = r.ReadUE();
         if (r.overflow || bitDepthLumaMinus8 > 6u || bitDepthChromaMinus8 > 6u) return false;
 
-        out.chromaFormatIdc = static_cast<uint8_t>(chromaFormatIdc);
-        out.bitDepthLumaMinus8 = static_cast<uint8_t>(bitDepthLumaMinus8);
-        out.bitDepthChromaMinus8 = static_cast<uint8_t>(bitDepthChromaMinus8);
+        parsed.chromaFormatIdc = static_cast<uint8_t>(chromaFormatIdc);
+        parsed.bitDepthLumaMinus8 = static_cast<uint8_t>(bitDepthLumaMinus8);
+        parsed.bitDepthChromaMinus8 = static_cast<uint8_t>(bitDepthChromaMinus8);
+        out = parsed;
         return true;
     }
 

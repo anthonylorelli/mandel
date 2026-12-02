@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include "MovieExport.h"
+#include "ExportPathUtils.h"
 #include "MovieFrameRenderer.h"
 #include "MovieZoomPyramid.h"
 #include "GpuFractalSolver.h"
@@ -31,26 +32,6 @@ namespace Mandelbrot
                 if (SUCCEEDED(status)) CoUninitialize();
             }
         };
-
-        std::wstring ToExtendedWin32Path(const std::wstring& path)
-        {
-            if (path.empty() || path.rfind(L"\\\\?\\", 0) == 0 || path.rfind(L"\\\\.\\", 0) == 0)
-            {
-                return path;
-            }
-            const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
-            if (needed == 0) return path;
-            std::wstring full(needed, L'\0');
-            const DWORD written = GetFullPathNameW(path.c_str(), needed, full.data(), nullptr);
-            if (written == 0 || written >= needed) return path;
-            full.resize(written);
-            if (full.size() < 248) return full;
-            if (full.rfind(L"\\\\", 0) == 0)
-            {
-                return L"\\\\?\\UNC\\" + full.substr(2);
-            }
-            return L"\\\\?\\" + full;
-        }
     }
 
     MovieExporter::MovieExporter(MoviePlan plan, std::wstring destination)
@@ -96,25 +77,11 @@ namespace Mandelbrot
         {
             if (!plan.PrepareAutoTargets(m_cancel)) throw Canceled{};
             m_planning.store(false);
-            const std::filesystem::path destPath(destination);
-            const std::filesystem::path parentDir = destPath.parent_path();
-            const std::wstring destWin32 = ToExtendedWin32Path(destination);
-            static std::atomic<uint64_t> sequence{};
-            for (;;)
+            const std::wstring destWin32 = detail::ToExtendedWin32Path(destination);
+            stagingWin32 = detail::CreateUniqueSiblingStagingFile(destination, "Cannot create movie output");
+            ownsStaging = true;
             {
-                const std::wstring stagingName =
-                    L".mandel-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence) + L".tmp";
-                const std::filesystem::path candidatePath = parentDir.empty()
-                    ? std::filesystem::path(stagingName)
-                    : (parentDir / stagingName);
-                stagingWin32 = ToExtendedWin32Path(candidatePath.wstring());
-                HANDLE handle = CreateFileW(stagingWin32.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (handle != INVALID_HANDLE_VALUE) { CloseHandle(handle); ownsStaging = true; break; }
-                if (GetLastError() != ERROR_FILE_EXISTS) throw std::system_error(GetLastError(), std::system_category(), "Cannot create movie output");
-                stagingWin32.clear();
-            }
-            {
-                MovieWriter writer(stagingWin32, plan.width, plan.height, plan.fps, plan.codec, &m_cancel);
+                MovieWriter writer(stagingWin32, plan.width, plan.height, plan.fps, plan.codec, &m_renderAbort);
                 MandelbrotEngine engine(plan.useGpu ? ExecutionMode::Gpu : ExecutionMode::Automatic);
                 const double peakZoom = std::max(plan.start.zoom, plan.endZoom);
                 if (!plan.start.juliaSet)

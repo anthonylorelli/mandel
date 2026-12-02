@@ -11,6 +11,7 @@
 #endif
 
 #include "ImageExport.h"
+#include "ExportPathUtils.h"
 #include "GpuFractalSolver.h"
 
 #include <algorithm>
@@ -110,51 +111,9 @@ namespace Mandelbrot
             return fallback;
         }
 
-        std::wstring ToExtendedWin32Path(const std::wstring& path)
-        {
-            if (path.empty() || path.rfind(L"\\\\?\\", 0) == 0 || path.rfind(L"\\\\.\\", 0) == 0)
-            {
-                return path;
-            }
-            const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
-            if (needed == 0) return path;
-            std::wstring full(needed, L'\0');
-            const DWORD written = GetFullPathNameW(path.c_str(), needed, full.data(), nullptr);
-            if (written == 0 || written >= needed) return path;
-            full.resize(written);
-            if (full.size() < 248) return full;
-            if (full.rfind(L"\\\\", 0) == 0)
-            {
-                return L"\\\\?\\UNC\\" + full.substr(2);
-            }
-            return L"\\\\?\\" + full;
-        }
-
         std::wstring CreateUniqueStagingFile(const std::wstring& destination)
         {
-            const std::filesystem::path destPath(destination);
-            const std::filesystem::path parentDir = destPath.parent_path();
-            static std::atomic<uint64_t> sequence{};
-            for (;;)
-            {
-                const std::wstring stagingName = L".mandel-" +
-                    std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence) + L".tmp";
-                const std::filesystem::path candidatePath = parentDir.empty()
-                    ? std::filesystem::path(stagingName)
-                    : (parentDir / stagingName);
-                std::wstring staging = ToExtendedWin32Path(candidatePath.wstring());
-                HANDLE handle = CreateFileW(
-                    staging.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (handle != INVALID_HANDLE_VALUE)
-                {
-                    CloseHandle(handle);
-                    return staging;
-                }
-                if (GetLastError() != ERROR_FILE_EXISTS)
-                {
-                    throw std::system_error(GetLastError(), std::system_category(), "Cannot create PNG output");
-                }
-            }
+            return detail::CreateUniqueSiblingStagingFile(destination, "Cannot create PNG output");
         }
 
         // Streams horizontal BGRA scanline strips sequentially into a lossless PNG via WIC,
@@ -668,7 +627,7 @@ namespace Mandelbrot
 
 #ifdef _WIN32
         std::wstring staging = CreateUniqueStagingFile(destination);
-        const std::wstring destWin32 = ToExtendedWin32Path(destination);
+        const std::wstring destWin32 = detail::ToExtendedWin32Path(destination);
         try
         {
             {
@@ -769,7 +728,7 @@ namespace Mandelbrot
         {
             ThrowIfCanceled(m_cancel);
             staging = CreateUniqueStagingFile(destination);
-            const std::wstring destWin32 = ToExtendedWin32Path(destination);
+            const std::wstring destWin32 = detail::ToExtendedWin32Path(destination);
             ownsStaging = true;
 
             ProgressiveImagePreviewBuilder previewBuilder;

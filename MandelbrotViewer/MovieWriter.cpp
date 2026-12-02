@@ -224,10 +224,24 @@ namespace Mandelbrot
             {
                 {
                     std::lock_guard lock(m_mutex);
-                    m_result = pAsyncResult;
+                    if (!m_abandoned)
+                    {
+                        m_result = pAsyncResult;
+                    }
                 }
                 SetEvent(m_event);
                 return S_OK;
+            }
+
+            void Abandon() noexcept
+            {
+                ComPtr<IMFAsyncResult> stale;
+                {
+                    std::lock_guard lock(m_mutex);
+                    m_abandoned = true;
+                    stale = std::move(m_result);
+                }
+                SetEvent(m_event);
             }
 
             HANDLE EventHandle() const noexcept { return m_event; }
@@ -242,6 +256,7 @@ namespace Mandelbrot
             std::atomic<ULONG> m_refCount{ 1 };
             std::mutex m_mutex;
             HANDLE m_event{ nullptr };
+            bool m_abandoned{ false };
             ComPtr<IMFAsyncResult> m_result;
         };
 
@@ -478,6 +493,7 @@ namespace Mandelbrot
                                 candidate->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
                             }
                         }
+                        if (pendingEventWaiter) pendingEventWaiter->Abandon();
                         pendingEventWaiter.Reset();
                         eventGen.Reset();
                         mft.Reset();
@@ -686,12 +702,15 @@ namespace Mandelbrot
             }
             if (!chosenOut) Check(MF_E_INVALIDMEDIATYPE, errorContext);
 
-            // Preserve configured color/frame-rate/bitrate attributes if the new type omits them.
+            // Preserve configured color/frame-size/frame-rate/profile/bitrate attributes if the new type omits them.
             if (prevOut)
             {
                 ComPtr<IMFMediaType> enriched;
                 if (SUCCEEDED(MFCreateMediaType(&enriched)) && SUCCEEDED(chosenOut->CopyAllItems(enriched.Get())))
                 {
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_FRAME_SIZE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_INTERLACE_MODE);
+                    CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_MPEG2_PROFILE);
                     CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_AVG_BITRATE);
                     CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_FRAME_RATE);
                     CopyAttributeIfMissing(prevOut.Get(), enriched.Get(), MF_MT_PIXEL_ASPECT_RATIO);
@@ -802,7 +821,12 @@ namespace Mandelbrot
             const auto deadline = std::chrono::steady_clock::now() + kAsyncEventTimeout;
             for (;;)
             {
-                if (IsCanceled()) return false;
+                if (IsCanceled())
+                {
+                    pendingEventWaiter->Abandon();
+                    pendingEventWaiter.Reset();
+                    return false;
+                }
                 const DWORD waitRes = WaitForSingleObject(pendingEventWaiter->EventHandle(), 50);
                 if (waitRes == WAIT_OBJECT_0)
                 {
@@ -813,10 +837,15 @@ namespace Mandelbrot
                 }
                 if (waitRes != WAIT_TIMEOUT)
                 {
-                    Check(HRESULT_FROM_WIN32(GetLastError()), context);
+                    const DWORD err = GetLastError();
+                    pendingEventWaiter->Abandon();
+                    pendingEventWaiter.Reset();
+                    Check(HRESULT_FROM_WIN32(err), context);
                 }
                 if (std::chrono::steady_clock::now() >= deadline)
                 {
+                    pendingEventWaiter->Abandon();
+                    pendingEventWaiter.Reset();
                     throw std::runtime_error(std::string(context) + " (timed out waiting for encoder event).");
                 }
             }
@@ -926,6 +955,7 @@ namespace Mandelbrot
                     mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
                 }
             }
+            if (pendingEventWaiter) pendingEventWaiter->Abandon();
             pendingEventWaiter.Reset();
             eventGen.Reset();
             mft.Reset();

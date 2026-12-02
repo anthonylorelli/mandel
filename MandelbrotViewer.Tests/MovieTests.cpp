@@ -1197,6 +1197,17 @@ TEST_CASE(Movie, VideoBitstreamRbspAnnexBAndSpsPatching)
         ASSERT_EQ(0u, info.bitDepthLumaMinus8);
         ASSERT_EQ(0u, info.bitDepthChromaMinus8);
 
+        // Truncated SPS (fails after reading temporal-layer header) must not partially mutate HevcSpsInfo.
+        HevcSpsInfo failedInfo{};
+        failedInfo.numTemporalLayers = 5;
+        failedInfo.temporalIdNested = 0;
+        ASSERT_FALSE(ParseHevcSpsInfo(hevcSps.data(), 18, failedInfo));
+        ASSERT_EQ(1u, failedInfo.numTemporalLayers);
+        ASSERT_EQ(1u, failedInfo.temporalIdNested);
+        ASSERT_EQ(1u, failedInfo.chromaFormatIdc);
+        ASSERT_EQ(0u, failedInfo.bitDepthLumaMinus8);
+        ASSERT_EQ(0u, failedInfo.bitDepthChromaMinus8);
+
         // Odd 4:2:0 target height returns unpatched fallback.
         ASSERT_TRUE(PatchHevcSps(hevcSps.data(), hevcSps.size(), 1280, 719) == hevcSps);
 
@@ -1437,46 +1448,203 @@ TEST_CASE(Movie, StripResamplerProducesSeamlessOutputAcrossMultiStripBoundaries)
     kf.SetCenter(-0.75, 0.0);
     kf.zoom = 1.5;
 
-    FractalConfig outCam = kf;
-    outCam.width = 160;
-    outCam.height = 150; // > 2 * 64 rows -> exercises 3 horizontal strips (0..63, 64..127, 128..149)
-    outCam.zoom = 2.0;
+    FractalConfig kfB = kf;
+    kfB.SetCenter(-0.74, 0.02);
+    kfB.zoom = 1.85;
 
+    FractalConfig outCam = kf;
+    outCam.width = 192;
+    outCam.height = 160; // > 2 * 64 rows -> exercises 3 horizontal strips (0..63, 64..127, 128..159)
+    outCam.zoom = 2.1;
+
+    // Mix smooth gradients with crisp high-contrast edges so any off-by-one strip seam fails exact equality.
     std::vector<uint32_t> primary(static_cast<size_t>(kf.width) * kf.height);
     std::vector<uint32_t> secondary(static_cast<size_t>(kf.width) * kf.height);
     for (int y = 0; y < kf.height; ++y)
     {
         for (int x = 0; x < kf.width; ++x)
         {
-            const uint32_t r = static_cast<uint32_t>(x * 255 / (kf.width - 1));
+            const bool checker = (((x / 7) + (y / 9)) & 1) != 0;
+            const uint32_t r = checker ? 240u : static_cast<uint32_t>(x * 255 / (kf.width - 1));
             const uint32_t g = static_cast<uint32_t>(y * 255 / (kf.height - 1));
-            const uint32_t b = static_cast<uint32_t>((x + y) * 127 / (kf.width + kf.height));
+            const uint32_t b = checker ? 30u : static_cast<uint32_t>((x + y) * 191 / (kf.width + kf.height));
             primary[static_cast<size_t>(y) * kf.width + x] = 0xFF000000u | (r << 16) | (g << 8) | b;
             secondary[static_cast<size_t>(y) * kf.width + x] = 0xFF000000u | (b << 16) | (r << 8) | g;
         }
     }
 
-    const std::atomic<bool> cancel{ false };
-    std::vector<uint32_t> out;
-    ResampleKeyframeFrame(primary, kf, &secondary, &kf, 0.35f, outCam, nullptr, out, cancel);
-    ASSERT_EQ(static_cast<size_t>(outCam.width) * outCam.height, out.size());
-
-    // Smooth vertical gradient must have zero discontinuity across strip boundaries y=63/64 and y=127/128.
-    for (int boundaryY : { 64, 128 })
+    // Independent unstripped full-frame 2-pass Mitchell-Netravali reference for bit-exact equivalence verification.
+    auto fullFrameReference = [](
+        const std::vector<uint32_t>& src,
+        const FractalConfig& srcKf,
+        const FractalConfig& dstCam) -> std::vector<float>
     {
-        for (int x = 0; x < outCam.width; ++x)
+        auto mitchell = [](float x) noexcept -> float
         {
-            const uint32_t a = out[static_cast<size_t>(boundaryY - 1) * outCam.width + x];
-            const uint32_t b = out[static_cast<size_t>(boundaryY) * outCam.width + x];
-            for (int shift : { 0, 8, 16 })
+            x = std::abs(x);
+            if (x < 1.0f) return ((7.0f * x - 12.0f) * x * x + (16.0f / 3.0f)) * (1.0f / 6.0f);
+            if (x < 2.0f) return (((-7.0f / 3.0f) * x + 12.0f) * x - 20.0f) * x * (1.0f / 6.0f) + (32.0f / 18.0f);
+            return 0.0f;
+        };
+        struct RefTaps { int start{}; int count{}; float w[16]{}; };
+        auto buildTaps = [&](int outSize, int srcSize, double offset, double rho)
+        {
+            std::vector<RefTaps> taps(static_cast<size_t>(outSize));
+            const double scale = std::max(1.0, rho);
+            const double invScale = 1.0 / scale;
+            const double support = 2.0 * scale;
+            const double outHalf = static_cast<double>(outSize) * 0.5;
+            const double srcHalf = static_cast<double>(srcSize) * 0.5;
+            for (int i = 0; i < outSize; ++i)
             {
-                const int diff = std::abs(static_cast<int>((a >> shift) & 255u) - static_cast<int>((b >> shift) & 255u));
-                ASSERT_LE(diff, 4);
+                const double rel = static_cast<double>(i) + 0.5 - outHalf;
+                const double center = srcHalf + offset + rho * rel - 0.5;
+                int i0 = static_cast<int>(std::floor(center - support)) + 1;
+                int i1 = static_cast<int>(std::floor(center + support));
+                if (i1 - i0 + 1 > 16)
+                {
+                    const int mid = static_cast<int>(std::floor(center));
+                    i0 = mid - 7;
+                    i1 = i0 + 15;
+                }
+                i0 = std::clamp(i0, 0, srcSize - 1);
+                i1 = std::clamp(i1, i0, srcSize - 1);
+                RefTaps t{};
+                t.start = i0;
+                t.count = i1 - i0 + 1;
+                float sum = 0.0f;
+                for (int k = 0; k < t.count; ++k)
+                {
+                    t.w[k] = mitchell(static_cast<float>((static_cast<double>(i0 + k) - center) * invScale));
+                    sum += t.w[k];
+                }
+                if (sum > 1e-6f)
+                {
+                    const float invSum = 1.0f / sum;
+                    for (int k = 0; k < t.count; ++k) t.w[k] *= invSum;
+                }
+                else
+                {
+                    t.start = std::clamp(static_cast<int>(std::lround(center)), 0, srcSize - 1);
+                    t.count = 1;
+                    t.w[0] = 1.0f;
+                }
+                taps[static_cast<size_t>(i)] = t;
             }
+            return taps;
+        };
+
+        const auto tr = ComputeCameraToKeyframe(srcKf, dstCam);
+        const auto xTaps = buildTaps(dstCam.width, srcKf.width, tr.offsetX, tr.rho);
+        const auto yTaps = buildTaps(dstCam.height, srcKf.height, tr.offsetY, tr.rho);
+        const auto& colors = detail::LinearSrgbTables::Instance();
+
+        std::vector<float> horiz(static_cast<size_t>(srcKf.height) * dstCam.width * 3);
+        for (int sy = 0; sy < srcKf.height; ++sy)
+        {
+            const uint32_t* sRow = src.data() + static_cast<size_t>(sy) * srcKf.width;
+            float* dRow = horiz.data() + static_cast<size_t>(sy) * dstCam.width * 3;
+            for (int ox = 0; ox < dstCam.width; ++ox)
+            {
+                const auto& t = xTaps[static_cast<size_t>(ox)];
+                float b = 0.0f, g = 0.0f, r = 0.0f;
+                for (int k = 0; k < t.count; ++k)
+                {
+                    const uint32_t px = sRow[t.start + k];
+                    b += colors.decode[px & 255u] * t.w[k];
+                    g += colors.decode[(px >> 8) & 255u] * t.w[k];
+                    r += colors.decode[(px >> 16) & 255u] * t.w[k];
+                }
+                dRow[ox * 3 + 0] = b;
+                dRow[ox * 3 + 1] = g;
+                dRow[ox * 3 + 2] = r;
+            }
+        }
+
+        std::vector<float> outLin(static_cast<size_t>(dstCam.width) * dstCam.height * 3);
+        for (int oy = 0; oy < dstCam.height; ++oy)
+        {
+            const auto& t = yTaps[static_cast<size_t>(oy)];
+            float* dRow = outLin.data() + static_cast<size_t>(oy) * dstCam.width * 3;
+            for (int ox = 0; ox < dstCam.width; ++ox)
+            {
+                float b = 0.0f, g = 0.0f, r = 0.0f;
+                for (int k = 0; k < t.count; ++k)
+                {
+                    const float* hPx = horiz.data() + (static_cast<size_t>(t.start + k) * dstCam.width + ox) * 3;
+                    b += hPx[0] * t.w[k];
+                    g += hPx[1] * t.w[k];
+                    r += hPx[2] * t.w[k];
+                }
+                dRow[ox * 3 + 0] = std::clamp(b, 0.0f, 1.0f);
+                dRow[ox * 3 + 1] = std::clamp(g, 0.0f, 1.0f);
+                dRow[ox * 3 + 2] = std::clamp(r, 0.0f, 1.0f);
+            }
+        }
+        return outLin;
+    };
+
+    auto encodeBgr = [](float b, float g, float r) noexcept -> uint32_t
+    {
+        const auto& colors = detail::LinearSrgbTables::Instance();
+        const uint32_t sb = colors.encode[static_cast<size_t>(std::clamp(b * 4096.0f + 0.5f, 0.0f, 4096.0f))];
+        const uint32_t sg = colors.encode[static_cast<size_t>(std::clamp(g * 4096.0f + 0.5f, 0.0f, 4096.0f))];
+        const uint32_t sr = colors.encode[static_cast<size_t>(std::clamp(r * 4096.0f + 0.5f, 0.0f, 4096.0f))];
+        return 0xFF000000u | (sr << 16) | (sg << 8) | sb;
+    };
+
+    const std::atomic<bool> cancel{ false };
+    const auto refLinA = fullFrameReference(primary, kf, outCam);
+    const auto refLinB = fullFrameReference(secondary, kfB, outCam);
+
+    // 1. Single-keyframe strip resample must be bit-identical to unstripped full-frame resample.
+    std::vector<uint32_t> outSingle;
+    ResampleKeyframeFrame(primary, kf, nullptr, nullptr, 0.0f, outCam, nullptr, outSingle, cancel);
+    ASSERT_EQ(static_cast<size_t>(outCam.width) * outCam.height, outSingle.size());
+    for (size_t i = 0; i < outSingle.size(); ++i)
+    {
+        ASSERT_EQ(encodeBgr(refLinA[i * 3 + 0], refLinA[i * 3 + 1], refLinA[i * 3 + 2]), outSingle[i]);
+    }
+
+    // 2. Crossfade strip resample across 3 strips must be bit-identical to unstripped full-frame crossfade.
+    constexpr float blendW = 0.35f;
+    std::vector<uint32_t> outBlend;
+    ResampleKeyframeFrame(primary, kf, &secondary, &kfB, blendW, outCam, nullptr, outBlend, cancel);
+    ASSERT_EQ(static_cast<size_t>(outCam.width) * outCam.height, outBlend.size());
+    for (size_t i = 0; i < outBlend.size(); ++i)
+    {
+        const uint32_t expected = encodeBgr(
+            refLinA[i * 3 + 0] * (1.0f - blendW) + refLinB[i * 3 + 0] * blendW,
+            refLinA[i * 3 + 1] * (1.0f - blendW) + refLinB[i * 3 + 1] * blendW,
+            refLinA[i * 3 + 2] * (1.0f - blendW) + refLinB[i * 3 + 2] * blendW);
+        ASSERT_EQ(expected, outBlend[i]);
+    }
+
+    // 3. 8K-wide (7680x4320) crossfade strip resample exercises 68 horizontal strips with bounded scratch RAM.
+    {
+        FractalConfig kf8k;
+        kf8k.width = 7680;
+        kf8k.height = 4320;
+        kf8k.SetCenter(-0.5, 0.0);
+        kf8k.zoom = 1.0;
+
+        FractalConfig out8k = kf8k;
+        out8k.zoom = 1.25;
+
+        const size_t n8k = static_cast<size_t>(kf8k.width) * kf8k.height;
+        std::vector<uint32_t> p8k(n8k, 0xFF2060C0u);
+        std::vector<uint32_t> s8k(n8k, 0xFFC04020u);
+        std::vector<uint32_t> out8kPixels;
+        ResampleKeyframeFrame(p8k, kf8k, &s8k, &kf8k, 0.4f, out8k, nullptr, out8kPixels, cancel);
+        ASSERT_EQ(n8k, out8kPixels.size());
+        const uint32_t expectedUniform = out8kPixels[0];
+        for (int y : { 0, 63, 64, 127, 128, 2047, 2048, 4287, 4288, 4319 })
+        {
+            ASSERT_EQ(expectedUniform, out8kPixels[static_cast<size_t>(y) * out8k.width + 3840]);
         }
     }
 
-    // Exercise rho > 2.0 downscale (kMaxTaps1D = 16) in CompositeInnerKeyframe across >64 rows.
+    // 4. Exercise rho > 2.0 downscale (kMaxTaps1D = 16) in CompositeInnerKeyframe across >64 rows.
     FractalConfig outerKf = outCam;
     outerKf.width = 200;
     outerKf.height = 160;
