@@ -1,5 +1,6 @@
 #pragma once
 #include "MandelbrotEngine.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -9,21 +10,28 @@ namespace Mandelbrot
     // Canvas coordinates refer to pixel boundaries, keeping the selected point under the cursor.
     inline std::pair<BigFloat, BigFloat> ViewportPoint(const MandelbrotConfig& view, double x, double y)
     {
-        const double step = 3.0 / view.zoom / std::max(1, view.width);
-        return { view.hpCenterX + BigFloat((x - view.width * 0.5) * step),
-            view.hpCenterY + BigFloat((view.height * 0.5 - y) * step) };
+        auto safeView = view;
+        if (safeView.width <= 0) safeView.width = 1;
+        if (safeView.height <= 0) safeView.height = 1;
+        const auto vt = ViewportTransform::FromRenderConfig(safeView);
+        double dx = 0.0;
+        double dy = 0.0;
+        vt.CanvasPointToOffset(x, y, dx, dy);
+        return { view.hpCenterX + BigFloat(dx), view.hpCenterY + BigFloat(dy) };
     }
 
     inline std::pair<double, double> ProjectPoint(const MandelbrotConfig& view, const BigFloat& x, const BigFloat& y)
     {
-        const double pixelsPerUnit = view.zoom / 3.0 * view.width;
-        return { view.width * 0.5 + (x - view.hpCenterX).ToDouble() * pixelsPerUnit,
-            view.height * 0.5 - (y - view.hpCenterY).ToDouble() * pixelsPerUnit };
+        const auto vt = ViewportTransform::FromRenderConfig(view);
+        double outX = 0.0;
+        double outY = 0.0;
+        vt.OffsetToCanvasPoint((x - view.hpCenterX).ToDouble(), (y - view.hpCenterY).ToDouble(), outX, outY);
+        return { outX, outY };
     }
 
     inline bool SupportsJuliaCompanion(FractalType type) noexcept
     {
-        return type == FractalType::Mandelbrot || type == FractalType::BurningShip;
+        return GetFractalDescriptor(type).supportsJulia;
     }
 
     inline void ResetJuliaView(MandelbrotConfig& view)

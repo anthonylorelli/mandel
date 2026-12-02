@@ -1,6 +1,4 @@
 #include "ViewStateJson.h"
-#include "MovieCli.h"
-#include "JuliaView.h"
 
 #include <algorithm>
 #include <charconv>
@@ -175,72 +173,41 @@ namespace Mandelbrot
 
         bool TryParseFractalType(std::string_view text, FractalType& outType, std::optional<bool>& outJulia)
         {
-            const std::string key = NormalizeToken(text);
-            if (key == "juliaset" || key == "julia")
-            {
-                outType = FractalType::Mandelbrot;
-                outJulia = true;
-                return true;
-            }
-            if (key == "burningshipjuliaset" || key == "burningshipjulia")
-            {
-                outType = FractalType::BurningShip;
-                outJulia = true;
-                return true;
-            }
-            if (key == "mandelbrot" || key == "mandelbrotset") { outType = FractalType::Mandelbrot; return true; }
-            if (key == "burningship") { outType = FractalType::BurningShip; return true; }
-            if (key == "tricorn" || key == "mandelbar" || key == "tricornmandelbar") { outType = FractalType::Tricorn; return true; }
-            if (key == "celtic" || key == "celticmandelbrot") { outType = FractalType::Celtic; return true; }
-            if (key == "buffalo" || key == "buffalofractal") { outType = FractalType::Buffalo; return true; }
-            if (key == "cubic" || key == "cubicmultibrot" || key == "multibrot") { outType = FractalType::CubicMultibrot; return true; }
-            if (key == "phoenix" || key == "phoenixfractal") { outType = FractalType::Phoenix; return true; }
-            if (key == "newton" || key == "newtonsfractal" || key == "newtonfractal") { outType = FractalType::Newton; return true; }
-            return false;
+            return Mandelbrot::TryParseFractalType(text, outType, outJulia);
         }
 
         bool TryParsePresetTheme(std::string_view text, PresetTheme& outTheme)
         {
             const std::string key = NormalizeToken(text);
-            if (key == "electricblue" || key == "blue") { outTheme = PresetTheme::ElectricBlue; return true; }
-            if (key == "inferno" || key == "infernofire" || key == "fire") { outTheme = PresetTheme::Inferno; return true; }
-            if (key == "psychedelic" || key == "psychedelicrainbow" || key == "rainbow") { outTheme = PresetTheme::Psychedelic; return true; }
-            if (key == "cyberpunk" || key == "cyberpunkneon" || key == "neon") { outTheme = PresetTheme::Cyberpunk; return true; }
-            if (key == "viridis") { outTheme = PresetTheme::Viridis; return true; }
-            if (key == "twilightocean" || key == "twilight" || key == "ocean") { outTheme = PresetTheme::TwilightOcean; return true; }
-            if (key == "sunsetglow" || key == "sunset") { outTheme = PresetTheme::SunsetGlow; return true; }
-            if (key == "monochrome" || key == "mono" || key == "grayscale" || key == "greyscale") { outTheme = PresetTheme::Monochrome; return true; }
-            if (key == "custom" || key == "custompalette") { outTheme = PresetTheme::Custom; return true; }
+            if (key.empty()) return false;
+            for (const auto& desc : GetAllPresetThemeDescriptors())
+            {
+                for (const char* alias : desc.cliAliases)
+                {
+                    if (key == alias)
+                    {
+                        outTheme = desc.preset;
+                        return true;
+                    }
+                }
+            }
             return false;
         }
 
         bool TryParseColoringMode(std::string_view text, ColoringMode& outMode)
         {
             const std::string key = NormalizeToken(text);
-            if (key == "escapetime" || key == "escapetimestandard" || key == "standard" || key == "escape")
+            if (key.empty()) return false;
+            for (const auto& desc : GetAllColoringModeDescriptors())
             {
-                outMode = ColoringMode::EscapeTime;
-                return true;
-            }
-            if (key == "stripe" || key == "stripeaverage" || key == "stripes")
-            {
-                outMode = ColoringMode::StripeAverage;
-                return true;
-            }
-            if (key == "trappoint" || key == "orbittrappoint" || key == "orbittraporiginpoint" || key == "point" || key == "origin")
-            {
-                outMode = ColoringMode::OrbitTrapPoint;
-                return true;
-            }
-            if (key == "trapcross" || key == "orbittrapcross" || key == "orbittrapcrossstalks" || key == "cross" || key == "stalks" || key == "pickover")
-            {
-                outMode = ColoringMode::OrbitTrapCross;
-                return true;
-            }
-            if (key == "trapring" || key == "orbittrapring" || key == "orbittrapunitring" || key == "ring" || key == "circle")
-            {
-                outMode = ColoringMode::OrbitTrapRing;
-                return true;
+                for (const char* alias : desc.cliAliases)
+                {
+                    if (key == alias)
+                    {
+                        outMode = desc.mode;
+                        return true;
+                    }
+                }
             }
             return false;
         }
@@ -566,11 +533,11 @@ namespace Mandelbrot
         {
             if (const auto* s = std::get_if<std::string>(&v.data))
             {
-                return BigFloat::TryParse(*s, out);
+                return BigFloat::TryParse(*s, out) && std::isfinite(out.ToDouble());
             }
             if (const auto* n = std::get_if<JsonValue::Number>(&v.data))
             {
-                return BigFloat::TryParse(n->raw, out);
+                return BigFloat::TryParse(n->raw, out) && std::isfinite(out.ToDouble());
             }
             return false;
         }
@@ -590,9 +557,12 @@ namespace Mandelbrot
         }
     }
 
-    void ApplyViewStateJson(const std::string& jsonUtf8, MoviePlan& plan, bool& outLoadedIterations)
+    void ApplyViewStateJson(const std::string& jsonUtf8, ViewState& outState, bool& outLoadedIterations)
     {
         outLoadedIterations = false;
+        auto& cfg = outState.config;
+        auto& pal = outState.palette;
+
         std::string_view view(jsonUtf8);
         if (view.size() >= 3 &&
             static_cast<uint8_t>(view[0]) == 0xEF &&
@@ -620,12 +590,12 @@ namespace Mandelbrot
             {
                 throw std::invalid_argument("Unknown 'fractalType' in config JSON: " + *name);
             }
-            plan.start.fractalType = parsedType;
-            if (parsedJulia) plan.start.juliaSet = *parsedJulia;
+            cfg.fractalType = parsedType;
+            if (parsedJulia) cfg.juliaSet = *parsedJulia;
         }
 
-        BigFloat cx = plan.start.hpCenterX;
-        BigFloat cy = plan.start.hpCenterY;
+        BigFloat cx = cfg.hpCenterX;
+        BigFloat cy = cfg.hpCenterY;
         bool hasCenter = false;
         if (const auto it = obj->find("centerX"); it != obj->end())
         {
@@ -641,35 +611,35 @@ namespace Mandelbrot
         }
         if (hasCenter)
         {
-            plan.start.SetCenter(cx, cy);
+            cfg.SetCenter(cx, cy);
         }
 
         if (const auto it = obj->find("zoom"); it != obj->end())
         {
             const auto* n = std::get_if<JsonValue::Number>(&it->second.data);
-            if (!n || !std::isfinite(n->numeric) || n->numeric < MandelbrotEngine::MinZoom || n->numeric > MandelbrotEngine::MaxZoom)
+            if (!n || !std::isfinite(n->numeric) || n->numeric < MinZoom || n->numeric > MaxZoom)
                 throw std::invalid_argument("Invalid 'zoom' in config JSON.");
-            plan.start.zoom = n->numeric;
+            cfg.zoom = n->numeric;
         }
 
         bool hasJuliaParam = false;
         if (const auto it = obj->find("juliaParameterX"); it != obj->end())
         {
-            if (!TryExtractJsonBigFloat(it->second, plan.start.juliaX))
+            if (!TryExtractJsonBigFloat(it->second, cfg.juliaX))
                 throw std::invalid_argument("Invalid 'juliaParameterX' in config JSON.");
             hasJuliaParam = true;
         }
         if (const auto it = obj->find("juliaParameterY"); it != obj->end())
         {
-            if (!TryExtractJsonBigFloat(it->second, plan.start.juliaY))
+            if (!TryExtractJsonBigFloat(it->second, cfg.juliaY))
                 throw std::invalid_argument("Invalid 'juliaParameterY' in config JSON.");
             hasJuliaParam = true;
         }
         if (hasJuliaParam)
         {
-            plan.start.juliaSet = true;
+            cfg.juliaSet = true;
         }
-        if (plan.start.juliaSet && !SupportsJuliaCompanion(plan.start.fractalType))
+        if (cfg.juliaSet && !GetFractalDescriptor(cfg.fractalType).supportsJulia)
         {
             throw std::invalid_argument("Julia mode in config JSON is only supported for Mandelbrot and Burning Ship.");
         }
@@ -679,8 +649,7 @@ namespace Mandelbrot
             const auto* n = std::get_if<JsonValue::Number>(&it->second.data);
             if (!n || n->numeric < 1.0 || n->numeric > 100000000.0 || std::floor(n->numeric) != n->numeric)
                 throw std::invalid_argument("Invalid 'maxIterations' in config JSON.");
-            plan.start.maxIterations = static_cast<int>(n->numeric);
-            plan.baseIterations = plan.start.maxIterations;
+            cfg.maxIterations = static_cast<int>(n->numeric);
             outLoadedIterations = true;
         }
 
@@ -688,7 +657,7 @@ namespace Mandelbrot
         {
             const auto* b = std::get_if<bool>(&it->second.data);
             if (!b) throw std::invalid_argument("Config JSON 'smooth' must be a boolean.");
-            plan.start.smooth = *b;
+            cfg.smooth = *b;
         }
 
         if (const auto it = obj->find("coloringMode"); it != obj->end())
@@ -698,7 +667,7 @@ namespace Mandelbrot
             ColoringMode mode = ColoringMode::EscapeTime;
             if (!detail::TryParseColoringMode(*name, mode))
                 throw std::invalid_argument("Unknown 'coloringMode' in config JSON: " + *name);
-            plan.start.coloringMode = mode;
+            cfg.coloringMode = mode;
         }
 
         if (const auto it = obj->find("frequency"); it != obj->end())
@@ -707,7 +676,7 @@ namespace Mandelbrot
             const float f = n ? static_cast<float>(n->numeric) : 0.0f;
             if (!n || !std::isfinite(f) || !(f > 0.0f))
                 throw std::invalid_argument("Invalid 'frequency' in config JSON.");
-            plan.frequency = f;
+            pal.frequency = f;
         }
 
         if (const auto it = obj->find("phaseOffset"); it != obj->end())
@@ -716,14 +685,14 @@ namespace Mandelbrot
             const float f = n ? static_cast<float>(n->numeric) : 0.0f;
             if (!n || !std::isfinite(f))
                 throw std::invalid_argument("Invalid 'phaseOffset' in config JSON.");
-            plan.phase = f;
+            pal.phaseOffset = f;
         }
 
         if (const auto it = obj->find("invert"); it != obj->end())
         {
             const auto* b = std::get_if<bool>(&it->second.data);
             if (!b) throw std::invalid_argument("Config JSON 'invert' must be a boolean.");
-            plan.invert = *b;
+            pal.invert = *b;
         }
 
         if (const auto it = obj->find("interiorColor"); it != obj->end())
@@ -732,11 +701,11 @@ namespace Mandelbrot
             {
                 if (n->numeric < 0.0 || n->numeric > 4294967295.0 || std::floor(n->numeric) != n->numeric)
                     throw std::invalid_argument("Invalid 'interiorColor' in config JSON.");
-                plan.interior = static_cast<uint32_t>(n->numeric);
+                pal.interiorColor = static_cast<uint32_t>(n->numeric);
             }
             else if (const auto* s = std::get_if<std::string>(&it->second.data))
             {
-                if (!detail::TryParseColor(*s, plan.interior))
+                if (!detail::TryParseColor(*s, pal.interiorColor))
                     throw std::invalid_argument("Invalid 'interiorColor' string in config JSON.");
             }
             else
@@ -749,14 +718,14 @@ namespace Mandelbrot
         {
             const auto* b = std::get_if<bool>(&it->second.data);
             if (!b) throw std::invalid_argument("Config JSON 'histogramEqualize' must be a boolean.");
-            plan.histogramEqualize = *b;
+            pal.histogramEqualize = *b;
         }
 
         if (const auto it = obj->find("lighting3d"); it != obj->end())
         {
             const auto* b = std::get_if<bool>(&it->second.data);
             if (!b) throw std::invalid_argument("Config JSON 'lighting3d' must be a boolean.");
-            plan.lighting.enabled = *b;
+            pal.lighting.enabled = *b;
         }
         if (const auto it = obj->find("lightAzimuth"); it != obj->end())
         {
@@ -764,7 +733,7 @@ namespace Mandelbrot
             const float f = n ? static_cast<float>(n->numeric) : 0.0f;
             if (!n || !std::isfinite(f))
                 throw std::invalid_argument("Invalid 'lightAzimuth' in config JSON.");
-            plan.lighting.azimuthDeg = f;
+            pal.lighting.azimuthDeg = f;
         }
         if (const auto it = obj->find("lightElevation"); it != obj->end())
         {
@@ -774,7 +743,7 @@ namespace Mandelbrot
                 f < DirectionalLightingParams::MinElevationDeg ||
                 f > DirectionalLightingParams::MaxElevationDeg)
                 throw std::invalid_argument("Invalid 'lightElevation' in config JSON.");
-            plan.lighting.elevationDeg = f;
+            pal.lighting.elevationDeg = f;
         }
         if (const auto it = obj->find("lightStrength"); it != obj->end())
         {
@@ -784,7 +753,7 @@ namespace Mandelbrot
                 f < DirectionalLightingParams::MinStrength ||
                 f > DirectionalLightingParams::MaxStrength)
                 throw std::invalid_argument("Invalid 'lightStrength' in config JSON.");
-            plan.lighting.strength = f;
+            pal.lighting.strength = f;
         }
 
         std::optional<PresetTheme> parsedPreset;
@@ -798,7 +767,7 @@ namespace Mandelbrot
             parsedPreset = preset;
             if (preset != PresetTheme::Custom)
             {
-                plan.theme.SetPreset(preset);
+                pal.theme.SetPreset(preset);
             }
         }
 
@@ -842,7 +811,7 @@ namespace Mandelbrot
                     StopsEqualPreset(stops, GetPresetStops(*parsedPreset));
                 if (!matchesPreset)
                 {
-                    plan.theme.SetStops(stops);
+                    pal.theme.SetStops(stops);
                 }
             }
             else if (parsedPreset && *parsedPreset == PresetTheme::Custom)

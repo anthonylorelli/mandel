@@ -3,7 +3,9 @@
 #include "MandelbrotEngine.h"
 #include "DeepReferenceCache.h"
 #include "FractalFormulas.h"
+#include "ViewStateJson.h"
 #include <bit>
+#include <set>
 
 using namespace Mandelbrot;
 
@@ -14,8 +16,7 @@ TEST_CASE(MandelbrotEngine, Compute_MandelbrotCardioidAndBulb)
     config.fractalType = FractalType::Mandelbrot;
     config.width = 64;
     config.height = 64;
-    config.centerX = 0.0;
-    config.centerY = 0.0;
+    config.SetCenter(0.0, 0.0);
     config.zoom = 1.0;
     config.maxIterations = 100;
     config.smooth = true;
@@ -31,16 +32,14 @@ TEST_CASE(MandelbrotEngine, Compute_MandelbrotCardioidAndBulb)
 
     // Test period-2 bulb point (-1.0, 0.0)
     MandelbrotConfig bulbConfig = config;
-    bulbConfig.centerX = -1.0;
-    bulbConfig.centerY = 0.0;
+    bulbConfig.SetCenter(-1.0, 0.0);
     bulbConfig.zoom = 10.0;
     engine.Compute(bulbConfig, iterations);
     ASSERT_EQ(-1.0f, iterations[centerIdx]);
 
     // Test exterior point (2.0, 2.0)
     MandelbrotConfig extConfig = config;
-    extConfig.centerX = 2.0;
-    extConfig.centerY = 2.0;
+    extConfig.SetCenter(2.0, 2.0);
     extConfig.zoom = 10.0;
     engine.Compute(extConfig, iterations);
     ASSERT_GT(iterations[centerIdx], 0.0f);
@@ -54,8 +53,7 @@ TEST_CASE(MandelbrotEngine, Compute_SmoothVsDiscrete)
     config.fractalType = FractalType::Mandelbrot;
     config.width = 50;
     config.height = 50;
-    config.centerX = -0.75;
-    config.centerY = 0.1;
+    config.SetCenter(-0.75, 0.1);
     config.zoom = 10.0;
     config.maxIterations = 200;
 
@@ -100,23 +98,20 @@ TEST_CASE(MandelbrotEngine, Compute_BurningShip_Formula)
     config.smooth = true;
 
     // Origin (0, 0) is inside the Burning Ship
-    config.centerX = 0.0;
-    config.centerY = 0.0;
+    config.SetCenter(0.0, 0.0);
     config.zoom = 5.0;
     std::vector<float> iters;
     engine.Compute(config, iters);
     ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
 
     // Hull interior point (-0.45, 0.5) is inside the ship
-    config.centerX = -0.45;
-    config.centerY = 0.5;
+    config.SetCenter(-0.45, 0.5);
     config.zoom = 5.0;
     engine.Compute(config, iters);
     ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
 
     // Far exterior (3.0, 3.0) escapes quickly
-    config.centerX = 3.0;
-    config.centerY = 3.0;
+    config.SetCenter(3.0, 3.0);
     config.zoom = 5.0;
     engine.Compute(config, iters);
     ASSERT_GT(iters[20 * 40 + 20], 0.0f);
@@ -134,16 +129,14 @@ TEST_CASE(MandelbrotEngine, Compute_Tricorn_Formula)
     config.smooth = true;
 
     // Origin (0, 0) is inside the Tricorn
-    config.centerX = 0.0;
-    config.centerY = 0.0;
+    config.SetCenter(0.0, 0.0);
     config.zoom = 5.0;
     std::vector<float> iters;
     engine.Compute(config, iters);
     ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
 
     // Needle satellite (-1.40, 0.0) contains points inside set
-    config.centerX = -1.40;
-    config.centerY = 0.0;
+    config.SetCenter(-1.40, 0.0);
     config.zoom = 100.0;
     engine.Compute(config, iters);
     bool foundInside = false;
@@ -218,8 +211,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_Roots)
     std::vector<float> iters;
 
     // Test Root 0: (1.0, 0.0) -> Point (1.1, 0.0) converges to Root 0
-    config.centerX = 1.1;
-    config.centerY = 0.0;
+    config.SetCenter(1.1, 0.0);
     config.zoom = 20.0;
     engine.Compute(config, iters);
     float val0 = iters[15 * 30 + 15];
@@ -228,8 +220,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_Roots)
     ASSERT_EQ(0, root0);
 
     // Test Root 1: (-0.5, +0.866) -> Point (-0.5, 0.9) converges to Root 1
-    config.centerX = -0.5;
-    config.centerY = 0.9;
+    config.SetCenter(-0.5, 0.9);
     config.zoom = 20.0;
     engine.Compute(config, iters);
     float val1 = iters[15 * 30 + 15];
@@ -238,8 +229,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_Roots)
     ASSERT_EQ(1, root1);
 
     // Test Root 2: (-0.5, -0.866) -> Point (-0.5, -0.9) converges to Root 2
-    config.centerX = -0.5;
-    config.centerY = -0.9;
+    config.SetCenter(-0.5, -0.9);
     config.zoom = 20.0;
     engine.Compute(config, iters);
     float val2 = iters[15 * 30 + 15];
@@ -255,8 +245,7 @@ TEST_CASE(MandelbrotEngine, Compute_Newton_SingularityOrigin)
     config.fractalType = FractalType::Newton;
     config.width = 40;
     config.height = 40;
-    config.centerX = 0.0;
-    config.centerY = 0.0;
+    config.SetCenter(0.0, 0.0);
     config.zoom = 100.0;
     config.maxIterations = 50;
 
@@ -672,7 +661,7 @@ TEST_CASE(MandelbrotEngine, IterationEdge_SmoothContinuityAndNoFlicker)
     }
 }
 
-TEST_CASE(MandelbrotEngine, ResolveHpCenterPreservesUntouchedAxisPrecision)
+TEST_CASE(MandelbrotEngine, SingleSourceHpCenterPreservesAxisPrecision)
 {
     FractalConfig cfg;
     const BigFloat baseX(-0.75);
@@ -681,25 +670,18 @@ TEST_CASE(MandelbrotEngine, ResolveHpCenterPreservesUntouchedAxisPrecision)
     const BigFloat hpY(0.125);
     cfg.SetCenter(hpX, hpY);
 
-    // Modify only centerY as a double; centerX remains unchanged.
-    cfg.centerY = 0.25;
+    // Updating only hpCenterY preserves high-precision hpCenterX without any double-sync clobbering.
+    cfg.hpCenterY = BigFloat(0.25);
+    ASSERT_TRUE(cfg.hpCenterX == hpX);
+    ASSERT_FALSE((cfg.hpCenterX - baseX).IsZero());
+    ASSERT_NEAR(0.25, cfg.CenterY(), 1e-15);
 
-    BigFloat resolvedX, resolvedY;
-    cfg.ResolveHpCenter(resolvedX, resolvedY);
-
-    // X must retain its 1e-40 deep offset instead of being clobbered to double precision.
-    ASSERT_TRUE(resolvedX == hpX);
-    ASSERT_FALSE((resolvedX - baseX).IsZero());
-    // Y must sync to the updated double value.
-    ASSERT_NEAR(0.25, resolvedY.ToDouble(), 1e-15);
-
-    // Symmetrically, modifying only centerX preserves high-precision Y.
+    // Symmetrically, updating only hpCenterX preserves high-precision hpCenterY.
     const BigFloat hpYDeep = BigFloat(0.125) + tinyDelta;
     cfg.SetCenter(baseX, hpYDeep);
-    cfg.centerX = -0.5;
-    cfg.ResolveHpCenter(resolvedX, resolvedY);
-    ASSERT_NEAR(-0.5, resolvedX.ToDouble(), 1e-15);
-    ASSERT_TRUE(resolvedY == hpYDeep);
+    cfg.hpCenterX = BigFloat(-0.5);
+    ASSERT_NEAR(-0.5, cfg.CenterX(), 1e-15);
+    ASSERT_TRUE(cfg.hpCenterY == hpYDeep);
 }
 
 TEST_CASE(MandelbrotEngine, DeepReferenceCacheInvalidateForcesRecomputation)
@@ -789,8 +771,8 @@ TEST_CASE(MandelbrotEngine, DeepReferenceCacheCancelCannotLeaveMismatchedOrbit)
     DeepReferenceState s3{};
     ASSERT_TRUE(cache.Ensure(cfg1, cfg1.hpCenterX, cfg1.hpCenterY, ExecutionMode::Automatic, s3));
     ASSERT_GT(s3.refLen, 0);
-    ASSERT_NEAR(cfg1.centerX, s3.refCxDouble, 1e-12);
-    ASSERT_NEAR(cfg1.centerY, s3.refCyDouble, 1e-12);
+    ASSERT_NEAR(cfg1.CenterX(), s3.refCxDouble, 1e-12);
+    ASSERT_NEAR(cfg1.CenterY(), s3.refCyDouble, 1e-12);
 }
 
 TEST_CASE(MandelbrotEngine, ColoringModes_StripeAndOrbitTrapsProduceDistinctFinitePotentialsAcrossPaths)
@@ -923,6 +905,20 @@ TEST_CASE(MandelbrotEngine, NewtonBasinEncoding_SymmetricPrecisionAcrossAllRoots
         // Decoded step value must be bit-identical across Root 0, Root 1, and Root 2.
         ASSERT_EQ(std::bit_cast<uint32_t>(decoded[0]), std::bit_cast<uint32_t>(decoded[1]));
         ASSERT_EQ(std::bit_cast<uint32_t>(decoded[0]), std::bit_cast<uint32_t>(decoded[2]));
+    }
+
+    // Non-finite inputs must decode safely as unconverged interior (-1, -1.0f).
+    for (float bad : { std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::infinity(),
+                       -std::numeric_limits<float>::infinity() })
+    {
+        ASSERT_EQ(-1, NewtonBasin(bad));
+        ASSERT_EQ(-1.0f, DecodeNewtonSteps(bad));
+        int outRoot = 123;
+        float outIter = 123.0f;
+        DecodeNewtonIteration(bad, outRoot, outIter);
+        ASSERT_EQ(-1, outRoot);
+        ASSERT_EQ(-1.0f, outIter);
     }
 }
 
@@ -1148,6 +1144,97 @@ TEST_CASE(MandelbrotEngine, StandardAndDeepInteriorStripCertifiersMatchScalarBit
         ASSERT_GT(interiorCount, 500);
     }
 }
+
+TEST_CASE(FractalCatalog, DescriptorTables_CompletenessAndAliasUniqueness)
+{
+    // 1. FractalDescriptor table covers every FractalType with unique CLI & Julia aliases.
+    const auto& fractalDescs = GetAllFractalDescriptors();
+    const auto& allTypes = GetAllFractalTypes();
+    ASSERT_EQ(fractalDescs.size(), allTypes.size());
+
+    std::set<std::string> seenFractalAliases;
+    for (size_t i = 0; i < fractalDescs.size(); ++i)
+    {
+        const auto& d = fractalDescs[i];
+        ASSERT_TRUE(d.type == allTypes[i]);
+        ASSERT_TRUE(GetFractalDescriptor(d.type).type == d.type);
+        ASSERT_TRUE(d.displayName != nullptr && d.displayName[0] != L'\0');
+        ASSERT_GT(d.degree, 1.0);
+        ASSERT_NEAR(1.0 / std::log(d.degree), d.invLnDegree, 1e-12);
+        ASSERT_FALSE(d.cliAliases.empty());
+        for (const char* alias : d.cliAliases)
+        {
+            ASSERT_TRUE(alias != nullptr && alias[0] != '\0');
+            ASSERT_TRUE(seenFractalAliases.insert(alias).second);
+            FractalType parsed{};
+            std::optional<bool> impliedJulia = true; // Must be cleared on non-Julia alias match
+            ASSERT_TRUE(TryParseFractalType(alias, parsed, impliedJulia));
+            ASSERT_TRUE(parsed == d.type);
+            ASSERT_FALSE(impliedJulia.has_value());
+        }
+        if (d.supportsJulia)
+        {
+            ASSERT_TRUE(d.juliaDisplayName != nullptr && d.juliaDisplayName[0] != L'\0');
+            ASSERT_FALSE(d.juliaAliases.empty());
+            for (const char* jAlias : d.juliaAliases)
+            {
+                ASSERT_TRUE(jAlias != nullptr && jAlias[0] != '\0');
+                ASSERT_TRUE(seenFractalAliases.insert(jAlias).second);
+                FractalType parsed{};
+                std::optional<bool> impliedJulia;
+                ASSERT_TRUE(TryParseFractalType(jAlias, parsed, impliedJulia));
+                ASSERT_TRUE(parsed == d.type);
+                ASSERT_TRUE(impliedJulia.has_value() && *impliedJulia);
+            }
+        }
+    }
+
+    // 2. ColoringModeDescriptor table covers every ColoringMode with unique aliases.
+    const auto& coloringDescs = GetAllColoringModeDescriptors();
+    const auto allModes = GetAllColoringModes();
+    ASSERT_EQ(coloringDescs.size(), allModes.size());
+    std::set<std::string> seenColoringAliases;
+    for (size_t i = 0; i < coloringDescs.size(); ++i)
+    {
+        const auto& d = coloringDescs[i];
+        ASSERT_TRUE(d.mode == allModes[i]);
+        ASSERT_TRUE(GetColoringModeDescriptor(d.mode).mode == d.mode);
+        ASSERT_TRUE(d.displayName != nullptr && d.displayName[0] != L'\0');
+        ASSERT_FALSE(d.cliAliases.empty());
+        for (const char* alias : d.cliAliases)
+        {
+            ASSERT_TRUE(alias != nullptr && alias[0] != '\0');
+            ASSERT_TRUE(seenColoringAliases.insert(alias).second);
+            ColoringMode parsed{};
+            ASSERT_TRUE(detail::TryParseColoringMode(alias, parsed));
+            ASSERT_TRUE(parsed == d.mode);
+        }
+    }
+
+    // 3. PresetThemeDescriptor table covers all non-Custom presets plus Custom, with unique aliases.
+    const auto& presetDescs = GetAllPresetThemeDescriptors();
+    const auto& allPresets = GetAllPresets();
+    ASSERT_EQ(allPresets.size() + 1u, presetDescs.size());
+    std::set<std::string> seenPresetAliases;
+    for (const auto& d : presetDescs)
+    {
+        ASSERT_TRUE(GetPresetThemeDescriptor(d.preset).preset == d.preset);
+        ASSERT_TRUE(d.displayName != nullptr && d.displayName[0] != L'\0');
+        if (d.preset == PresetTheme::Custom) continue;
+        ASSERT_TRUE(d.stopsFn != nullptr);
+        ASSERT_GE(d.stopsFn().size(), 2u);
+        ASSERT_FALSE(d.cliAliases.empty());
+        for (const char* alias : d.cliAliases)
+        {
+            ASSERT_TRUE(alias != nullptr && alias[0] != '\0');
+            ASSERT_TRUE(seenPresetAliases.insert(alias).second);
+            PresetTheme parsed{};
+            ASSERT_TRUE(detail::TryParsePresetTheme(alias, parsed));
+            ASSERT_TRUE(parsed == d.preset);
+        }
+    }
+}
+
 
 
 

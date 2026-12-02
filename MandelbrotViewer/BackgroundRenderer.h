@@ -1,5 +1,5 @@
 #pragma once
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
 #include "MandelbrotEngine.h"
 #include <chrono>
 #include <condition_variable>
@@ -16,13 +16,7 @@ namespace Mandelbrot
 {
     struct RenderColorRequest
     {
-        ColorTheme theme;
-        float frequency{ 1.0f };
-        float phaseOffset{ 0.0f };
-        bool invert{ false };
-        uint32_t interiorColor{ 0xFF000000 };
-        DirectionalLightingParams lighting{};
-        bool histogramEqualize{ false };
+        PaletteSettings palette{};
         bool fastLiveSubpixels{ false };
         uint64_t paletteVersion{ 0 };
     };

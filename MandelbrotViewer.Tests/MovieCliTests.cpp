@@ -153,11 +153,11 @@ TEST_CASE(MovieCli, ParsesAllVideoMotionRenderAndColorOptions)
     ASSERT_FALSE(p.autoScaleIterations);
     ASSERT_FALSE(p.start.smooth);
     ASSERT_FALSE(p.useGpu);
-    ASSERT_TRUE(p.theme.CurrentPreset() == PresetTheme::Inferno);
-    ASSERT_NEAR(2.5f, p.frequency, 1e-6f);
-    ASSERT_NEAR(0.25f, p.phase, 1e-6f);
-    ASSERT_TRUE(p.invert);
-    ASSERT_EQ(0xFF112233u, p.interior);
+    ASSERT_TRUE(p.palette.theme.CurrentPreset() == PresetTheme::Inferno);
+    ASSERT_NEAR(2.5f, p.palette.frequency, 1e-6f);
+    ASSERT_NEAR(0.25f, p.palette.phaseOffset, 1e-6f);
+    ASSERT_TRUE(p.palette.invert);
+    ASSERT_EQ(0xFF112233u, p.palette.interiorColor);
     ASSERT_TRUE(parsed.options.quiet);
 
     // Custom WxH resolution plus individual width/height overrides.
@@ -206,11 +206,11 @@ TEST_CASE(MovieCli, ParsesBookmarksAndExplicitOverrides)
     });
     ASSERT_TRUE(seahorse.action == CliAction::ExportMovie);
     ASSERT_TRUE(seahorse.options.plan.start.fractalType == FractalType::Mandelbrot);
-    ASSERT_NEAR(-0.7436438870371587, seahorse.options.plan.start.centerX, 1e-14);
-    ASSERT_NEAR(0.1318259042053119, seahorse.options.plan.start.centerY, 1e-14);
+    ASSERT_NEAR(-0.7436438870371587, seahorse.options.plan.start.CenterX(), 1e-14);
+    ASSERT_NEAR(0.1318259042053119, seahorse.options.plan.start.CenterY(), 1e-14);
     ASSERT_NEAR(1.0, seahorse.options.plan.start.zoom, 1e-12);
     ASSERT_NEAR(85000.0, seahorse.options.plan.endZoom, 1e-9);
-    ASSERT_NEAR(seahorse.options.plan.start.centerX, seahorse.options.plan.targetX.ToDouble(), 1e-14);
+    ASSERT_NEAR(seahorse.options.plan.start.CenterX(), seahorse.options.plan.targetX.ToDouble(), 1e-14);
 
     // Bookmark lookup without --fractal automatically selects the owning fractal.
     const auto grandMast = ParseMovieCli({
@@ -219,7 +219,7 @@ TEST_CASE(MovieCli, ParsesBookmarksAndExplicitOverrides)
     });
     ASSERT_TRUE(grandMast.action == CliAction::ExportMovie);
     ASSERT_TRUE(grandMast.options.plan.start.fractalType == FractalType::BurningShip);
-    ASSERT_NEAR(-1.75, grandMast.options.plan.start.centerX, 1e-12);
+    ASSERT_NEAR(-1.75, grandMast.options.plan.start.CenterX(), 1e-12);
     ASSERT_NEAR(35.0, grandMast.options.plan.start.zoom, 1e-12);
 }
 
@@ -235,8 +235,8 @@ TEST_CASE(MovieCli, ParsesJuliaModeAndRejectsUnsupportedFractals)
     ASSERT_TRUE(julia.options.plan.start.fractalType == FractalType::Mandelbrot);
     ASSERT_NEAR(-0.75, julia.options.plan.start.juliaX.ToDouble(), 1e-12);
     ASSERT_NEAR(0.1, julia.options.plan.start.juliaY.ToDouble(), 1e-12);
-    ASSERT_NEAR(0.0, julia.options.plan.start.centerX, 1e-12);
-    ASSERT_NEAR(0.0, julia.options.plan.start.centerY, 1e-12);
+    ASSERT_NEAR(0.0, julia.options.plan.start.CenterX(), 1e-12);
+    ASSERT_NEAR(0.0, julia.options.plan.start.CenterY(), 1e-12);
 
     const auto badFractal = ParseMovieCli({
         L"--export-movie", L"bad.mp4",
@@ -304,17 +304,17 @@ TEST_CASE(MovieCli, LoadsConfigJsonFromSerializeViewStateWithOverrides)
     ASSERT_EQ(2400, p.start.maxIterations);
     ASSERT_FALSE(p.autoScaleIterations);
     ASSERT_FALSE(p.start.smooth);
-    ASSERT_NEAR(1.75f, p.frequency, 1e-5f);
-    ASSERT_NEAR(0.35f, p.phase, 1e-5f);
-    ASSERT_TRUE(p.invert);
-    ASSERT_EQ(0xFF050A14u, p.interior);
-    ASSERT_TRUE(p.lighting.enabled);
-    ASSERT_NEAR(225.0f, p.lighting.azimuthDeg, 1e-4f);
-    ASSERT_NEAR(32.0f, p.lighting.elevationDeg, 1e-4f);
-    ASSERT_NEAR(1.6f, p.lighting.strength, 1e-4f);
-    ASSERT_TRUE(p.theme.CurrentPreset() == PresetTheme::Custom);
-    ASSERT_EQ(3u, p.theme.Stops().size());
-    ASSERT_EQ(120u, static_cast<unsigned>(p.theme.Stops()[1].r));
+    ASSERT_NEAR(1.75f, p.palette.frequency, 1e-5f);
+    ASSERT_NEAR(0.35f, p.palette.phaseOffset, 1e-5f);
+    ASSERT_TRUE(p.palette.invert);
+    ASSERT_EQ(0xFF050A14u, p.palette.interiorColor);
+    ASSERT_TRUE(p.palette.lighting.enabled);
+    ASSERT_NEAR(225.0f, p.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_NEAR(32.0f, p.palette.lighting.elevationDeg, 1e-4f);
+    ASSERT_NEAR(1.6f, p.palette.lighting.strength, 1e-4f);
+    ASSERT_TRUE(p.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(3u, p.palette.theme.Stops().size());
+    ASSERT_EQ(120u, static_cast<unsigned>(p.palette.theme.Stops()[1].r));
 
     // Explicit CLI options override fields from --config.
     const auto overridden = ParseMovieCli({
@@ -326,9 +326,9 @@ TEST_CASE(MovieCli, LoadsConfigJsonFromSerializeViewStateWithOverrides)
         L"--duration", L"2"
     });
     ASSERT_TRUE(overridden.action == CliAction::ExportMovie);
-    ASSERT_TRUE(overridden.options.plan.theme.CurrentPreset() == PresetTheme::Viridis);
+    ASSERT_TRUE(overridden.options.plan.palette.theme.CurrentPreset() == PresetTheme::Viridis);
     ASSERT_TRUE(overridden.options.plan.autoScaleIterations);
-    ASSERT_FALSE(overridden.options.plan.lighting.enabled);
+    ASSERT_FALSE(overridden.options.plan.palette.lighting.enabled);
 
     // Explicit light parameter flags enable lighting automatically and propagate to --ascii too.
     const auto cliLit = ParseMovieCli({
@@ -338,10 +338,10 @@ TEST_CASE(MovieCli, LoadsConfigJsonFromSerializeViewStateWithOverrides)
         L"--light-strength", L"1.25"
     });
     ASSERT_TRUE(cliLit.action == CliAction::ConsoleAscii);
-    ASSERT_TRUE(cliLit.consoleOptions.lighting.enabled);
-    ASSERT_NEAR(45.0f, cliLit.consoleOptions.lighting.azimuthDeg, 1e-4f);
-    ASSERT_NEAR(60.0f, cliLit.consoleOptions.lighting.elevationDeg, 1e-4f);
-    ASSERT_NEAR(1.25f, cliLit.consoleOptions.lighting.strength, 1e-4f);
+    ASSERT_TRUE(cliLit.consoleOptions.palette.lighting.enabled);
+    ASSERT_NEAR(45.0f, cliLit.consoleOptions.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_NEAR(60.0f, cliLit.consoleOptions.palette.lighting.elevationDeg, 1e-4f);
+    ASSERT_NEAR(1.25f, cliLit.consoleOptions.palette.lighting.strength, 1e-4f);
 }
 
 TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
@@ -408,11 +408,11 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
     {
         const auto movieHist = ParseMovieCli({ L"--export-movie", L"h.mp4", L"--histogram" });
         ASSERT_TRUE(movieHist.action == CliAction::ExportMovie);
-        ASSERT_TRUE(movieHist.options.plan.histogramEqualize);
+        ASSERT_TRUE(movieHist.options.plan.palette.histogramEqualize);
 
         const auto asciiHist = ParseMovieCli({ L"--ascii", L"--once", L"--auto-contrast" });
         ASSERT_TRUE(asciiHist.action == CliAction::ConsoleAscii);
-        ASSERT_TRUE(asciiHist.consoleOptions.histogramEqualize);
+        ASSERT_TRUE(asciiHist.consoleOptions.palette.histogramEqualize);
 
         MandelbrotConfig cfg;
         ColorTheme theme(PresetTheme::Inferno);
@@ -425,11 +425,11 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
         }
         const auto fromJson = ParseMovieCli({ L"--export-movie", L"h.mp4", L"--config", histCfg.path.wstring() });
         ASSERT_TRUE(fromJson.action == CliAction::ExportMovie);
-        ASSERT_TRUE(fromJson.options.plan.histogramEqualize);
+        ASSERT_TRUE(fromJson.options.plan.palette.histogramEqualize);
 
         const auto overridden = ParseMovieCli({ L"--export-movie", L"h.mp4", L"--config", histCfg.path.wstring(), L"--no-histogram" });
         ASSERT_TRUE(overridden.action == CliAction::ExportMovie);
-        ASSERT_FALSE(overridden.options.plan.histogramEqualize);
+        ASSERT_FALSE(overridden.options.plan.palette.histogramEqualize);
 
         ASSERT_TRUE(MovieCliUsage().find(L"--histogram") != std::wstring::npos);
     }
@@ -642,8 +642,8 @@ TEST_CASE(MovieCli, EdgeCaseRegressionsHelpJuliaResetFloatBoundsAndJsonDepth)
     const auto juliaParsed = ParseMovieCli({ L"--export-movie", L"julia.mp4", L"--fractal", L"julia" });
     ASSERT_TRUE(juliaParsed.action == CliAction::ExportMovie);
     ASSERT_TRUE(juliaParsed.options.plan.start.juliaSet);
-    ASSERT_NEAR(0.0, juliaParsed.options.plan.start.centerX, 1e-12);
-    ASSERT_NEAR(0.0, juliaParsed.options.plan.start.centerY, 1e-12);
+    ASSERT_NEAR(0.0, juliaParsed.options.plan.start.CenterX(), 1e-12);
+    ASSERT_NEAR(0.0, juliaParsed.options.plan.start.CenterY(), 1e-12);
 
     // --frequency 1e-50 underflows to 0.0f and must be rejected during CLI parsing.
     const auto underflowFreq = ParseMovieCli({ L"--export-movie", L"out.mp4", L"--frequency", L"1e-50" });
@@ -744,10 +744,10 @@ TEST_CASE(MovieCli, JsonConfigRejectsOverflowAndRetainsSubDoubleUnderflow)
         hugeUnderflow.append(1'000'005u, '0');
         hugeUnderflow += "e-10000000}";
         MoviePlan plan;
-        plan.phase = 0.75f;
+        plan.palette.phaseOffset = 0.75f;
         bool loadedIters = false;
         ApplyViewStateJson(hugeUnderflow, plan, loadedIters);
-        ASSERT_NEAR(0.0f, plan.phase, 1e-6f);
+        ASSERT_NEAR(0.0f, plan.palette.phaseOffset, 1e-6f);
     }
 }
 

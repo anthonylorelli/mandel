@@ -26,14 +26,19 @@ namespace Mandelbrot::detail
         return NewtonBasin(value);
     }
 
-    inline bool SameBasin(float a, float b, FractalType type) noexcept
+    inline bool SameBasin(float a, float b, bool isNewton) noexcept
     {
         if ((a < 0.0f) != (b < 0.0f)) return false;
-        if (type == FractalType::Newton && a >= 0.0f)
+        if (isNewton && a >= 0.0f)
         {
             return NewtonBasinIndex(a) == NewtonBasinIndex(b);
         }
         return true;
+    }
+
+    inline bool SameBasin(float a, float b, FractalType type) noexcept
+    {
+        return SameBasin(a, b, GetFractalDescriptor(type).isNewtonBasin);
     }
 
     template <typename EvalPixelFn>
@@ -109,6 +114,7 @@ namespace Mandelbrot::detail
         // This guarantees zero OpenMP thread data races and 100% deterministic edge evaluation.
         const int numCellsY = numCoarseY - 1;
         const float smoothThreshold = edgeRefine ? (1.25f * static_cast<float>(stride)) : 24.0f;
+        const bool isNewton = GetFractalDescriptor(type).isNewtonBasin;
 
         #pragma omp parallel for schedule(dynamic, 1)
         for (int cyIdx = 0; cyIdx < numCellsY; ++cyIdx)
@@ -206,9 +212,8 @@ namespace Mandelbrot::detail
 
                 // Case 2: All 4 corners escaped in the same basin
                 if (v00 >= 0.0f && v10 >= 0.0f && v01 >= 0.0f && v11 >= 0.0f &&
-                    SameBasin(v00, v10, type) && SameBasin(v00, v01, type) && SameBasin(v00, v11, type))
+                    SameBasin(v00, v10, isNewton) && SameBasin(v00, v01, isNewton) && SameBasin(v00, v11, isNewton))
                 {
-                    const bool isNewton = (type == FractalType::Newton);
                     const int newtonBasin = isNewton ? NewtonBasin(v00) : 0;
                     const float s00 = isNewton ? DecodeNewtonSteps(v00) : v00;
                     const float s10 = isNewton ? DecodeNewtonSteps(v10) : v10;
@@ -260,7 +265,7 @@ namespace Mandelbrot::detail
                             const float top = s00 + tx * (s10 - s00);
                             const float bot = s01 + tx * (s11 - s01);
                             const float interpolated = top + ty * (bot - top);
-                            canInterpolate = vm >= 0.0f && SameBasin(v00, vm, type) &&
+                            canInterpolate = vm >= 0.0f && SameBasin(v00, vm, isNewton) &&
                                 std::abs(sm - interpolated) <= 0.25f;
                         }
                         if (canInterpolate)
@@ -287,7 +292,7 @@ namespace Mandelbrot::detail
                         // Smooth mode with stride >= 3 on a steep filament: sample the single cell midpoint
                         // to preserve filament ridges without evaluating all stride*stride pixels.
                         const float vm = sampleMidpoint();
-                        if (vm >= 0.0f && SameBasin(v00, vm, type))
+                        if (vm >= 0.0f && SameBasin(v00, vm, isNewton))
                         {
                             const float sm = isNewton ? DecodeNewtonSteps(vm) : vm;
                             const float invDx = 1.0f / static_cast<float>(x1 - x0);
@@ -401,6 +406,7 @@ namespace Mandelbrot::detail
 
         weights.resize(centers.size());
         std::vector<size_t> rowOffsets(static_cast<size_t>(height) + 1, 0);
+        const bool isNewton = GetFractalDescriptor(type).isNewtonBasin;
         #pragma omp parallel for schedule(static)
         for (int y = 0; y < height; ++y)
         {
@@ -427,7 +433,7 @@ namespace Mandelbrot::detail
                 }
                 float variation = 0.0f;
                 bool boundary = false;
-                const float a = (type == FractalType::Newton) ? DecodeNewtonSteps(center) : center;
+                const float a = isNewton ? DecodeNewtonSteps(center) : center;
                 for (int ny = y0; ny <= y1; ++ny)
                 {
                     const float* nRow = centers.data() + static_cast<size_t>(ny) * static_cast<size_t>(width);
@@ -436,9 +442,9 @@ namespace Mandelbrot::detail
                         if (nx == x && ny == y) continue;
                         const float neighbor = nRow[nx];
                         if (neighbor < 0.0f) { boundary = true; continue; }
-                        if (!SameBasin(center, neighbor, type) || (!smooth && center != neighbor))
+                        if (!SameBasin(center, neighbor, isNewton) || (!smooth && center != neighbor))
                             boundary = true;
-                        const float b = (type == FractalType::Newton) ? DecodeNewtonSteps(neighbor) : neighbor;
+                        const float b = isNewton ? DecodeNewtonSteps(neighbor) : neighbor;
                         variation = std::max(variation, std::abs(a - b) / (10.0f + std::min(a, b)));
                     }
                 }

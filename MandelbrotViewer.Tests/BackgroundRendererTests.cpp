@@ -380,11 +380,11 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
 
     auto colorReq = std::make_shared<RenderColorRequest>();
-    colorReq->theme.SetPreset(PresetTheme::Inferno);
-    colorReq->frequency = 1.25f;
-    colorReq->phaseOffset = 0.15f;
-    colorReq->invert = false;
-    colorReq->interiorColor = 0xFF000000;
+    colorReq->palette.theme.SetPreset(PresetTheme::Inferno);
+    colorReq->palette.frequency = 1.25f;
+    colorReq->palette.phaseOffset = 0.15f;
+    colorReq->palette.invert = false;
+    colorReq->palette.interiorColor = 0xFF000000;
     colorReq->fastLiveSubpixels = true;
     colorReq->paletteVersion = 42;
 
@@ -453,11 +453,10 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
 
     // Verify worker CPU pre-coloring matches direct ColorTheme::Recolor bit-for-bit
     std::vector<uint32_t> expectedPixels(cpuCount);
-    colorReq->theme.Recolor(
+    colorReq->palette.theme.Recolor(
         displayedIters, expectedPixels.data(), cpuCount,
-        colorReq->frequency, colorReq->phaseOffset, colorReq->invert, colorReq->interiorColor,
-        cpuFallbackCfg.fractalType, cpuFallbackCfg.width, &displayedSamples,
-        true, &colorReq->lighting, colorReq->histogramEqualize);
+        colorReq->palette,
+        RecolorContext{ cpuFallbackCfg.fractalType, cpuFallbackCfg.width, &displayedSamples, true });
     ASSERT_TRUE(expectedPixels == displayedPixels);
 
     // 3. IsGpuAvailable reflects the worker's GPU state and ActiveRenderElapsedMs tracks in-flight work

@@ -109,6 +109,7 @@
     <ClInclude Include="..\MandelbrotViewer\FractalConfig.h" />
     <ClInclude Include="..\MandelbrotViewer\FractalFormulas.h" />
     <ClInclude Include="..\MandelbrotViewer\ViewportNavigation.h" />
+    <ClInclude Include="..\MandelbrotViewer\ViewportTransform.h" />
     <ClInclude Include="..\MandelbrotViewer\RenderPass.h" />
     <ClInclude Include="..\MandelbrotViewer\AutoExplore.h" />
     <ClInclude Include="..\MandelbrotViewer\JuliaSolver.h" />
@@ -123,6 +124,7 @@
     <ClInclude Include="..\MandelbrotViewer\MandelbrotEngine.h" />
     <ClInclude Include="..\MandelbrotViewer\MandelbrotBla.h" />
     <ClInclude Include="..\MandelbrotViewer\ColorTheme.h" />
+    <ClInclude Include="..\MandelbrotViewer\PaletteSettings.h" />
     <ClInclude Include="..\MandelbrotViewer\ViewState.h" />
     <ClInclude Include="..\MandelbrotViewer\FrameTiming.h" />
     <ClInclude Include="..\MandelbrotViewer\BackgroundRenderer.h" />

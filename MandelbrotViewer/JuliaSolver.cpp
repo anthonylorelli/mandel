@@ -1,6 +1,7 @@
 #include "JuliaSolver.h"
 #include "FractalFormulas.h"
 #include "RenderPass.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,12 +21,12 @@ namespace Mandelbrot
         const auto start = std::chrono::steady_clock::now();
         if (subpixelSamples) subpixelSamples->clear();
         if (config.width <= 0 || config.height <= 0) return 0.0;
-        if (config.fractalType != FractalType::Mandelbrot && config.fractalType != FractalType::BurningShip)
+        if (!GetFractalDescriptor(config.fractalType).supportsJulia)
             throw std::invalid_argument("Julia view requires the Mandelbrot or Burning Ship formula.");
         const bool burningShip = (config.fractalType == FractalType::BurningShip);
         const double cx = config.juliaX.ToDouble(), cy = config.juliaY.ToDouble();
         if (!std::isfinite(cx) || !std::isfinite(cy)) throw std::invalid_argument("Invalid Julia parameter.");
-        const double zoom = std::clamp(config.zoom, 1e-12, MaxZoom);
+        const double zoom = ClampRenderZoom(config.zoom);
         int spanExp = 0;
         const double stepMant = std::frexp(3.0 / zoom, &spanExp) / static_cast<double>(config.width);
         const double step = std::ldexp(stepMant, spanExp);
@@ -39,11 +40,12 @@ namespace Mandelbrot
         const double bailout2 = std::max(baseBailout2, 4.0 * std::hypot(cx, cy));
         if (!std::isfinite(bailout2)) throw std::invalid_argument("Julia parameter is too large.");
         const bool deep = zoom >= DeepZoomThreshold;
-        const int limbs = std::clamp((static_cast<int>(std::ceil((2.0 * std::log2(zoom) + 96.0) / 32.0)) + 1) & ~1, 4, BigFloat::N);
+        const int limbs = std::clamp((static_cast<int>(std::ceil((2.0 * std::log2(std::max(1.0, zoom)) + 96.0) / 32.0)) + 1) & ~1, 4, BigFloat::N);
         auto canceled = [&] { return cancelToken && cancelToken->load(std::memory_order_relaxed); };
-        BigFloat centerX;
-        BigFloat centerY;
-        config.ResolveHpCenter(centerX, centerY);
+        const BigFloat& centerX = config.hpCenterX;
+        const BigFloat& centerY = config.hpCenterY;
+        const double centerXD = config.CenterX();
+        const double centerYD = config.CenterY();
         constexpr double invLn2 = 1.44269504088896340736;
         auto finish = [&](double zr, double zi, int iter, const detail::OrbitColorAccumulator& orbitColor) -> float
         {
@@ -197,7 +199,7 @@ namespace Mandelbrot
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
             if (!deep)
             {
-                double zr = config.centerX + ox, zi = config.centerY + oy;
+                double zr = centerXD + ox, zi = centerYD + oy;
                 double checkZr = zr, checkZi = zi;
                 int checkPeriod = 8, stepsSinceCheck = 0;
                 for (int iter = 0; iter < config.maxIterations; ++iter)

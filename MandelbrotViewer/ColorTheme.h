@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 #include "FractalCatalog.h"
@@ -94,6 +95,16 @@ namespace Mandelbrot
         Custom
     };
 
+    struct PresetThemeDescriptor
+    {
+        PresetTheme preset;
+        const wchar_t* displayName;
+        std::span<const char* const> cliAliases;
+        std::vector<GradientStop>(*stopsFn)();
+    };
+
+    const std::array<PresetThemeDescriptor, 9>& GetAllPresetThemeDescriptors() noexcept;
+    const PresetThemeDescriptor& GetPresetThemeDescriptor(PresetTheme theme) noexcept;
     std::vector<GradientStop> GetPresetStops(PresetTheme theme);
     std::wstring GetPresetName(PresetTheme theme);
     const std::vector<PresetTheme>& GetAllPresets();
@@ -127,6 +138,25 @@ namespace Mandelbrot
             const float frac = pos - static_cast<float>(idx);
             return cdf[idx] + (cdf[idx + 1] - cdf[idx]) * frac;
         }
+    };
+
+    struct RecolorStyle
+    {
+        float frequency{ 1.0f };
+        float phaseOffset{ 0.0f };
+        bool invert{ false };
+        uint32_t interiorColor{ 0xFF000000u };
+        DirectionalLightingParams lighting{};
+        bool histogramEqualize{ false };
+    };
+
+    struct RecolorContext
+    {
+        FractalType fractalType{ FractalType::Mandelbrot };
+        int width{ 0 };
+        const std::vector<SubpixelSamples>* subpixelSamples{ nullptr };
+        bool filterPalette{ true };
+        const HistogramCdf* precomputedHist{ nullptr };
     };
 
     class ColorTheme
@@ -165,17 +195,8 @@ namespace Mandelbrot
             const std::vector<float>& iterationBuffer,
             uint32_t* pDestPixels,
             size_t count,
-            float frequency,
-            float phaseOffset,
-            bool invert,
-            uint32_t interiorColor = 0xFF000000,
-            FractalType fractalType = FractalType::Mandelbrot,
-            int width = 0,
-            const std::vector<SubpixelSamples>* subpixelSamples = nullptr,
-            bool filterPalette = true,
-            const DirectionalLightingParams* lighting = nullptr,
-            bool histogramEqualize = false,
-            const HistogramCdf* precomputedHist = nullptr) const;
+            const RecolorStyle& style,
+            const RecolorContext& ctx = {}) const;
 
         // Maps raw iteration count to logarithmic palette phase (before phaseOffset and modulo)
         static float MapIterationToPhase(float iter, float frequency) noexcept;

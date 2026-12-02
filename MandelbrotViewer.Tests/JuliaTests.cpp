@@ -171,7 +171,7 @@ TEST_CASE(Julia, SelectionAndMarkerRetainDeepMandelbrotCoordinates)
     view.SetCenter(-0.75, 0.125);
     const auto [x, y] = ViewportPoint(view, 312.25, 187.75);
     ASSERT_FALSE(x == view.hpCenterX);
-    ASSERT_EQ(x.ToDouble(), view.centerX);
+    ASSERT_EQ(x.ToDouble(), view.CenterX());
     const auto point = ProjectPoint(view, x, y);
     ASSERT_NEAR(312.25, point.first, 1e-9);
     ASSERT_NEAR(187.75, point.second, 1e-9);

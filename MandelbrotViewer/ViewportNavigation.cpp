@@ -1,4 +1,5 @@
 #include "ViewportNavigation.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <cmath>
 
@@ -16,13 +17,12 @@ namespace Mandelbrot
             outCy = centerY;
             return;
         }
-        const double aspect = static_cast<double>(height) / static_cast<double>(width);
-        const double spanX = 3.0 / (zoom > 1e-12 ? zoom : 1e-12);
-        const double spanY = spanX * aspect;
-
-        outCx = centerX - (spanX * 0.5) + (px + 0.5) / static_cast<double>(width) * spanX;
-        // Invert Y so positive imaginary is upward
-        outCy = centerY + (spanY * 0.5) - (py + 0.5) / static_cast<double>(height) * spanY;
+        const auto vt = ViewportTransform::FromDimensions(width, height, centerX, centerY, zoom);
+        double dx = 0.0;
+        double dy = 0.0;
+        vt.PixelCenterToOffset(px, py, dx, dy);
+        outCx = centerX + dx;
+        outCy = centerY + dy;
     }
 
     void ComplexToScreen(
@@ -37,12 +37,8 @@ namespace Mandelbrot
             outPy = 0.0;
             return;
         }
-        const double aspect = static_cast<double>(height) / static_cast<double>(width);
-        const double spanX = 3.0 / (zoom > 1e-12 ? zoom : 1e-12);
-        const double spanY = spanX * aspect;
-
-        outPx = ((cx - (centerX - (spanX * 0.5))) / spanX) * static_cast<double>(width) - 0.5;
-        outPy = (((centerY + (spanY * 0.5)) - cy) / spanY) * static_cast<double>(height) - 0.5;
+        const auto vt = ViewportTransform::FromDimensions(width, height, centerX, centerY, zoom);
+        vt.OffsetToPixelCenter(cx - centerX, cy - centerY, outPx, outPy);
     }
 
     void ZoomViewport(
@@ -53,33 +49,25 @@ namespace Mandelbrot
     {
         if (config.width <= 0 || config.height <= 0 || factor <= 0.0) return;
 
-        // Ensure hpCenterX/Y are synced if caller only set double centerX/Y
-        config.ResolveHpCenter(config.hpCenterX, config.hpCenterY);
-
         const double oldZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
         const double newZoom = std::clamp(oldZoom * factor, MinZoom, MaxZoom);
         const double effectiveFactor = newZoom / oldZoom;
 
-        const double width = static_cast<double>(config.width);
-        const double height = static_cast<double>(config.height);
-        const double aspect = height / width;
-
-        const double oldSpanX = 3.0 / oldZoom;
-        const double oldSpanY = oldSpanX * aspect;
+        auto oldCfg = config;
+        oldCfg.zoom = oldZoom;
+        const auto vt = ViewportTransform::FromRenderConfig(oldCfg);
 
         // Offset of pivot relative to current center in complex plane (represented in double without adding centerX!)
-        const double relX = ((pivotPx + 0.5) / width - 0.5) * oldSpanX;
-        const double relY = (0.5 - (pivotPy + 0.5) / height) * oldSpanY;
+        double relX = 0.0;
+        double relY = 0.0;
+        vt.PixelCenterToOffset(pivotPx, pivotPy, relX, relY);
 
         // To keep the pivot fixed on screen: newCenter = oldCenter + rel * (1 - 1 / effectiveFactor)
         const double scaleDiff = 1.0 - (1.0 / effectiveFactor);
         const double shiftX = relX * scaleDiff;
         const double shiftY = relY * scaleDiff;
 
-        config.hpCenterX = config.hpCenterX + BigFloat(shiftX);
-        config.hpCenterY = config.hpCenterY + BigFloat(shiftY);
-        config.centerX = config.hpCenterX.ToDouble();
-        config.centerY = config.hpCenterY.ToDouble();
+        config.SetCenter(config.hpCenterX + BigFloat(shiftX), config.hpCenterY + BigFloat(shiftY));
         config.zoom = newZoom;
     }
 
@@ -92,21 +80,14 @@ namespace Mandelbrot
     {
         if (config.width <= 0 || config.height <= 0) return;
 
-        const double width = static_cast<double>(config.width);
-        const double height = static_cast<double>(config.height);
-        const double aspect = height / width;
-        const double zoom = std::clamp(config.zoom, MinZoom, MaxZoom);
+        auto clampedCfg = config;
+        clampedCfg.zoom = std::clamp(config.zoom, MinZoom, MaxZoom);
+        const auto vt = ViewportTransform::FromRenderConfig(clampedCfg);
 
-        const double spanX = 3.0 / zoom;
-        const double spanY = spanX * aspect;
+        const double shiftX = -deltaPx * vt.step;
+        const double shiftY = deltaPy * vt.step;
 
-        const double shiftX = -(deltaPx / width) * spanX;
-        const double shiftY = (deltaPy / height) * spanY;
-
-        config.hpCenterX = startX + BigFloat(shiftX);
-        config.hpCenterY = startY + BigFloat(shiftY);
-        config.centerX = config.hpCenterX.ToDouble();
-        config.centerY = config.hpCenterY.ToDouble();
+        config.SetCenter(startX + BigFloat(shiftX), startY + BigFloat(shiftY));
     }
 
     bool StepZoomAnimation(
@@ -138,19 +119,20 @@ namespace Mandelbrot
         }
         else
         {
-            const double width = static_cast<double>(std::max(1, config.width));
-            const double height = static_cast<double>(std::max(1, config.height));
-            const double aspect = height / width;
-            const double spanX = 3.0 / oldZoom;
-            const double spanY = spanX * aspect;
+            auto clampedCfg = config;
+            clampedCfg.width = std::max(1, config.width);
+            clampedCfg.height = std::max(1, config.height);
+            clampedCfg.zoom = oldZoom;
+            const auto vt = ViewportTransform::FromRenderConfig(clampedCfg);
 
             const double absDx = std::abs(dx.ToDouble());
             const double absDy = std::abs(dy.ToDouble());
-            const double pxDistX = (absDx / spanX) * width;
-            const double pxDistY = (absDy / spanY) * height;
+            const double ppu = vt.PixelsPerUnit();
+            const double pxDistX = absDx * ppu;
+            const double pxDistY = absDy * ppu;
 
             // If target is far outside the surrounding viewport or already within 0.25 pixels of center, lock directly
-            if (absDx > spanX * 2.0 || absDy > spanY * 2.0 || (pxDistX < 0.25 && pxDistY < 0.25))
+            if (absDx > vt.spanX * 2.0 || absDy > vt.spanY * 2.0 || (pxDistX < 0.25 && pxDistY < 0.25))
             {
                 config.SetCenter(targetX, targetY);
             }
@@ -176,7 +158,7 @@ namespace Mandelbrot
         const double clampedZoom = std::max(1.0, zoom);
         const double log10Zoom = std::log10(clampedZoom);
 
-        if (type == FractalType::Newton)
+        if (GetFractalDescriptor(type).isNewtonBasin)
         {
             // Newton's method converges quadratically once separated, needing a gentler iteration growth
             const int scaled = static_cast<int>(std::round(100.0 + 45.0 * log10Zoom + 2.5 * log10Zoom * log10Zoom));

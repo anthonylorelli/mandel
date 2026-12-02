@@ -1,4 +1,5 @@
 #include "GpuFractalSolverImpl.h"
+#include "ViewportTransform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -214,14 +215,12 @@ namespace Mandelbrot
         if (config.zoom < GpuPerturbationThreshold)
         {
             outMode = GpuShaderMode::Shallow;
-            const double effectiveZoom = config.juliaSet
-                ? std::clamp(config.zoom, MinZoom, MaxZoom)
-                : (config.zoom > 1e-12 ? config.zoom : 1e-12);
-            const double step = (3.0 / effectiveZoom) / static_cast<double>(width);
+            const auto vt = ViewportTransform::FromRenderConfig(config);
+            const double step = vt.step;
             const double halfW = static_cast<double>(width) * 0.5;
             const double halfH = static_cast<double>(height) * 0.5;
-            const double cx0 = config.juliaSet ? centerX.ToDouble() : config.centerX;
-            const double cy0 = config.juliaSet ? centerY.ToDouble() : config.centerY;
+            const double cx0 = centerX.ToDouble();
+            const double cy0 = centerY.ToDouble();
 
             if (config.juliaSet)
             {
@@ -285,8 +284,8 @@ namespace Mandelbrot
                 : PrepResult::Fallback;
         }
 
-        const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
-        const double step = (3.0 / clampedZoom) / static_cast<double>(width);
+        const auto vt = ViewportTransform::FromRenderConfig(config);
+        const double step = vt.step;
         const double maxCx = std::max(std::abs(-0.25 - outRefState.refPosX), std::abs(width - 0.75 - outRefState.refPosX)) * step;
         const double maxCy = std::max(std::abs(outRefState.refPosY + 0.25), std::abs(outRefState.refPosY - (height - 0.75))) * step;
         const double cMax = std::hypot(maxCx, maxCy);
@@ -490,7 +489,7 @@ namespace Mandelbrot
             cb.fractalType = static_cast<uint32_t>(config.fractalType);
             cb.smoothFlag = config.smooth ? 1u : 0u;
             cb.checkCardioid = (config.fractalType == FractalType::Mandelbrot && config.zoom < 1e6) ? 1u : 0u;
-            const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
+            const double clampedZoom = ClampRenderZoom(config.zoom);
             const double step = (config.width > 0) ? ((3.0 / clampedZoom) / static_cast<double>(config.width)) : 0.0;
             cb.needScaleCheck = (step < 1e-16 || config.zoom >= 1e13) ? 1u : 0u;
             cb.rowOffset = rowOffset;
@@ -932,18 +931,14 @@ namespace Mandelbrot
             return;
         }
 
-        BigFloat hpX;
-        BigFloat hpY;
-        config.ResolveHpCenter(hpX, hpY);
-
         DeepReferenceState refState{};
-        if (!referenceCache.Ensure(config, hpX, hpY, ExecutionMode::Gpu, refState, cancelToken))
+        if (!referenceCache.Ensure(config, config.hpCenterX, config.hpCenterY, ExecutionMode::Gpu, refState, cancelToken))
         {
             return;
         }
 
-        const double clampedZoom = std::clamp(config.zoom, MinZoom, MaxZoom);
-        const double step = (3.0 / clampedZoom) / static_cast<double>(config.width);
+        const auto vt = ViewportTransform::FromRenderConfig(config);
+        const double step = vt.step;
         const double maxCx = std::max(std::abs(-0.25 - refState.refPosX), std::abs(config.width - 0.75 - refState.refPosX)) * step;
         const double maxCy = std::max(std::abs(refState.refPosY + 0.25), std::abs(refState.refPosY - (config.height - 0.75))) * step;
         const double cMax = std::hypot(maxCx, maxCy);

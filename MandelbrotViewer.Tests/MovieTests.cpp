@@ -165,12 +165,12 @@ TEST_CASE(Movie, CameraRetainsTinyDisplacementsAtExtremeZoomInBothDirections)
     auto p = SmallMovie(); p.endZoom = 1e200; p.targetX = BigFloat(-0.75); p.targetY = BigFloat(0.1);
     const auto penultimate = p.CameraAt(p.FrameCount() - 2);
     ASSERT_FALSE((penultimate.hpCenterY - p.targetY).IsZero());
-    ASSERT_EQ(p.targetY.ToDouble(), penultimate.centerY);
+    ASSERT_EQ(p.targetY.ToDouble(), penultimate.CenterY());
     p.start.SetCenter(p.targetX, p.targetY); p.start.zoom = 1e200; p.endZoom = 1;
     p.targetY = BigFloat(0.2);
     const auto second = p.CameraAt(1);
     ASSERT_FALSE((second.hpCenterY - p.start.hpCenterY).IsZero());
-    ASSERT_EQ(p.start.centerY, second.centerY);
+    ASSERT_EQ(p.start.CenterY(), second.CenterY());
 }
 
 TEST_CASE(Movie, ResolutionChoicesIncludeEightKAndValidateLimits)
@@ -299,7 +299,7 @@ TEST_CASE(Movie, AutomaticZoomRetainsDeepCoordinatesAndAvoidsDistantFallbackJump
     p.start.SetCenter(0.0, 1.0); p.start.zoom = 1e25; p.endZoom = 1e28;
     std::atomic<bool> cancel{}; ASSERT_TRUE(p.PrepareAutoTargets(cancel));
     const auto next = p.CameraAt(5.25);
-    ASSERT_EQ(p.start.centerY, next.centerY);
+    ASSERT_EQ(p.start.CenterY(), next.CenterY());
     ASSERT_FALSE((next.hpCenterY - p.start.hpCenterY).IsZero());
     ASSERT_LT(std::abs((next.hpCenterY - p.start.hpCenterY).ToDouble()), 3.0 / p.start.zoom);
 
@@ -327,7 +327,7 @@ TEST_CASE(Movie, SupersamplingRetainsDeepSubpixelBoundaries)
     std::atomic<bool> cancel{}; const auto pixels = RenderMovieFrame(p, 0, cancel, {}, 2);
     for (int y = 0; y < p.height; ++y)
         for (int x = 0; x < p.width; ++x)
-            ASSERT_EQ(x < p.width / 2, pixels[y * p.width + x] == p.interior);
+            ASSERT_EQ(x < p.width / 2, pixels[y * p.width + x] == p.palette.interiorColor);
 }
 
 TEST_CASE(Movie, Mp4SampleTablesPreserveFramesAndTiming)
@@ -539,10 +539,10 @@ TEST_CASE(Movie, FullEightKRenderAndPreviewPreserveUniformRegions)
     const auto pixels = RenderMovieFrame(p, 0, cancel, [&](float progress)
     { ASSERT_GE(progress, completed); completed = progress; });
     ASSERT_EQ(static_cast<size_t>(7680) * 4320, pixels.size()); ASSERT_EQ(1.0f, completed);
-    ASSERT_TRUE(std::all_of(pixels.begin(), pixels.end(), [&](auto color) { return color == p.interior; }));
+    ASSERT_TRUE(std::all_of(pixels.begin(), pixels.end(), [&](auto color) { return color == p.palette.interiorColor; }));
     const auto preview = MakeMoviePreview(pixels, p.width, p.height, 1);
     ASSERT_EQ(960, preview.width); ASSERT_EQ(540, preview.height);
-    ASSERT_TRUE(std::all_of(preview.pixels.begin(), preview.pixels.end(), [&](auto color) { return color == p.interior; }));
+    ASSERT_TRUE(std::all_of(preview.pixels.begin(), preview.pixels.end(), [&](auto color) { return color == p.palette.interiorColor; }));
 }
 
 TEST_CASE(Movie, BackgroundExportReportsFootageAndPublishesTheLastPreview)
@@ -899,7 +899,7 @@ TEST_CASE(Movie, PaletteFlowAdvancesPhaseDisablesZoomPyramidAndRendersPerFrame)
     p.start.SetCenter(-0.75, 0.12);
     p.targetX = p.start.hpCenterX; p.targetY = p.start.hpCenterY;
     p.start.zoom = 1.0; p.endZoom = 16.0;
-    p.phase = 0.25f;
+    p.palette.phaseOffset = 0.25f;
     p.cycleSpeed = 0.0f;
     p.Validate();
     ASSERT_NEAR(0.25f, p.PhaseAt(0.0), 1e-6f);
@@ -924,7 +924,7 @@ TEST_CASE(Movie, PaletteFlowAdvancesPhaseDisablesZoomPyramidAndRendersPerFrame)
         MoviePlan longMovie = p;
         longMovie.fps = 60;
         longMovie.seconds = 3600;
-        longMovie.phase = 0.0f;
+        longMovie.palette.phaseOffset = 0.0f;
         longMovie.cycleSpeed = 5.0f;
         longMovie.Validate();
         // Frame 215999 is 1/60s before 3600s => 18000 - 5/60 cycles => 11/12 = 0.9166667
@@ -952,12 +952,12 @@ TEST_CASE(Movie, PaletteFlowAdvancesPhaseDisablesZoomPyramidAndRendersPerFrame)
     flowing.start.SetCenter(-0.75, 0.12);
     flowing.targetX = flowing.start.hpCenterX; flowing.targetY = flowing.start.hpCenterY;
     flowing.start.zoom = 2.0; flowing.endZoom = 2.0; // static camera isolates phase change
-    flowing.phase = 0.1f;
+    flowing.palette.phaseOffset = 0.1f;
     flowing.cycleSpeed = 0.5f;
     flowing.useGpu = false;
 
     MoviePlan staticAtFrame12 = flowing;
-    staticAtFrame12.phase = flowing.PhaseAt(12.0);
+    staticAtFrame12.palette.phaseOffset = flowing.PhaseAt(12.0);
     staticAtFrame12.cycleSpeed = 0.0f;
 
     std::atomic<bool> cancel{};

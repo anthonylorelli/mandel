@@ -161,11 +161,11 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     ASSERT_FALSE(o.autoScaleIterations);
     ASSERT_FALSE(o.start.smooth);
     ASSERT_FALSE(o.useGpu);
-    ASSERT_TRUE(o.theme.CurrentPreset() == PresetTheme::Inferno);
-    ASSERT_NEAR(1.5f, o.frequency, 1e-6f);
-    ASSERT_NEAR(0.2f, o.phase, 1e-6f);
-    ASSERT_TRUE(o.invert);
-    ASSERT_EQ(0xFF102030u, o.interior);
+    ASSERT_TRUE(o.palette.theme.CurrentPreset() == PresetTheme::Inferno);
+    ASSERT_NEAR(1.5f, o.palette.frequency, 1e-6f);
+    ASSERT_NEAR(0.2f, o.palette.phaseOffset, 1e-6f);
+    ASSERT_TRUE(o.palette.invert);
+    ASSERT_EQ(0xFF102030u, o.palette.interiorColor);
     ASSERT_FALSE(o.showHud);
 
     // Implied auto-zoom when --auto-target or --end-zoom is specified without --no-auto-zoom.
@@ -213,11 +213,11 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     });
     ASSERT_TRUE(fromJson.action == CliAction::ConsoleAscii);
     ASSERT_TRUE(fromJson.consoleOptions.start.fractalType == FractalType::Tricorn);
-    ASSERT_NEAR(-0.25, fromJson.consoleOptions.start.centerX, 1e-12);
-    ASSERT_NEAR(0.5, fromJson.consoleOptions.start.centerY, 1e-12);
+    ASSERT_NEAR(-0.25, fromJson.consoleOptions.start.CenterX(), 1e-12);
+    ASSERT_NEAR(0.5, fromJson.consoleOptions.start.CenterY(), 1e-12);
     ASSERT_NEAR(12.0, fromJson.consoleOptions.start.zoom, 1e-12);
     ASSERT_EQ(900, fromJson.consoleOptions.start.maxIterations);
-    ASSERT_TRUE(fromJson.consoleOptions.theme.CurrentPreset() == PresetTheme::Cyberpunk);
+    ASSERT_TRUE(fromJson.consoleOptions.palette.theme.CurrentPreset() == PresetTheme::Cyberpunk);
     ASSERT_EQ(80, fromJson.consoleOptions.cols);
     ASSERT_EQ(24, fromJson.consoleOptions.rows);
     ASSERT_TRUE(fromJson.consoleOptions.once);
@@ -299,9 +299,10 @@ TEST_CASE(ConsoleAscii, RenderAsciiFrameDistinguishesInteriorExteriorAspectAndCo
     std::vector<float> iters;
     engine.Compute(cfg, iters);
 
-    ColorTheme theme(PresetTheme::ElectricBlue);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::ElectricBlue);
     std::vector<uint32_t> pixels(iters.size());
-    theme.Recolor(iters, pixels.data(), pixels.size(), 1.0f, 0.0f, false, 0xFF000000u, cfg.fractalType, cfg.width);
+    pal.theme.Recolor(iters, pixels.data(), pixels.size(), pal, RecolorContext{ cfg.fractalType, cfg.width });
 
     const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
     const std::string mono = RenderAsciiFrame(iters, pixels, cols, pxH, cols, rows, ramp, AsciiColorMode::None);
@@ -437,16 +438,22 @@ TEST_CASE(ConsoleAscii, InteractiveKeyActionsNavigateAndToggleLiveState)
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::SpeedDown));
     ASSERT_NEAR(initialSpeed, session.ZoomSpeed(), 1e-12);
 
-    // Step zoom & pan.
+    // Step zoom & pan (M7: center zoom must have zero half-pixel drift).
     const double beforeZoom = session.Config().zoom;
+    const double zoomCenterX = session.Config().CenterX();
+    const double zoomCenterY = session.Config().CenterY();
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomInStep));
     ASSERT_NEAR(beforeZoom * 2.0, session.Config().zoom, 1e-9);
+    ASSERT_NEAR(zoomCenterX, session.Config().CenterX(), 1e-15);
+    ASSERT_NEAR(zoomCenterY, session.Config().CenterY(), 1e-15);
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomOutStep));
     ASSERT_NEAR(beforeZoom, session.Config().zoom, 1e-9);
+    ASSERT_NEAR(zoomCenterX, session.Config().CenterX(), 1e-15);
+    ASSERT_NEAR(zoomCenterY, session.Config().CenterY(), 1e-15);
 
-    const double beforeX = session.Config().centerX;
+    const double beforeX = session.Config().CenterX();
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::PanRight));
-    ASSERT_GT(session.Config().centerX, beforeX);
+    ASSERT_GT(session.Config().CenterX(), beforeX);
 
     // Cycle fractal, theme, color mode, charset, HUD, reset, quit.
     const FractalType initialFractal = session.Config().fractalType;
@@ -467,7 +474,7 @@ TEST_CASE(ConsoleAscii, InteractiveKeyActionsNavigateAndToggleLiveState)
 
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ResetView));
     ASSERT_TRUE(session.Config().fractalType == FractalType::Mandelbrot);
-    ASSERT_NEAR(-0.75, session.Config().centerX, 1e-12);
+    ASSERT_NEAR(-0.75, session.Config().CenterX(), 1e-12);
     ASSERT_NEAR(2.0, session.Config().zoom, 1e-12);
 
     ASSERT_FALSE(session.ApplyKeyAction(ConsoleKeyAction::Quit));
@@ -680,7 +687,6 @@ TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
 
     // Compare against naive un-supersampled, un-stabilized rendering along the exact same camera trajectory.
     MandelbrotEngine rawEngine(ExecutionMode::Automatic);
-    ColorTheme rawTheme(opts.theme.CurrentPreset());
     const int rawPxH = ComputeAsciiPixelHeight(rows, opts.charAspect);
 
     std::vector<std::string> stableFrames;
@@ -698,8 +704,8 @@ TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
         std::vector<float> rawIters;
         rawEngine.Compute(rawCfg, rawIters, nullptr, nullptr);
         std::vector<uint32_t> rawPixels(rawIters.size());
-        rawTheme.Recolor(rawIters, rawPixels.data(), rawPixels.size(),
-            opts.frequency, opts.phase, opts.invert, opts.interior, rawCfg.fractalType, rawCfg.width, nullptr, true);
+        opts.palette.theme.Recolor(rawIters, rawPixels.data(), rawPixels.size(),
+            opts.palette, RecolorContext{ rawCfg.fractalType, rawCfg.width, nullptr, true });
         rawFrames.push_back(RenderAsciiFrame(rawIters, rawPixels, cols, rawPxH, cols, rows, ramp, AsciiColorMode::None));
 
         // Render stabilized session frame.

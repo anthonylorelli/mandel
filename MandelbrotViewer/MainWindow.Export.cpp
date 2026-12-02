@@ -97,13 +97,13 @@ namespace winrt::MandelbrotViewer::implementation
 
             Mandelbrot::ImagePlan plan;
             plan.view = view;
-            plan.theme = m_theme;
-            plan.frequency = m_frequency;
-            plan.phase = m_phaseOffset;
-            plan.invert = m_invertColors;
-            plan.interior = m_interiorColor;
-            plan.lighting = m_lighting;
-            plan.histogramEqualize = m_histogramEqualize;
+            plan.palette.theme = m_theme;
+            plan.palette.frequency = m_frequency;
+            plan.palette.phaseOffset = m_phaseOffset;
+            plan.palette.invert = m_invertColors;
+            plan.palette.interiorColor = m_interiorColor;
+            plan.palette.lighting = m_lighting;
+            plan.palette.histogramEqualize = m_histogramEqualize;
             plan.useGpu = true;
             if (m_autoScaleIterations)
             {
@@ -331,8 +331,9 @@ namespace winrt::MandelbrotViewer::implementation
                 check_hresult(picker->SetFileTypes(1, &filter));
                 check_hresult(picker->SetDefaultExtension(L"png"));
 
+                const auto& desc = Mandelbrot::GetFractalDescriptor(frame.fractalType);
                 const std::wstring baseName = julia
-                    ? (frame.fractalType == Mandelbrot::FractalType::BurningShip ? L"Burning_Ship_Julia" : L"Julia_Set")
+                    ? SanitizeFileBaseName(desc.juliaDisplayName ? std::wstring(desc.juliaDisplayName) : std::wstring(L"Julia Set"))
                     : SanitizeFileBaseName(Mandelbrot::GetFractalTypeName(frame.fractalType));
                 const std::wstring suggestedName = baseName + L"_" + fileSuffix + L".png";
                 check_hresult(picker->SetFileName(suggestedName.c_str()));

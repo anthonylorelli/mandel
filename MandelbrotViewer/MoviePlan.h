@@ -1,6 +1,6 @@
 #pragma once
 #include "MandelbrotEngine.h"
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
 #include "MovieWriter.h"
 #include <array>
 #include <atomic>
@@ -32,17 +32,14 @@ namespace Mandelbrot
         double endZoom{1000.0};
         int width{1920}, height{1080}, fps{30}, seconds{30};
         MovieCodec codec{MovieCodec::H264};
-        ColorTheme theme;
-        float frequency{1.0f}, phase{}, cycleSpeed{0.0f};
-        bool invert{}, motionSmoothing{true};
+        PaletteSettings palette{};
+        float cycleSpeed{0.0f};
+        bool motionSmoothing{true};
         bool autoRetarget{};
         bool useGpu{true};
         bool autoScaleIterations{};
         int baseIterations{500};
         uint64_t targetSeed{1};
-        uint32_t interior{0xFF000000};
-        DirectionalLightingParams lighting{};
-        bool histogramEqualize{false};
 
         static double EndZoomForSpeed(double startZoom, bool zoomIn, double speed, int seconds)
         {
@@ -83,8 +80,8 @@ namespace Mandelbrot
         }
         float PhaseAt(double frameIndex) const noexcept
         {
-            if (cycleSpeed == 0.0f || fps <= 0) return phase;
-            const double shifted = static_cast<double>(phase) +
+            if (cycleSpeed == 0.0f || fps <= 0) return palette.phaseOffset;
+            const double shifted = static_cast<double>(palette.phaseOffset) +
                 (frameIndex / static_cast<double>(fps)) * static_cast<double>(cycleSpeed);
             const double wrapped = shifted - std::floor(shifted);
             const float result = static_cast<float>(wrapped);
@@ -100,14 +97,10 @@ namespace Mandelbrot
                 (autoScaleIterations && baseIterations < 1) ||
                 !std::isfinite(targetX.ToDouble()) || !std::isfinite(targetY.ToDouble()) ||
                 !std::isfinite(start.hpCenterX.ToDouble()) || !std::isfinite(start.hpCenterY.ToDouble()) ||
-                !std::isfinite(frequency) || !(frequency > 0.0f) || !std::isfinite(phase) ||
+                !palette.HasValidFrequencyAndPhase() ||
                 !std::isfinite(cycleSpeed) || cycleSpeed < MinMovieCycleSpeed || cycleSpeed > MaxMovieCycleSpeed)
                 throw std::invalid_argument("Invalid movie resolution, frame rate, duration, or zoom.");
-            if (!std::isfinite(lighting.azimuthDeg) || !std::isfinite(lighting.elevationDeg) || !std::isfinite(lighting.strength) ||
-                lighting.elevationDeg < DirectionalLightingParams::MinElevationDeg ||
-                lighting.elevationDeg > DirectionalLightingParams::MaxElevationDeg ||
-                lighting.strength < DirectionalLightingParams::MinStrength ||
-                lighting.strength > DirectionalLightingParams::MaxStrength)
+            if (!palette.HasValidLighting())
                 throw std::invalid_argument("Invalid 3D directional lighting parameters.");
             if (autoRetarget && (endZoom <= start.zoom || start.juliaSet))
                 throw std::invalid_argument("Auto-Pick Target requires zooming in on a fractal's main view.");

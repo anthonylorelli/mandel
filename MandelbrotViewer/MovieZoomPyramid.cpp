@@ -1,4 +1,5 @@
 #include "MovieZoomPyramid.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <cmath>
 
@@ -51,10 +52,8 @@ namespace Mandelbrot
             kf.renderStride = 1;
             kf.edgeRefine = false;
             // Set zoom so pixel spacing at anchorCam satisfies step_anchor / step_kf == scale.
-            kf.zoom = std::clamp(
-                anchorCam.zoom * (static_cast<double>(plan.width) * scale / static_cast<double>(kfWidth)),
-                MinZoom,
-                MaxZoom);
+            kf.zoom = ClampRenderZoom(
+                anchorCam.zoom * (static_cast<double>(plan.width) * scale / static_cast<double>(kfWidth)));
             kf.SetCenter(anchorCam.hpCenterX, anchorCam.hpCenterY);
             return kf;
         }
@@ -204,7 +203,7 @@ namespace Mandelbrot
                               static_cast<uint64_t>(plan.width) *
                               static_cast<uint64_t>(plan.height);
 
-        if (totalFrames < 8 || plan.width < 8 || plan.height < 8 || plan.cycleSpeed != 0.0f || plan.histogramEqualize)
+        if (totalFrames < 8 || plan.width < 8 || plan.height < 8 || plan.cycleSpeed != 0.0f || plan.palette.histogramEqualize)
         {
             return result;
         }

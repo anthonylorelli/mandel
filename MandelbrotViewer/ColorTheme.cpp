@@ -1,7 +1,8 @@
 #include "ColorTheme.h"
-#include "FractalConfig.h"
+#include "PaletteSettings.h"
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <numbers>
 
 namespace Mandelbrot
@@ -15,53 +16,19 @@ namespace Mandelbrot
 
         float HeightFromIter(float value, bool isNewton) noexcept
         {
-            if (value < 0.0f) return -1.0f;
+            if (!std::isfinite(value) || value < 0.0f) return -1.0f;
             float iter = value;
             if (isNewton)
             {
                 iter = DecodeNewtonSteps(value);
             }
-            return 1.6f * std::log(1.0f + iter * 0.1f);
+            if (!std::isfinite(iter) || iter < 0.0f) return -1.0f;
+            const float h = kPhaseLogScale * std::log(1.0f + iter * kPhaseInvKnee);
+            return std::isfinite(h) ? h : -1.0f;
         }
-    }
 
-    const std::vector<PresetTheme>& GetAllPresets()
-    {
-        static const std::vector<PresetTheme> presets = {
-            PresetTheme::ElectricBlue,
-            PresetTheme::Inferno,
-            PresetTheme::Psychedelic,
-            PresetTheme::Cyberpunk,
-            PresetTheme::Viridis,
-            PresetTheme::TwilightOcean,
-            PresetTheme::SunsetGlow,
-            PresetTheme::Monochrome
-        };
-        return presets;
-    }
-
-    std::wstring GetPresetName(PresetTheme theme)
-    {
-        switch (theme)
+        std::vector<GradientStop> ElectricBlueStops()
         {
-        case PresetTheme::ElectricBlue:  return L"Electric Blue";
-        case PresetTheme::Inferno:       return L"Inferno Fire";
-        case PresetTheme::Psychedelic:   return L"Psychedelic Rainbow";
-        case PresetTheme::Cyberpunk:     return L"Cyberpunk Neon";
-        case PresetTheme::Viridis:       return L"Viridis";
-        case PresetTheme::TwilightOcean: return L"Twilight Ocean";
-        case PresetTheme::SunsetGlow:    return L"Sunset Glow";
-        case PresetTheme::Monochrome:    return L"Monochrome";
-        case PresetTheme::Custom:        return L"Custom Palette";
-        default:                         return L"Unknown";
-        }
-    }
-
-    std::vector<GradientStop> GetPresetStops(PresetTheme theme)
-    {
-        switch (theme)
-        {
-        case PresetTheme::ElectricBlue:
             return {
                 { 0.00f,   0,   7, 100 },
                 { 0.16f,  32, 107, 203 },
@@ -70,7 +37,10 @@ namespace Mandelbrot
                 { 0.85f,   0,   2,   0 },
                 { 1.00f,   0,   7, 100 }
             };
-        case PresetTheme::Inferno:
+        }
+
+        std::vector<GradientStop> InfernoStops()
+        {
             return {
                 { 0.00f,   0,   0,   4 },
                 { 0.20f,  87,  16, 110 },
@@ -79,7 +49,10 @@ namespace Mandelbrot
                 { 0.85f, 254, 211,  60 },
                 { 1.00f, 252, 255, 164 }
             };
-        case PresetTheme::Psychedelic:
+        }
+
+        std::vector<GradientStop> PsychedelicStops()
+        {
             return {
                 { 0.00f, 255,   0,   0 },
                 { 0.17f, 255, 255,   0 },
@@ -89,7 +62,10 @@ namespace Mandelbrot
                 { 0.83f, 255,   0, 255 },
                 { 1.00f, 255,   0,   0 }
             };
-        case PresetTheme::Cyberpunk:
+        }
+
+        std::vector<GradientStop> CyberpunkStops()
+        {
             return {
                 { 0.00f,  13,   2,  33 },
                 { 0.25f, 114,   9, 183 },
@@ -98,7 +74,10 @@ namespace Mandelbrot
                 { 0.90f, 254, 228,  64 },
                 { 1.00f,  13,   2,  33 }
             };
-        case PresetTheme::Viridis:
+        }
+
+        std::vector<GradientStop> ViridisStops()
+        {
             return {
                 { 0.00f,  68,   1,  84 },
                 { 0.25f,  59,  82, 139 },
@@ -106,7 +85,10 @@ namespace Mandelbrot
                 { 0.75f,  94, 201,  98 },
                 { 1.00f, 253, 231,  37 }
             };
-        case PresetTheme::TwilightOcean:
+        }
+
+        std::vector<GradientStop> TwilightOceanStops()
+        {
             return {
                 { 0.00f,   2,  12,  27 },
                 { 0.25f,  10,  58,  86 },
@@ -114,7 +96,10 @@ namespace Mandelbrot
                 { 0.75f, 117, 230, 218 },
                 { 1.00f, 212, 241, 244 }
             };
-        case PresetTheme::SunsetGlow:
+        }
+
+        std::vector<GradientStop> SunsetGlowStops()
+        {
             return {
                 { 0.00f,  36,   0,  70 },
                 { 0.30f, 123,  44, 191 },
@@ -122,20 +107,94 @@ namespace Mandelbrot
                 { 0.85f, 255, 202,  40 },
                 { 1.00f, 255, 248, 225 }
             };
-        case PresetTheme::Monochrome:
+        }
+
+        std::vector<GradientStop> MonochromeStops()
+        {
             return {
                 { 0.00f,   0,   0,   0 },
                 { 0.50f, 240, 240, 240 },
                 { 1.00f,   0,   0,   0 }
             };
-        case PresetTheme::Custom:
-        default:
+        }
+
+        std::vector<GradientStop> CustomDefaultStops()
+        {
             return {
                 { 0.00f,   0,   7, 100 },
                 { 0.50f, 237, 255, 255 },
                 { 1.00f,   0,   7, 100 }
             };
         }
+
+        constexpr const char* const kElectricBlueAliases[] = { "electricblue", "blue" };
+        constexpr const char* const kInfernoAliases[] = { "inferno", "infernofire", "fire" };
+        constexpr const char* const kPsychedelicAliases[] = { "psychedelic", "psychedelicrainbow", "rainbow" };
+        constexpr const char* const kCyberpunkAliases[] = { "cyberpunk", "cyberpunkneon", "neon" };
+        constexpr const char* const kViridisAliases[] = { "viridis" };
+        constexpr const char* const kTwilightOceanAliases[] = { "twilightocean", "twilight", "ocean" };
+        constexpr const char* const kSunsetGlowAliases[] = { "sunsetglow", "sunset" };
+        constexpr const char* const kMonochromeAliases[] = { "monochrome", "mono", "grayscale", "greyscale" };
+        constexpr const char* const kCustomAliases[] = { "custom", "custompalette" };
+    }
+
+    const std::array<PresetThemeDescriptor, 9>& GetAllPresetThemeDescriptors() noexcept
+    {
+        static const std::array<PresetThemeDescriptor, 9> descriptors{{
+            { PresetTheme::ElectricBlue,  L"Electric Blue",       kElectricBlueAliases,  &ElectricBlueStops  },
+            { PresetTheme::Inferno,       L"Inferno Fire",        kInfernoAliases,       &InfernoStops       },
+            { PresetTheme::Psychedelic,   L"Psychedelic Rainbow", kPsychedelicAliases,   &PsychedelicStops   },
+            { PresetTheme::Cyberpunk,     L"Cyberpunk Neon",      kCyberpunkAliases,     &CyberpunkStops     },
+            { PresetTheme::Viridis,       L"Viridis",             kViridisAliases,       &ViridisStops       },
+            { PresetTheme::TwilightOcean, L"Twilight Ocean",      kTwilightOceanAliases, &TwilightOceanStops },
+            { PresetTheme::SunsetGlow,    L"Sunset Glow",         kSunsetGlowAliases,    &SunsetGlowStops    },
+            { PresetTheme::Monochrome,    L"Monochrome",          kMonochromeAliases,    &MonochromeStops    },
+            { PresetTheme::Custom,        L"Custom Palette",      kCustomAliases,        &CustomDefaultStops }
+        }};
+        return descriptors;
+    }
+
+    const PresetThemeDescriptor& GetPresetThemeDescriptor(PresetTheme theme) noexcept
+    {
+        const auto& descriptors = GetAllPresetThemeDescriptors();
+        for (const auto& desc : descriptors)
+        {
+            if (desc.preset == theme) return desc;
+        }
+        return descriptors.back(); // Custom fallback
+    }
+
+    const std::vector<PresetTheme>& GetAllPresets()
+    {
+        static const std::vector<PresetTheme> presets = []()
+        {
+            std::vector<PresetTheme> result;
+            const auto& descriptors = GetAllPresetThemeDescriptors();
+            result.reserve(descriptors.size());
+            for (const auto& desc : descriptors)
+            {
+                if (desc.preset != PresetTheme::Custom)
+                {
+                    result.push_back(desc.preset);
+                }
+            }
+            return result;
+        }();
+        return presets;
+    }
+
+    std::wstring GetPresetName(PresetTheme theme)
+    {
+        for (const auto& desc : GetAllPresetThemeDescriptors())
+        {
+            if (desc.preset == theme) return desc.displayName;
+        }
+        return L"Unknown";
+    }
+
+    std::vector<GradientStop> GetPresetStops(PresetTheme theme)
+    {
+        return GetPresetThemeDescriptor(theme).stopsFn();
     }
 
     ColorTheme::ColorTheme()
@@ -291,13 +350,12 @@ namespace Mandelbrot
 
     float ColorTheme::MapIterationToPhase(float iter, float frequency) noexcept
     {
-        if (iter <= 0.0f) return 0.0f;
+        if (!std::isfinite(iter) || iter <= 0.0f || !std::isfinite(frequency)) return 0.0f;
         // Logarithmic iteration compression: equal multiplicative steps in iteration count
         // produce equal palette phase intervals across all iteration depths (10 to 50,000+),
         // preventing high-iteration areas from bunching up into dense visual noise.
-        constexpr float kLogScale = 1.6f;
-        constexpr float kInvKnee = 0.1f; // Soft knee at iter = 10
-        return kLogScale * std::log(1.0f + iter * kInvKnee) * frequency;
+        const float phase = kPhaseLogScale * std::log(1.0f + iter * kPhaseInvKnee) * frequency;
+        return std::isfinite(phase) ? phase : 0.0f;
     }
 
     HistogramCdf ColorTheme::BuildHistogramCdf(
@@ -310,13 +368,14 @@ namespace Mandelbrot
         if (n < 16) return result;
 
         const float* data = iterationBuffer.data();
-        const bool isNewton = (fractalType == FractalType::Newton);
+        const bool isNewton = GetFractalDescriptor(fractalType).isNewtonBasin;
 
         auto extractRaw = [isNewton](float value) noexcept -> float
         {
             if (isNewton)
             {
                 const float iter = DecodeNewtonSteps(value);
+                if (!std::isfinite(iter) || iter < 0.0f) return -1.0f;
                 return 12.0f * std::log(1.0f + iter * (1.0f / 12.0f));
             }
             return MapIterationToPhase(value, 1.0f);
@@ -331,7 +390,7 @@ namespace Mandelbrot
             const float v = data[i];
             if (v < 0.0f || !std::isfinite(v)) continue;
             const float raw = extractRaw(v);
-            if (!std::isfinite(raw)) continue;
+            if (!std::isfinite(raw) || raw < 0.0f) continue;
             if (raw < minVal) minVal = raw;
             if (raw > maxVal) maxVal = raw;
             ++escapedCount;
@@ -350,7 +409,7 @@ namespace Mandelbrot
             const float v = data[i];
             if (v < 0.0f || !std::isfinite(v)) continue;
             const float raw = extractRaw(v);
-            if (!std::isfinite(raw)) continue;
+            if (!std::isfinite(raw) || raw < 0.0f) continue;
             const float norm = std::clamp((raw - minVal) * invSpan, 0.0f, 1.0f);
             const size_t bin = std::min<size_t>(
                 HistogramCdf::kBins - 1,
@@ -398,26 +457,32 @@ namespace Mandelbrot
     uint32_t ColorTheme::ColorIteration(float value, float frequency, float phaseOffset, bool invert,
         uint32_t interiorColor, FractalType fractalType, const HistogramCdf* hist) const
     {
-        if (value < 0.0f) return interiorColor;
+        if (!std::isfinite(value) || value < 0.0f) return interiorColor;
+        const float safeFreq = std::isfinite(frequency) ? frequency : 1.0f;
+        const float safeOffset = std::isfinite(phaseOffset) ? phaseOffset : 0.0f;
         const float lutMax = static_cast<float>(LUT_SIZE - 1);
-        if (fractalType == FractalType::Newton)
+        if (GetFractalDescriptor(fractalType).isNewtonBasin)
         {
             int root = 0;
             float iter = 0.0f;
             DecodeNewtonIteration(value, root, iter);
+            if (root < 0 || !std::isfinite(iter) || iter < 0.0f) return interiorColor;
             const float rootBase = static_cast<float>(root % 3) / 3.0f;
             const float compressedIter = 12.0f * std::log(1.0f + iter * (1.0f / 12.0f));
+            if (!std::isfinite(compressedIter)) return interiorColor;
             const float rawRing = (hist && hist->valid)
-                ? (hist->Lookup(compressedIter) * frequency + phaseOffset)
-                : (compressedIter * 0.06f * frequency + phaseOffset);
-            float ring = rawRing - std::floor(rawRing);
-            if (ring >= 1.0f) ring = 0.0f;
+                ? (hist->Lookup(compressedIter) * safeFreq + safeOffset)
+                : (compressedIter * 0.06f * safeFreq + safeOffset);
+            float ring = std::isfinite(rawRing) ? (rawRing - std::floor(rawRing)) : 0.0f;
+            if (!std::isfinite(ring) || ring < 0.0f || ring >= 1.0f) ring = 0.0f;
             float u = rootBase + ring * (1.0f / 3.0f);
-            if (u >= 1.0f) u -= 1.0f;
+            if (!std::isfinite(u) || u < 0.0f) u = 0.0f;
+            if (u >= 1.0f) u -= std::floor(u);
             if (invert) u = 1.0f - u;
-            const size_t index = static_cast<size_t>(u * lutMax);
-            uint32_t color = m_lut[index & (LUT_SIZE - 1)];
-            const float shading = std::max(0.35f, 1.0f / (1.0f + 0.025f * compressedIter));
+            u = std::clamp(u, 0.0f, 1.0f);
+            const size_t index = std::min<size_t>(LUT_SIZE - 1, static_cast<size_t>(u * lutMax));
+            uint32_t color = m_lut[index];
+            const float shading = std::clamp(1.0f / (1.0f + 0.025f * compressedIter), 0.35f, 1.0f);
             if (shading < 0.99f)
             {
                 const uint32_t a = (color >> 24) & 0xFF;
@@ -430,25 +495,31 @@ namespace Mandelbrot
         }
 
         const float basePhase = (hist && hist->valid)
-            ? (hist->Lookup(MapIterationToPhase(value, 1.0f)) * HistogramCdf::kAutoContrastCycles * frequency)
-            : MapIterationToPhase(value, frequency);
-        return ColorAtPhase(basePhase, phaseOffset, invert, 0.0f);
+            ? (hist->Lookup(MapIterationToPhase(value, 1.0f)) * HistogramCdf::kAutoContrastCycles * safeFreq)
+            : MapIterationToPhase(value, safeFreq);
+        return ColorAtPhase(basePhase, safeOffset, invert, 0.0f);
     }
 
     uint32_t ColorTheme::ColorAtPhase(float basePhase, float phaseOffset, bool invert, float deltaU) const
     {
         const float lutMax = static_cast<float>(LUT_SIZE - 1);
         const uint32_t* lutData = m_lut.data();
-        const float uCenter = basePhase + phaseOffset;
+        const float safeBase = std::isfinite(basePhase) ? basePhase : 0.0f;
+        const float safeOffset = std::isfinite(phaseOffset) ? phaseOffset : 0.0f;
+        const float safeDeltaU = (std::isfinite(deltaU) && deltaU > 0.0f) ? deltaU : 0.0f;
+        const float uCenter = safeBase + safeOffset;
         auto sampleLut = [&](float phase) noexcept -> uint32_t
         {
+            if (!std::isfinite(phase)) return lutData[0];
             float u = phase - std::floor(phase);
-            if (u >= 1.0f) u = 0.0f;
+            if (!std::isfinite(u) || u < 0.0f || u >= 1.0f) u = 0.0f;
             if (invert) u = 1.0f - u;
-            return lutData[static_cast<size_t>(u * lutMax) & (LUT_SIZE - 1)];
+            u = std::clamp(u, 0.0f, 1.0f);
+            return lutData[std::min<size_t>(LUT_SIZE - 1, static_cast<size_t>(u * lutMax))];
         };
-        if (deltaU <= 0.04f) return sampleLut(uCenter);
-        const float span = std::min(deltaU, 1.0f);
+        if (!std::isfinite(uCenter)) return lutData[0];
+        if (safeDeltaU <= 0.04f) return sampleLut(uCenter);
+        const float span = std::min(safeDeltaU, 1.0f);
         const uint32_t colors[] = { sampleLut(uCenter - 0.375f * span), sampleLut(uCenter - 0.125f * span),
             sampleLut(uCenter + 0.125f * span), sampleLut(uCenter + 0.375f * span) };
         float r = 0.0f, g = 0.0f, b = 0.0f;
@@ -459,9 +530,9 @@ namespace Mandelbrot
             b += static_cast<float>(color & 0xFF);
         }
         r *= 0.25f; g *= 0.25f; b *= 0.25f;
-        if (deltaU > 0.20f)
+        if (safeDeltaU > 0.20f)
         {
-            const float damp = std::clamp((deltaU - 0.20f) / 1.0f, 0.0f, 0.72f);
+            const float damp = std::clamp((safeDeltaU - 0.20f) / 1.0f, 0.0f, 0.72f);
             r = r * (1.0f - damp) + m_avgR * damp;
             g = g * (1.0f - damp) + m_avgG * damp;
             b = b * (1.0f - damp) + m_avgB * damp;
@@ -475,19 +546,23 @@ namespace Mandelbrot
         const std::vector<float>& iterationBuffer,
         uint32_t* pDestPixels,
         size_t count,
-        float frequency,
-        float phaseOffset,
-        bool invert,
-        uint32_t interiorColor,
-        FractalType fractalType,
-        int width,
-        const std::vector<SubpixelSamples>* subpixelSamples,
-        bool filterPalette,
-        const DirectionalLightingParams* lighting,
-        bool histogramEqualize,
-        const HistogramCdf* precomputedHist) const
+        const RecolorStyle& style,
+        const RecolorContext& ctx) const
     {
         if (!pDestPixels || iterationBuffer.size() < count || m_lut.empty()) return;
+
+        const float frequency = std::isfinite(style.frequency) ? style.frequency : 1.0f;
+        const float phaseOffset = std::isfinite(style.phaseOffset) ? style.phaseOffset : 0.0f;
+        const bool invert = style.invert;
+        const uint32_t interiorColor = style.interiorColor;
+        const DirectionalLightingParams* lighting = style.lighting.IsActive() ? &style.lighting : nullptr;
+        const bool histogramEqualize = style.histogramEqualize;
+        const FractalType fractalType = ctx.fractalType;
+        const int width = ctx.width;
+        const std::vector<SubpixelSamples>* subpixelSamples = ctx.subpixelSamples;
+        const bool filterPalette = ctx.filterPalette;
+        const HistogramCdf* precomputedHist = ctx.precomputedHist;
+        const bool isNewton = GetFractalDescriptor(fractalType).isNewtonBasin;
 
         HistogramCdf localHist{};
         const HistogramCdf* activeHist = nullptr;
@@ -508,7 +583,8 @@ namespace Mandelbrot
         {
             if (activeHist)
             {
-                return activeHist->Lookup(MapIterationToPhase(iter, 1.0f)) * HistogramCdf::kAutoContrastCycles * frequency;
+                const float p = activeHist->Lookup(MapIterationToPhase(iter, 1.0f)) * HistogramCdf::kAutoContrastCycles * frequency;
+                return std::isfinite(p) ? p : 0.0f;
             }
             return MapIterationToPhase(iter, frequency);
         };
@@ -521,7 +597,7 @@ namespace Mandelbrot
             ? static_cast<intptr_t>(width)
             : ((totalCount >= 64) ? static_cast<intptr_t>(std::sqrt(static_cast<double>(totalCount))) : 0);
 
-        if (fractalType == FractalType::Newton)
+        if (isNewton)
         {
             #pragma omp parallel for schedule(static, 4096)
             for (intptr_t idx = 0; idx < totalCount; ++idx)
@@ -536,16 +612,17 @@ namespace Mandelbrot
             for (intptr_t idx = 0; idx < totalCount; ++idx)
             {
                 const float iter = iterData[idx];
-                if (iter < 0.0f)
+                if (!std::isfinite(iter) || iter < 0.0f)
                 {
                     pDestPixels[idx] = interiorColor;
                     continue;
                 }
                 const float phase = mapPhase(iter) + phaseOffset;
-                float u = phase - std::floor(phase);
-                if (u >= 1.0f) u = 0.0f;
+                float u = std::isfinite(phase) ? (phase - std::floor(phase)) : 0.0f;
+                if (!std::isfinite(u) || u < 0.0f || u >= 1.0f) u = 0.0f;
                 if (invert) u = 1.0f - u;
-                pDestPixels[idx] = lutData[static_cast<size_t>(u * lutMax) & (LUT_SIZE - 1)];
+                u = std::clamp(u, 0.0f, 1.0f);
+                pDestPixels[idx] = lutData[std::min<size_t>(LUT_SIZE - 1, static_cast<size_t>(u * lutMax))];
             }
         }
         else
@@ -555,7 +632,7 @@ namespace Mandelbrot
             {
                 const float iter = iterData[idx];
 
-                if (iter < 0.0f)
+                if (!std::isfinite(iter) || iter < 0.0f)
                 {
                     pDestPixels[idx] = interiorColor;
                     continue;
@@ -569,11 +646,11 @@ namespace Mandelbrot
                 const bool hasLeft = idx > 0 && (rowStride <= 0 || idx % rowStride != 0);
                 const bool hasRight = idx + 1 < totalCount &&
                     (rowStride <= 0 || (idx + 1) % rowStride != 0);
-                if (hasRight && iterData[idx + 1] >= 0.0f)
+                if (hasRight && std::isfinite(iterData[idx + 1]) && iterData[idx + 1] >= 0.0f)
                 {
                     deltaU = std::max(deltaU, std::abs(mapPhase(iterData[idx + 1]) - basePhase));
                 }
-                else if (hasLeft && iterData[idx - 1] >= 0.0f)
+                else if (hasLeft && std::isfinite(iterData[idx - 1]) && iterData[idx - 1] >= 0.0f)
                 {
                     deltaU = std::max(deltaU, std::abs(basePhase - mapPhase(iterData[idx - 1])));
                 }
@@ -584,7 +661,7 @@ namespace Mandelbrot
                     if (ny >= 0 && ny < totalCount)
                     {
                         const float iterY = iterData[ny];
-                        if (iterY >= 0.0f)
+                        if (std::isfinite(iterY) && iterY >= 0.0f)
                         {
                             deltaU = std::max(deltaU, std::abs(mapPhase(iterY) - basePhase));
                         }
@@ -603,11 +680,12 @@ namespace Mandelbrot
             for (intptr_t i = 0; i < sampleCount; ++i)
             {
                 const auto& sample = (*subpixelSamples)[i];
-                if (sample.pixelIndex >= count || !(sample.weight > 0.0f)) continue;
+                if (sample.pixelIndex >= count || !std::isfinite(sample.weight) || !(sample.weight > 0.0f)) continue;
                 const uint32_t center = pDestPixels[sample.pixelIndex];
                 const float weight = std::min(sample.weight, 1.0f);
-                if (sample.iterations[0] < 0.0f && sample.iterations[1] < 0.0f &&
-                    sample.iterations[2] < 0.0f && sample.iterations[3] < 0.0f &&
+                auto isEscaped = [](float v) noexcept { return std::isfinite(v) && v >= 0.0f; };
+                if (!isEscaped(sample.iterations[0]) && !isEscaped(sample.iterations[1]) &&
+                    !isEscaped(sample.iterations[2]) && !isEscaped(sample.iterations[3]) &&
                     (center == interiorColor || weight >= 1.0f))
                 {
                     pDestPixels[sample.pixelIndex] = interiorColor;
@@ -615,20 +693,20 @@ namespace Mandelbrot
                 }
                 uint32_t colors[4];
                 float phases[4]{};
-                if (fractalType != FractalType::Newton)
+                if (!isNewton)
                     for (int s = 0; s < 4; ++s)
-                        if (sample.iterations[s] >= 0.0f)
+                        if (isEscaped(sample.iterations[s]))
                             phases[s] = mapPhase(sample.iterations[s]);
                 for (int s = 0; s < 4; ++s)
                 {
                     // Each quarter-pixel sample has a half-pixel footprint. Estimate its
                     // palette filter from adjacent subpixels, excluding interior/basin boundaries.
                     float deltaU = 0.0f;
-                    if (fractalType != FractalType::Newton && sample.iterations[s] >= 0.0f)
+                    if (!isNewton && isEscaped(sample.iterations[s]))
                         for (int neighbor : { s ^ 1, s ^ 2 })
-                            if (sample.iterations[neighbor] >= 0.0f)
+                            if (isEscaped(sample.iterations[neighbor]))
                                 deltaU = std::max(deltaU, std::abs(phases[s] - phases[neighbor]));
-                    colors[s] = fractalType != FractalType::Newton && sample.iterations[s] >= 0.0f
+                    colors[s] = !isNewton && isEscaped(sample.iterations[s])
                         ? ColorAtPhase(phases[s], phaseOffset, invert, deltaU)
                         : ColorIteration(sample.iterations[s], frequency, phaseOffset, invert, interiorColor, fractalType, activeHist);
                 }
@@ -657,7 +735,7 @@ namespace Mandelbrot
                 const float alpha = weight >= 1.0f
                     ? alphaAvg
                     : (alphaAvg * weight + static_cast<float>(center >> 24) * (1.0f - weight));
-                pDestPixels[sample.pixelIndex] = output | (static_cast<uint32_t>(alpha + 0.5f) << 24);
+                pDestPixels[sample.pixelIndex] = output | (static_cast<uint32_t>(std::clamp(alpha + 0.5f, 0.0f, 255.0f)) << 24);
             }
         }
 
@@ -673,7 +751,6 @@ namespace Mandelbrot
         const float hy = hy0 * hInvLen;
         const float hz = hz0 * hInvLen;
         const float reliefScale = std::clamp(lighting->strength, 0.0f, DirectionalLightingParams::MaxStrength) * 2.5f;
-        const bool isNewton = (fractalType == FractalType::Newton);
 
         const int gridW = (rowStride > 0) ? static_cast<int>(rowStride) : 0;
         const int gridH = (gridW > 0)
@@ -692,6 +769,7 @@ namespace Mandelbrot
 
         auto shadePixel = [&](size_t idx, float centerH, float escapedFraction) noexcept
         {
+            if (!std::isfinite(centerH) || centerH < 0.0f) return;
             float nx = 0.0f, ny = 0.0f, nz = 1.0f;
             if (gridW > 0 && gridH > 0)
             {
@@ -711,10 +789,14 @@ namespace Mandelbrot
 
                 const float nx0 = -gx * reliefScale;
                 const float ny0 =  gy * reliefScale;
-                const float invLen = 1.0f / std::sqrt(nx0 * nx0 + ny0 * ny0 + 1.0f);
-                nx = nx0 * invLen;
-                ny = ny0 * invLen;
-                nz = invLen;
+                const float normSq = nx0 * nx0 + ny0 * ny0 + 1.0f;
+                if (std::isfinite(normSq) && normSq > 0.0f)
+                {
+                    const float invLen = 1.0f / std::sqrt(normSq);
+                    nx = nx0 * invLen;
+                    ny = ny0 * invLen;
+                    nz = invLen;
+                }
             }
 
             const float ndotl = std::max(0.0f, nx * lx + ny * ly + nz * lz);
@@ -764,12 +846,13 @@ namespace Mandelbrot
         {
             for (const auto& sample : *subpixelSamples)
             {
-                if (sample.pixelIndex >= count || !(sample.weight > 0.0f)) continue;
-                if (iterData[sample.pixelIndex] < 0.0f) continue;
+                if (sample.pixelIndex >= count || !std::isfinite(sample.weight) || !(sample.weight > 0.0f)) continue;
+                const float centerIter = iterData[sample.pixelIndex];
+                if (!std::isfinite(centerIter) || centerIter < 0.0f) continue;
                 int escapedCount = 0;
                 for (int s = 0; s < 4; ++s)
                 {
-                    if (sample.iterations[s] >= 0.0f) ++escapedCount;
+                    if (std::isfinite(sample.iterations[s]) && sample.iterations[s] >= 0.0f) ++escapedCount;
                 }
                 if (escapedCount < 4)
                 {
@@ -786,7 +869,7 @@ namespace Mandelbrot
         for (intptr_t idx = 0; idx < totalCount; ++idx)
         {
             const float iter = iterData[idx];
-            if (iter < 0.0f) continue;
+            if (!std::isfinite(iter) || iter < 0.0f) continue;
             shadePixel(static_cast<size_t>(idx), HeightFromIter(iter, isNewton), 1.0f);
         }
 
@@ -810,16 +893,18 @@ namespace Mandelbrot
             for (intptr_t i = 0; i < sampleCount; ++i)
             {
                 const auto& sample = (*subpixelSamples)[i];
-                if (sample.pixelIndex >= count || !(sample.weight > 0.0f)) continue;
-                if (iterData[sample.pixelIndex] >= 0.0f) continue;
+                if (sample.pixelIndex >= count || !std::isfinite(sample.weight) || !(sample.weight > 0.0f)) continue;
+                const float centerIter = iterData[sample.pixelIndex];
+                if (std::isfinite(centerIter) && centerIter >= 0.0f) continue;
 
                 float hSum = 0.0f;
                 int escapedCount = 0;
                 for (int s = 0; s < 4; ++s)
                 {
-                    if (sample.iterations[s] >= 0.0f)
+                    const float h = HeightFromIter(sample.iterations[s], isNewton);
+                    if (h >= 0.0f)
                     {
-                        hSum += HeightFromIter(sample.iterations[s], isNewton);
+                        hSum += h;
                         ++escapedCount;
                     }
                 }

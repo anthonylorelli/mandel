@@ -437,7 +437,7 @@ namespace Mandelbrot
 
         HistogramCdf frameHist{};
         const HistogramCdf* histPtr = nullptr;
-        if (plan.histogramEqualize)
+        if (plan.palette.histogramEqualize)
         {
             engine.PrepareDeepReference(camera, &cancel);
             if (cancel.load(std::memory_order_relaxed)) return false;
@@ -488,8 +488,9 @@ namespace Mandelbrot
                     gpuBandPixels.resize(static_cast<size_t>(camera.width) * static_cast<size_t>(rows));
                     gpuOk = engine.RenderGpuMovieBand(
                         band, topHalo, rows, row,
-                        plan.theme, plan.frequency, plan.phase, plan.invert, plan.interior,
-                        gpuBandPixels.data(), &cancel, false, nullptr, &plan.lighting, histPtr);
+                        plan.palette.theme, plan.palette.frequency, plan.palette.phaseOffset,
+                        plan.palette.invert, plan.palette.interiorColor,
+                        gpuBandPixels.data(), &cancel, false, nullptr, &plan.palette.lighting, histPtr);
                     if (cancel.load(std::memory_order_relaxed)) return false;
 
                     if (gpuOk)
@@ -553,11 +554,10 @@ namespace Mandelbrot
 
             // Halo rows preserve complete 3x3 neighborhoods across band boundaries for
             // subpixel refinement and 3D directional relief normals.
-            plan.theme.Recolor(
+            plan.palette.theme.Recolor(
                 iterations, painted.data(), bandCount,
-                plan.frequency, plan.phase, plan.invert, plan.interior,
-                band.fractalType, band.width, &subpixels, false,
-                &plan.lighting, plan.histogramEqualize, histPtr);
+                plan.palette,
+                RecolorContext{ band.fractalType, band.width, &subpixels, false, histPtr });
 
             const uint32_t* visiblePixels = painted.data() + static_cast<size_t>(topHalo) * static_cast<size_t>(camera.width);
             if (onBand && !onBand(row, rows, visiblePixels))

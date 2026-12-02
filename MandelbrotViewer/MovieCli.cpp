@@ -376,8 +376,9 @@ namespace Mandelbrot
         const MoviePlan& plan = options.plan;
         if (!options.quiet)
         {
+            const auto& desc = GetFractalDescriptor(plan.start.fractalType);
             const std::wstring fractalName = plan.start.juliaSet
-                ? (plan.start.fractalType == FractalType::BurningShip ? L"Burning Ship Julia Set" : L"Julia Set")
+                ? (desc.juliaDisplayName ? std::wstring(desc.juliaDisplayName) : std::wstring(L"Julia Set"))
                 : GetFractalTypeName(plan.start.fractalType);
             const wchar_t* codecName = (plan.codec == MovieCodec::Hevc) ? L"HEVC" : L"H.264";
             std::wostringstream hdr;
@@ -568,8 +569,9 @@ namespace Mandelbrot
         const ImagePlan& plan = options.plan;
         if (!options.quiet)
         {
+            const auto& desc = GetFractalDescriptor(plan.view.fractalType);
             const std::wstring fractalName = plan.view.juliaSet
-                ? (plan.view.fractalType == FractalType::BurningShip ? L"Burning Ship Julia Set" : L"Julia Set")
+                ? (desc.juliaDisplayName ? std::wstring(desc.juliaDisplayName) : std::wstring(L"Julia Set"))
                 : GetFractalTypeName(plan.view.fractalType);
             std::wostringstream hdr;
             hdr.imbue(std::locale::classic());

@@ -1,6 +1,5 @@
 #pragma once
-#include "ColorTheme.h"
-#include "FractalConfig.h"
+#include "PaletteSettings.h"
 #include "MandelbrotEngine.h"
 #include <atomic>
 #include <cstdint>
@@ -70,13 +69,7 @@ namespace Mandelbrot
     struct ConsoleAsciiOptions
     {
         FractalConfig start;
-        ColorTheme theme{ PresetTheme::ElectricBlue };
-        float frequency{ 1.0f };
-        float phase{ 0.0f };
-        bool invert{ false };
-        uint32_t interior{ 0xFF000000u };
-        DirectionalLightingParams lighting{};
-        bool histogramEqualize{ false };
+        PaletteSettings palette{};
 
         // Terminal grid dimensions (0 = auto-detect from console window, fallback to defaults)
         int cols{ 0 };
@@ -236,7 +229,7 @@ namespace Mandelbrot
 
         const FractalConfig& Config() const noexcept { return m_config; }
         const FractalConfig& DisplayedConfig() const noexcept { return m_displayedConfig; }
-        const ColorTheme& Theme() const noexcept { return m_theme; }
+        const ColorTheme& Theme() const noexcept { return m_options.palette.theme; }
         const ConsoleFrameStats& LastStats() const noexcept { return m_lastStats; }
         const BigFloat& TargetX() const noexcept { return m_targetX; }
         const BigFloat& TargetY() const noexcept { return m_targetY; }
@@ -261,7 +254,6 @@ namespace Mandelbrot
         ConsoleAsciiOptions m_options;
         FractalConfig m_config;
         FractalConfig m_displayedConfig;
-        ColorTheme m_theme;
         MandelbrotEngine m_engine;
         std::vector<float> m_iterations;
         std::vector<SubpixelSamples> m_subpixelSamples;

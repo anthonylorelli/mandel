@@ -1,35 +1,222 @@
 #include "FractalCatalog.h"
+#include <string>
 
 namespace Mandelbrot
 {
+    namespace
+    {
+        constexpr double kInvLn2 = 1.44269504088896340736;
+        constexpr double kInvLn3 = 0.91023922662683739361;
+
+        constexpr const char* const kMandelbrotAliases[] = { "mandelbrot", "mandelbrotset" };
+        constexpr const char* const kMandelbrotJuliaAliases[] = { "juliaset", "julia" };
+        constexpr const char* const kBurningShipAliases[] = { "burningship" };
+        constexpr const char* const kBurningShipJuliaAliases[] = { "burningshipjuliaset", "burningshipjulia" };
+        constexpr const char* const kTricornAliases[] = { "tricorn", "mandelbar", "tricornmandelbar" };
+        constexpr const char* const kCelticAliases[] = { "celtic", "celticmandelbrot" };
+        constexpr const char* const kBuffaloAliases[] = { "buffalo", "buffalofractal" };
+        constexpr const char* const kCubicAliases[] = { "cubic", "cubicmultibrot", "multibrot" };
+        constexpr const char* const kPhoenixAliases[] = { "phoenix", "phoenixfractal" };
+        constexpr const char* const kNewtonAliases[] = { "newton", "newtonsfractal", "newtonfractal" };
+
+        std::string NormalizeFractalToken(std::string_view raw)
+        {
+            std::string normalized;
+            normalized.reserve(raw.size());
+            for (char c : raw)
+            {
+                if (c >= 'A' && c <= 'Z')
+                {
+                    normalized.push_back(static_cast<char>(c - 'A' + 'a'));
+                }
+                else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                {
+                    normalized.push_back(c);
+                }
+            }
+            return normalized;
+        }
+    }
+
+    const std::array<FractalDescriptor, 8>& GetAllFractalDescriptors() noexcept
+    {
+        static const std::array<FractalDescriptor, 8> descriptors{{
+            {
+                FractalType::Mandelbrot,
+                L"Mandelbrot Set",
+                L"Julia Set",
+                kMandelbrotAliases,
+                kMandelbrotJuliaAliases,
+                2.0, kInvLn2,
+                true,  // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                false, // hasDualMemory
+                true,  // supportsGpuPerturb
+                true   // supportsBla
+            },
+            {
+                FractalType::BurningShip,
+                L"Burning Ship",
+                L"Burning Ship Julia Set",
+                kBurningShipAliases,
+                kBurningShipJuliaAliases,
+                2.0, kInvLn2,
+                true,  // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                false, // hasDualMemory
+                true,  // supportsGpuPerturb
+                false  // supportsBla
+            },
+            {
+                FractalType::Tricorn,
+                L"Tricorn (Mandelbar)",
+                nullptr,
+                kTricornAliases,
+                {},
+                2.0, kInvLn2,
+                false, // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                false, // hasDualMemory
+                true,  // supportsGpuPerturb
+                false  // supportsBla
+            },
+            {
+                FractalType::Celtic,
+                L"Celtic Mandelbrot",
+                nullptr,
+                kCelticAliases,
+                {},
+                2.0, kInvLn2,
+                false, // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                false, // hasDualMemory
+                false, // supportsGpuPerturb
+                false  // supportsBla
+            },
+            {
+                FractalType::Buffalo,
+                L"Buffalo Fractal",
+                nullptr,
+                kBuffaloAliases,
+                {},
+                2.0, kInvLn2,
+                false, // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                false, // hasDualMemory
+                true,  // supportsGpuPerturb
+                false  // supportsBla
+            },
+            {
+                FractalType::CubicMultibrot,
+                L"Cubic Multibrot",
+                nullptr,
+                kCubicAliases,
+                {},
+                3.0, kInvLn3,
+                false, // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                false, // hasDualMemory
+                false, // supportsGpuPerturb
+                false  // supportsBla
+            },
+            {
+                FractalType::Phoenix,
+                L"Phoenix Fractal",
+                nullptr,
+                kPhoenixAliases,
+                {},
+                2.0, kInvLn2,
+                false, // supportsJulia
+                true,  // supportsOrbitColoring
+                false, // isNewtonBasin
+                true,  // hasDualMemory
+                false, // supportsGpuPerturb
+                false  // supportsBla
+            },
+            {
+                FractalType::Newton,
+                L"Newton's Fractal",
+                nullptr,
+                kNewtonAliases,
+                {},
+                3.0, kInvLn3,
+                false, // supportsJulia
+                false, // supportsOrbitColoring
+                true,  // isNewtonBasin
+                false, // hasDualMemory
+                false, // supportsGpuPerturb
+                false  // supportsBla
+            }
+        }};
+        return descriptors;
+    }
+
+    const FractalDescriptor& GetFractalDescriptor(FractalType type) noexcept
+    {
+        const auto& descriptors = GetAllFractalDescriptors();
+        for (const auto& desc : descriptors)
+        {
+            if (desc.type == type) return desc;
+        }
+        return descriptors[0];
+    }
+
+    bool TryParseFractalType(std::string_view token, FractalType& outType, std::optional<bool>& outImpliedJulia)
+    {
+        const std::string key = NormalizeFractalToken(token);
+        if (key.empty()) return false;
+        for (const auto& desc : GetAllFractalDescriptors())
+        {
+            for (const char* alias : desc.juliaAliases)
+            {
+                if (key == alias)
+                {
+                    outType = desc.type;
+                    outImpliedJulia = true;
+                    return true;
+                }
+            }
+            for (const char* alias : desc.cliAliases)
+            {
+                if (key == alias)
+                {
+                    outType = desc.type;
+                    outImpliedJulia.reset();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     std::wstring GetFractalTypeName(FractalType type)
     {
-        switch (type)
+        for (const auto& desc : GetAllFractalDescriptors())
         {
-        case FractalType::Mandelbrot:     return L"Mandelbrot Set";
-        case FractalType::BurningShip:    return L"Burning Ship";
-        case FractalType::Tricorn:        return L"Tricorn (Mandelbar)";
-        case FractalType::Celtic:         return L"Celtic Mandelbrot";
-        case FractalType::Buffalo:        return L"Buffalo Fractal";
-        case FractalType::CubicMultibrot: return L"Cubic Multibrot";
-        case FractalType::Phoenix:        return L"Phoenix Fractal";
-        case FractalType::Newton:         return L"Newton's Fractal";
-        default:                          return L"Unknown";
+            if (desc.type == type) return desc.displayName;
         }
+        return L"Unknown";
     }
 
     const std::vector<FractalType>& GetAllFractalTypes()
     {
-        static const std::vector<FractalType> types = {
-            FractalType::Mandelbrot,
-            FractalType::BurningShip,
-            FractalType::Tricorn,
-            FractalType::Celtic,
-            FractalType::Buffalo,
-            FractalType::CubicMultibrot,
-            FractalType::Phoenix,
-            FractalType::Newton
-        };
+        static const std::vector<FractalType> types = []()
+        {
+            std::vector<FractalType> result;
+            const auto& descriptors = GetAllFractalDescriptors();
+            result.reserve(descriptors.size());
+            for (const auto& desc : descriptors)
+            {
+                result.push_back(desc.type);
+            }
+            return result;
+        }();
         return types;
     }
 

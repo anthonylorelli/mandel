@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
+#include "FractalFormulas.h"
 #include "MandelbrotEngine.h"
 #include <limits>
 
@@ -88,43 +89,50 @@ TEST_CASE(ColorTheme, CustomStops_AddRemoveUpdate)
 
 TEST_CASE(ColorTheme, Recolor_InteriorPoints)
 {
-    ColorTheme theme(PresetTheme::ElectricBlue);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::ElectricBlue);
+    pal.interiorColor = 0xFF123456;
     std::vector<float> iterBuffer = { -1.0f, -1.0f, -1.0f };
     std::vector<uint32_t> pixels(3, 0);
 
-    const uint32_t interiorColor = 0xFF123456;
-    theme.Recolor(iterBuffer, pixels.data(), pixels.size(), 1.0f, 0.0f, false, interiorColor);
+    pal.theme.Recolor(iterBuffer, pixels.data(), pixels.size(), pal);
 
     for (uint32_t p : pixels)
     {
-        ASSERT_EQ(interiorColor, p);
+        ASSERT_EQ(pal.interiorColor, p);
     }
 }
 
 TEST_CASE(ColorTheme, Recolor_CyclicLUT)
 {
-    ColorTheme theme(PresetTheme::ElectricBlue);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::ElectricBlue);
     std::vector<float> iterBuffer = { 0.25f, 5.33f, 12.7f };
     std::vector<uint32_t> pixelsA(3, 0);
     std::vector<uint32_t> pixelsB(3, 0);
 
     // Baseline coloring
-    theme.Recolor(iterBuffer, pixelsA.data(), pixelsA.size(), 1.0f, 0.0f, false);
+    pal.theme.Recolor(iterBuffer, pixelsA.data(), pixelsA.size(), pal);
 
     // Phase shifted coloring should produce different colors
-    theme.Recolor(iterBuffer, pixelsB.data(), pixelsB.size(), 1.0f, 0.5f, false);
+    PaletteSettings shifted = pal;
+    shifted.phaseOffset = 0.5f;
+    pal.theme.Recolor(iterBuffer, pixelsB.data(), pixelsB.size(), shifted);
 
     ASSERT_NE(pixelsA[0], pixelsB[0]);
 
     // Inverted coloring should also differ
     std::vector<uint32_t> pixelsInv(3, 0);
-    theme.Recolor(iterBuffer, pixelsInv.data(), pixelsInv.size(), 1.0f, 0.0f, true);
+    PaletteSettings inverted = pal;
+    inverted.invert = true;
+    pal.theme.Recolor(iterBuffer, pixelsInv.data(), pixelsInv.size(), inverted);
     ASSERT_NE(pixelsA[0], pixelsInv[0]);
 }
 
 TEST_CASE(ColorTheme, Recolor_NewtonMultiBasin)
 {
-    ColorTheme theme(PresetTheme::Inferno);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::Inferno);
 
     // 3 points corresponding to Root 0, Root 1, and Root 2 with iteration 10
     float root0Point = EncodeNewtonIteration(0, 10.0f);
@@ -134,7 +142,7 @@ TEST_CASE(ColorTheme, Recolor_NewtonMultiBasin)
     std::vector<float> iterBuffer = { root0Point, root1Point, root2Point };
     std::vector<uint32_t> pixels(3, 0);
 
-    theme.Recolor(iterBuffer, pixels.data(), pixels.size(), 1.0f, 0.0f, false, 0xFF000000, FractalType::Newton);
+    pal.theme.Recolor(iterBuffer, pixels.data(), pixels.size(), pal, RecolorContext{ FractalType::Newton });
 
     // All 3 root points must receive different colors because they map to different 1/3 sectors
     ASSERT_NE(pixels[0], pixels[1]);
@@ -174,7 +182,8 @@ TEST_CASE(ColorTheme, GeneratePreview_SinglePixelAndEmpty)
 
 TEST_CASE(ColorTheme, Recolor_HorizontalNeighborsStayWithinRows)
 {
-    ColorTheme theme(PresetTheme::Monochrome);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::Monochrome);
     // Each row has a flat plateau at both ends. Only the unrelated next row's first
     // pixel differs at the scanline seam, so it must not blur the preceding pixel.
     for (int width : { 1, 8, 11 })
@@ -185,11 +194,11 @@ TEST_CASE(ColorTheme, Recolor_HorizontalNeighborsStayWithinRows)
             if (i % static_cast<size_t>(width) < static_cast<size_t>(width / 2)) iterations[i] = 10000.0f;
         }
         std::vector<uint32_t> pixels(iterations.size());
-        theme.Recolor(iterations, pixels.data(), pixels.size(), 1.0f, 0.0f, false,
-            0xFF000000, FractalType::Mandelbrot, width);
+        pal.theme.Recolor(iterations, pixels.data(), pixels.size(), pal,
+            RecolorContext{ FractalType::Mandelbrot, width });
         std::vector<float> flat{ 10.0f };
         uint32_t expected = 0;
-        theme.Recolor(flat, &expected, 1, 1.0f, 0.0f, false);
+        pal.theme.Recolor(flat, &expected, 1, pal);
         for (size_t i = width - 1; i < pixels.size(); i += width)
         {
             ASSERT_EQ(expected, pixels[i]);
@@ -199,14 +208,15 @@ TEST_CASE(ColorTheme, Recolor_HorizontalNeighborsStayWithinRows)
 
 TEST_CASE(ColorTheme, Recolor_PartialFinalRowDoesNotWrapLeft)
 {
-    ColorTheme theme(PresetTheme::Inferno);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::Inferno);
     std::vector<float> iterations(65, 12.0f);
     iterations[63] = 10000.0f;
     std::vector<uint32_t> pixels(iterations.size());
-    theme.Recolor(iterations, pixels.data(), pixels.size(), 1.0f, 0.0f, false,
-        0xFF000000, FractalType::Mandelbrot, 8);
+    pal.theme.Recolor(iterations, pixels.data(), pixels.size(), pal,
+        RecolorContext{ FractalType::Mandelbrot, 8 });
     uint32_t expected = 0;
-    theme.Recolor(std::vector<float>{ 12.0f }, &expected, 1, 1.0f, 0.0f, false);
+    pal.theme.Recolor(std::vector<float>{ 12.0f }, &expected, 1, pal);
     ASSERT_EQ(expected, pixels.back());
 }
 
@@ -224,7 +234,8 @@ TEST_CASE(ColorTheme, HighIteration_LogCompressionAndAntiAliasing)
 
     // 2. Band-limited anti-aliasing: when adjacent pixels have extreme iteration jumps (above Nyquist),
     // Recolor damps the high-frequency oscillation toward the palette mean rather than producing raw static.
-    ColorTheme theme(PresetTheme::Monochrome); // Black (0) at 0.0/1.0, White (240) at 0.5, mean ~ 120
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::Monochrome); // Black (0) at 0.0/1.0, White (240) at 0.5, mean ~ 120
     std::vector<float> noisyIters(64, 100.0f);
     for (size_t i = 0; i < noisyIters.size(); ++i)
     {
@@ -232,7 +243,8 @@ TEST_CASE(ColorTheme, HighIteration_LogCompressionAndAntiAliasing)
     }
 
     std::vector<uint32_t> pixels(64, 0);
-    theme.Recolor(noisyIters, pixels.data(), pixels.size(), 1.0f, 0.0f, false, 0xFF000000, FractalType::Mandelbrot, 8);
+    pal.theme.Recolor(noisyIters, pixels.data(), pixels.size(), pal,
+        RecolorContext{ FractalType::Mandelbrot, 8 });
 
     const int r0 = static_cast<int>((pixels[0] >> 16) & 0xFF);
     const int r1 = static_cast<int>((pixels[1] >> 16) & 0xFF);
@@ -319,10 +331,12 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
     const uint32_t interiorColor = 0xFF010203u;
     std::vector<uint32_t> flatNull(W * H), flatOff(W * H), litNW(W * H), litSE(W * H);
 
-    DirectionalLightingParams off{};
-    off.enabled = false;
-    grayTheme.Recolor(hill, flatNull.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, true, nullptr);
-    grayTheme.Recolor(hill, flatOff.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, true, &off);
+    PaletteSettings palFlat{};
+    palFlat.theme = grayTheme;
+    palFlat.interiorColor = interiorColor;
+    grayTheme.Recolor(hill, flatNull.data(), hill.size(), palFlat, RecolorContext{ FractalType::Mandelbrot, W });
+    palFlat.lighting.enabled = false;
+    grayTheme.Recolor(hill, flatOff.data(), hill.size(), palFlat, RecolorContext{ FractalType::Mandelbrot, W });
     ASSERT_TRUE(flatNull == flatOff);
 
     DirectionalLightingParams nw{};
@@ -334,8 +348,13 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
     DirectionalLightingParams se = nw;
     se.azimuthDeg = 315.0f; // Bottom-right
 
-    grayTheme.Recolor(hill, litNW.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, true, &nw);
-    grayTheme.Recolor(hill, litSE.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, true, &se);
+    PaletteSettings palNW = palFlat;
+    palNW.lighting = nw;
+    PaletteSettings palSE = palFlat;
+    palSE.lighting = se;
+
+    grayTheme.Recolor(hill, litNW.data(), hill.size(), palNW, RecolorContext{ FractalType::Mandelbrot, W });
+    grayTheme.Recolor(hill, litSE.data(), hill.size(), palSE, RecolorContext{ FractalType::Mandelbrot, W });
 
     // Pure interior pixels remain untouched exact interiorColor.
     ASSERT_EQ(interiorColor, litNW[static_cast<size_t>(H / 2) * W + (W / 2)]);
@@ -363,9 +382,12 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
         }
     }
     std::vector<uint32_t> newtonFlat(W * H), newtonLit(W * H);
-    ColorTheme inferno(PresetTheme::Inferno);
-    inferno.Recolor(newton, newtonFlat.data(), newton.size(), 1.0f, 0.0f, false, 0xFF000000, FractalType::Newton, W);
-    inferno.Recolor(newton, newtonLit.data(), newton.size(), 1.0f, 0.0f, false, 0xFF000000, FractalType::Newton, W, nullptr, true, &nw);
+    PaletteSettings infernoFlat{};
+    infernoFlat.theme.SetPreset(PresetTheme::Inferno);
+    PaletteSettings infernoLit = infernoFlat;
+    infernoLit.lighting = nw;
+    infernoFlat.theme.Recolor(newton, newtonFlat.data(), newton.size(), infernoFlat, RecolorContext{ FractalType::Newton, W });
+    infernoLit.theme.Recolor(newton, newtonLit.data(), newton.size(), infernoLit, RecolorContext{ FractalType::Newton, W });
     ASSERT_FALSE(newtonFlat == newtonLit);
     for (uint32_t p : newtonLit)
     {
@@ -384,21 +406,21 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
         badStrength.strength = infVal;
         ASSERT_FALSE(badStrength.IsActive());
 
-        DirectionalLightingParams badAngles{};
-        badAngles.enabled = true;
-        badAngles.azimuthDeg = nanVal;
-        badAngles.elevationDeg = infVal;
-        badAngles.strength = 1.0f;
+        PaletteSettings palBadAngles = palFlat;
+        palBadAngles.lighting.enabled = true;
+        palBadAngles.lighting.azimuthDeg = nanVal;
+        palBadAngles.lighting.elevationDeg = infVal;
+        palBadAngles.lighting.strength = 1.0f;
 
-        DirectionalLightingParams defaultAngles{};
-        defaultAngles.enabled = true;
-        defaultAngles.azimuthDeg = 135.0f;
-        defaultAngles.elevationDeg = 45.0f;
-        defaultAngles.strength = 1.0f;
+        PaletteSettings palDefaultAngles = palFlat;
+        palDefaultAngles.lighting.enabled = true;
+        palDefaultAngles.lighting.azimuthDeg = 135.0f;
+        palDefaultAngles.lighting.elevationDeg = 45.0f;
+        palDefaultAngles.lighting.strength = 1.0f;
 
         std::vector<uint32_t> sanitizedOut(W * H), defaultOut(W * H);
-        grayTheme.Recolor(hill, sanitizedOut.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, true, &badAngles);
-        grayTheme.Recolor(hill, defaultOut.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, true, &defaultAngles);
+        grayTheme.Recolor(hill, sanitizedOut.data(), hill.size(), palBadAngles, RecolorContext{ FractalType::Mandelbrot, W });
+        grayTheme.Recolor(hill, defaultOut.data(), hill.size(), palDefaultAngles, RecolorContext{ FractalType::Mandelbrot, W });
         ASSERT_TRUE(sanitizedOut == defaultOut);
     }
 
@@ -416,8 +438,8 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
         };
 
         std::vector<uint32_t> outEsc(W * H), outInt(W * H);
-        grayTheme.Recolor(hillCenterEsc, outEsc.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, &subs, true, &nw);
-        grayTheme.Recolor(hillCenterInt, outInt.data(), hill.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, &subs, true, &nw);
+        grayTheme.Recolor(hillCenterEsc, outEsc.data(), hill.size(), palNW, RecolorContext{ FractalType::Mandelbrot, W, &subs });
+        grayTheme.Recolor(hillCenterInt, outInt.data(), hill.size(), palNW, RecolorContext{ FractalType::Mandelbrot, W, &subs });
         ASSERT_NEAR(redOf(outEsc[probeIdx]), redOf(outInt[probeIdx]), 1);
     }
 }
@@ -460,8 +482,13 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
 
     const uint32_t interiorColor = 0xFF112233u;
     std::vector<uint32_t> stdPixels(W * H), histPixels(W * H);
-    mono.Recolor(narrow, stdPixels.data(), narrow.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, false, nullptr, false);
-    mono.Recolor(narrow, histPixels.data(), narrow.size(), 1.0f, 0.0f, false, interiorColor, FractalType::Mandelbrot, W, nullptr, false, nullptr, true);
+    PaletteSettings monoStd{};
+    monoStd.theme = mono;
+    monoStd.interiorColor = interiorColor;
+    PaletteSettings monoHist = monoStd;
+    monoHist.histogramEqualize = true;
+    mono.Recolor(narrow, stdPixels.data(), narrow.size(), monoStd, RecolorContext{ FractalType::Mandelbrot, W, nullptr, false });
+    mono.Recolor(narrow, histPixels.data(), narrow.size(), monoHist, RecolorContext{ FractalType::Mandelbrot, W, nullptr, false });
 
     int stdMinR = 255, stdMaxR = 0, histMinR = 255, histMaxR = 0;
     for (size_t i = 0; i < narrow.size(); ++i)
@@ -506,10 +533,13 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
     }
     const HistogramCdf newtonCdf = ColorTheme::BuildHistogramCdf(newton, newton.size(), FractalType::Newton);
     ASSERT_TRUE(newtonCdf.valid);
-    ColorTheme inferno(PresetTheme::Inferno);
+    PaletteSettings infernoStd{};
+    infernoStd.theme.SetPreset(PresetTheme::Inferno);
+    PaletteSettings infernoHist = infernoStd;
+    infernoHist.histogramEqualize = true;
     std::vector<uint32_t> newtonStd(W * H), newtonHist(W * H);
-    inferno.Recolor(newton, newtonStd.data(), newton.size(), 1.0f, 0.0f, false, 0xFF000000, FractalType::Newton, W, nullptr, true, nullptr, false);
-    inferno.Recolor(newton, newtonHist.data(), newton.size(), 1.0f, 0.0f, false, 0xFF000000, FractalType::Newton, W, nullptr, true, nullptr, true);
+    infernoStd.theme.Recolor(newton, newtonStd.data(), newton.size(), infernoStd, RecolorContext{ FractalType::Newton, W });
+    infernoHist.theme.Recolor(newton, newtonHist.data(), newton.size(), infernoHist, RecolorContext{ FractalType::Newton, W });
     ASSERT_FALSE(newtonStd == newtonHist);
     for (uint32_t px : newtonHist)
     {
@@ -539,10 +569,12 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
         ASSERT_GT(tailShare, 0.45f);
 
         // Multi-cycle mapping must produce strong, distinct color separation inside the fine tail.
-        ColorTheme electric(PresetTheme::ElectricBlue);
+        PaletteSettings electricHist{};
+        electricHist.theme.SetPreset(PresetTheme::ElectricBlue);
+        electricHist.histogramEqualize = true;
         std::vector<uint32_t> tailPixels(skewed.size());
-        electric.Recolor(skewed, tailPixels.data(), skewed.size(), 1.0f, 0.0f, false, 0xFF000000u,
-            FractalType::Mandelbrot, 0, nullptr, false, nullptr, true, &skewedCdf);
+        electricHist.theme.Recolor(skewed, tailPixels.data(), skewed.size(), electricHist,
+            RecolorContext{ FractalType::Mandelbrot, 0, nullptr, false, &skewedCdf });
 
         double totalTailDiff = 0.0;
         for (size_t i = 851; i < skewed.size(); ++i)
@@ -557,5 +589,81 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
         ASSERT_GT(totalTailDiff / 149.0, 5.0);
     }
 }
+
+TEST_CASE(ColorTheme, NonFiniteInputs_MapIterationToPhaseAndRecolorAreSafe)
+{
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    const float ninf = -std::numeric_limits<float>::infinity();
+
+    // MapIterationToPhase must return finite 0.0f for any non-finite or negative input.
+    for (float bad : { qnan, pinf, ninf, -10.0f })
+    {
+        ASSERT_EQ(0.0f, ColorTheme::MapIterationToPhase(bad, 1.0f));
+    }
+    for (float badFreq : { qnan, pinf, ninf })
+    {
+        ASSERT_EQ(0.0f, ColorTheme::MapIterationToPhase(12.5f, badFreq));
+    }
+
+    // BuildHistogramCdf ignores non-finite values safely (requires >= 16 finite escaped samples).
+    const std::vector<float> mixed = {
+        qnan,  pinf,  ninf,  -1.0f,  2.0f,   5.0f,
+        10.0f, 15.0f, 25.0f,  40.0f, 60.0f,  80.0f,
+        qnan, 110.0f, 150.0f, pinf, 200.0f, 250.0f,
+        300.0f, 350.0f, 400.0f, 500.0f, -1.0f, ninf
+    };
+    const HistogramCdf cdf = ColorTheme::BuildHistogramCdf(mixed, mixed.size(), FractalType::Mandelbrot);
+    ASSERT_TRUE(cdf.valid);
+    ASSERT_TRUE(std::isfinite(cdf.minVal));
+    ASSERT_TRUE(std::isfinite(cdf.invSpan));
+
+    const std::vector<float> onlyBad = { qnan, pinf, ninf, -1.0f };
+    ASSERT_FALSE(ColorTheme::BuildHistogramCdf(onlyBad, onlyBad.size()).valid);
+
+    // Recolor handles non-finite iterations, subpixels, frequency, phaseOffset, lighting, and histogram mode without UB.
+    PaletteSettings badPal{};
+    badPal.theme.SetPreset(PresetTheme::Inferno);
+    badPal.frequency = qnan;
+    badPal.phaseOffset = pinf;
+    badPal.interiorColor = 0xFF223344u;
+    badPal.lighting.enabled = true;
+    badPal.lighting.azimuthDeg = qnan;
+    badPal.lighting.elevationDeg = pinf;
+    badPal.lighting.strength = 1.2f;
+    badPal.histogramEqualize = true;
+
+    std::vector<SubpixelSamples> badSubs{
+        SubpixelSamples{ 0, qnan, { qnan, pinf, ninf, 10.0f } },
+        SubpixelSamples{ 5, 1.0f, { qnan, -1.0f, 42.0f, pinf } }
+    };
+
+    for (FractalType ft : { FractalType::Mandelbrot, FractalType::Newton })
+    {
+        for (bool filter : { false, true })
+        {
+            std::vector<uint32_t> out(mixed.size(), 0u);
+            badPal.theme.Recolor(mixed, out.data(), out.size(), badPal,
+                RecolorContext{ ft, 6, &badSubs, filter });
+            for (uint32_t px : out)
+            {
+                ASSERT_EQ(0xFFu, (px >> 24) & 0xFFu);
+            }
+        }
+    }
+}
+
+TEST_CASE(ColorTheme, EncodeTrapPotential_RoundTripsMapIterationToPhase)
+{
+    for (double targetPhase : { 0.0, 0.25, 0.75, 1.5, 3.0, 6.0, 12.0 })
+    {
+        const float encodedIter = detail::EncodeTrapPotential(targetPhase);
+        ASSERT_TRUE(std::isfinite(encodedIter));
+        ASSERT_GE(encodedIter, 0.0f);
+        const float roundTrippedPhase = ColorTheme::MapIterationToPhase(encodedIter, 1.0f);
+        ASSERT_NEAR(static_cast<float>(targetPhase), roundTrippedPhase, 1e-4f);
+    }
+}
+
 
 

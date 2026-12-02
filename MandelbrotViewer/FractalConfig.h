@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <span>
 
 namespace Mandelbrot
 {
@@ -27,21 +28,21 @@ namespace Mandelbrot
 
     inline int NewtonBasin(float encoded) noexcept
     {
-        if (encoded < 0.0f) return -1;
+        if (!std::isfinite(encoded) || encoded < 0.0f) return -1;
         const uint32_t basin = std::bit_cast<uint32_t>(encoded) & 3u;
         return static_cast<int>(basin < 3u ? basin : 2u);
     }
 
     inline float DecodeNewtonSteps(float encoded) noexcept
     {
-        if (encoded < 0.0f) return -1.0f;
+        if (!std::isfinite(encoded) || encoded < 0.0f) return -1.0f;
         const uint32_t bits = std::bit_cast<uint32_t>(encoded);
         return std::max(0.0f, std::bit_cast<float>(bits & ~3u) - 1.0f);
     }
 
     inline void DecodeNewtonIteration(float encoded, int& outRoot, float& outIter) noexcept
     {
-        if (encoded < 0.0f)
+        if (!std::isfinite(encoded) || encoded < 0.0f)
         {
             outRoot = -1;
             outIter = -1.0f;
@@ -64,6 +65,41 @@ namespace Mandelbrot
         OrbitTrapRing = 4
     };
 
+    struct ColoringModeDescriptor
+    {
+        ColoringMode mode;
+        const wchar_t* displayName;
+        std::span<const char* const> cliAliases;
+    };
+
+    inline const std::array<ColoringModeDescriptor, 5>& GetAllColoringModeDescriptors() noexcept
+    {
+        static constexpr const char* const kEscapeAliases[] = { "escapetime", "escapetimestandard", "standard", "escape" };
+        static constexpr const char* const kStripeAliases[] = { "stripe", "stripeaverage", "stripes" };
+        static constexpr const char* const kPointAliases[] = { "trappoint", "orbittrappoint", "orbittraporiginpoint", "point", "origin" };
+        static constexpr const char* const kCrossAliases[] = { "trapcross", "orbittrapcross", "orbittrapcrossstalks", "cross", "stalks", "pickover" };
+        static constexpr const char* const kRingAliases[] = { "trapring", "orbittrapring", "orbittrapunitring", "ring", "circle" };
+
+        static const std::array<ColoringModeDescriptor, 5> descriptors{{
+            { ColoringMode::EscapeTime,     L"Escape Time (Standard)",      kEscapeAliases },
+            { ColoringMode::StripeAverage,  L"Stripe Average",              kStripeAliases },
+            { ColoringMode::OrbitTrapPoint, L"Orbit Trap (Origin Point)",   kPointAliases  },
+            { ColoringMode::OrbitTrapCross, L"Orbit Trap (Cross / Stalks)", kCrossAliases  },
+            { ColoringMode::OrbitTrapRing,  L"Orbit Trap (Unit Ring)",      kRingAliases   }
+        }};
+        return descriptors;
+    }
+
+    inline const ColoringModeDescriptor& GetColoringModeDescriptor(ColoringMode mode) noexcept
+    {
+        const auto& descriptors = GetAllColoringModeDescriptors();
+        for (const auto& desc : descriptors)
+        {
+            if (desc.mode == mode) return desc;
+        }
+        return descriptors[0];
+    }
+
     inline constexpr std::array<ColoringMode, 5> GetAllColoringModes() noexcept
     {
         return {
@@ -75,17 +111,9 @@ namespace Mandelbrot
         };
     }
 
-    inline constexpr wchar_t const* GetColoringModeName(ColoringMode mode) noexcept
+    inline wchar_t const* GetColoringModeName(ColoringMode mode) noexcept
     {
-        switch (mode)
-        {
-        case ColoringMode::StripeAverage:  return L"Stripe Average";
-        case ColoringMode::OrbitTrapPoint: return L"Orbit Trap (Origin Point)";
-        case ColoringMode::OrbitTrapCross: return L"Orbit Trap (Cross / Stalks)";
-        case ColoringMode::OrbitTrapRing:  return L"Orbit Trap (Unit Ring)";
-        case ColoringMode::EscapeTime:
-        default:                           return L"Escape Time (Standard)";
-        }
+        return GetColoringModeDescriptor(mode).displayName;
     }
 
     // Automatic selects supported CPU optimizations, including guarded deep-zoom
@@ -107,8 +135,6 @@ namespace Mandelbrot
     struct FractalConfig
     {
         FractalType fractalType{ FractalType::Mandelbrot };
-        double centerX{ -0.75 };
-        double centerY{ 0.0 };
         BigFloat hpCenterX{ -0.75 };
         BigFloat hpCenterY{ 0.0 };
         double zoom{ 1.0 }; // Viewport span = 3.0 / zoom
@@ -123,10 +149,11 @@ namespace Mandelbrot
         BigFloat juliaX{ -0.75 };
         BigFloat juliaY{ 0.0 };
 
+        double CenterX() const noexcept { return hpCenterX.ToDouble(); }
+        double CenterY() const noexcept { return hpCenterY.ToDouble(); }
+
         void SetCenter(double x, double y)
         {
-            centerX = x;
-            centerY = y;
             hpCenterX = BigFloat(x);
             hpCenterY = BigFloat(y);
         }
@@ -135,30 +162,6 @@ namespace Mandelbrot
         {
             hpCenterX = x;
             hpCenterY = y;
-            centerX = x.ToDouble();
-            centerY = y.ToDouble();
-        }
-
-        // Syncs each high-precision coordinate independently when a caller only modified
-        // double centerX or centerY, preserving high-precision bits on the untouched axis.
-        void ResolveHpCenter(BigFloat& outX, BigFloat& outY) const noexcept
-        {
-            if (std::abs(hpCenterX.ToDouble() - centerX) > 1e-14)
-            {
-                outX = BigFloat(centerX);
-            }
-            else if (&outX != &hpCenterX)
-            {
-                outX = hpCenterX;
-            }
-            if (std::abs(hpCenterY.ToDouble() - centerY) > 1e-14)
-            {
-                outY = BigFloat(centerY);
-            }
-            else if (&outY != &hpCenterY)
-            {
-                outY = hpCenterY;
-            }
         }
     };
 }

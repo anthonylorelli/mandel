@@ -2,7 +2,7 @@
 
 #include "MainWindow.g.h"
 #include "MandelbrotEngine.h"
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
 #include "ViewState.h"
 #include "BackgroundRenderer.h"
 #include "FramePresentation.h"

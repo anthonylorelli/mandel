@@ -14,6 +14,7 @@
 #include "FractalCatalog.h"
 #include "JuliaView.h"
 #include "ViewportNavigation.h"
+#include "ViewportTransform.h"
 
 #include <algorithm>
 #include <chrono>
@@ -513,7 +514,7 @@ namespace Mandelbrot
             start.maxIterations < 1 || (autoScaleIterations && baseIterations < 1) ||
             !std::isfinite(start.hpCenterX.ToDouble()) || !std::isfinite(start.hpCenterY.ToDouble()) ||
             !std::isfinite(targetX.ToDouble()) || !std::isfinite(targetY.ToDouble()) ||
-            !std::isfinite(frequency) || !(frequency > 0.0f) || !std::isfinite(phase))
+            !palette.HasValidFrequencyAndPhase())
         {
             throw std::invalid_argument("Invalid Console ASCII dimensions, zoom, iteration, or playback parameters.");
         }
@@ -521,11 +522,7 @@ namespace Mandelbrot
         {
             throw std::invalid_argument("Invalid custom ASCII charset.");
         }
-        if (!std::isfinite(lighting.azimuthDeg) || !std::isfinite(lighting.elevationDeg) || !std::isfinite(lighting.strength) ||
-            lighting.elevationDeg < DirectionalLightingParams::MinElevationDeg ||
-            lighting.elevationDeg > DirectionalLightingParams::MaxElevationDeg ||
-            lighting.strength < DirectionalLightingParams::MinStrength ||
-            lighting.strength > DirectionalLightingParams::MaxStrength)
+        if (!palette.HasValidLighting())
         {
             throw std::invalid_argument("Invalid 3D directional lighting parameters.");
         }
@@ -770,20 +767,14 @@ namespace Mandelbrot
             const double zoomRatio = currentConfig.zoom / temporalState->config.zoom;
             if (sameJulia && zoomRatio >= 0.5 && zoomRatio <= 2.0)
             {
-                BigFloat currHpX;
-                BigFloat currHpY;
-                BigFloat prevHpX;
-                BigFloat prevHpY;
-                currentConfig.ResolveHpCenter(currHpX, currHpY);
-                temporalState->config.ResolveHpCenter(prevHpX, prevHpY);
-
-                currSpanX = 3.0 / std::max(currentConfig.zoom, 1e-12);
-                currSpanY = currSpanX * (static_cast<double>(pixelHeight) / static_cast<double>(pixelWidth));
-                prevSpanX = 3.0 / std::max(temporalState->config.zoom, 1e-12);
-                prevSpanY = prevSpanX * (static_cast<double>(temporalState->config.height) /
-                                         static_cast<double>(temporalState->config.width));
-                deltaCenterX = (currHpX - prevHpX).ToDouble();
-                deltaCenterY = (currHpY - prevHpY).ToDouble();
+                const auto currVt = ViewportTransform::FromRenderConfig(currentConfig);
+                const auto prevVt = ViewportTransform::FromRenderConfig(temporalState->config);
+                currSpanX = currVt.spanX;
+                currSpanY = currVt.spanY;
+                prevSpanX = prevVt.spanX;
+                prevSpanY = prevVt.spanY;
+                deltaCenterX = (currentConfig.hpCenterX - temporalState->config.hpCenterX).ToDouble();
+                deltaCenterY = (currentConfig.hpCenterY - temporalState->config.hpCenterY).ToDouble();
 
                 if (std::isfinite(deltaCenterX) && std::isfinite(deltaCenterY) &&
                     std::abs(deltaCenterX) < prevSpanX && std::abs(deltaCenterY) < prevSpanY)
@@ -1056,7 +1047,6 @@ namespace Mandelbrot
         : m_options(options)
         , m_config(options.start)
         , m_displayedConfig(options.start)
-        , m_theme(options.theme)
         , m_engine(options.useGpu ? ExecutionMode::Gpu : ExecutionMode::Automatic)
         , m_isZooming(options.autoZoom)
         , m_zoomIn(options.zoomIn)
@@ -1070,7 +1060,6 @@ namespace Mandelbrot
     {
         m_config.renderStride = 1;
         m_config.edgeRefine = false;
-        m_config.ResolveHpCenter(m_config.hpCenterX, m_config.hpCenterY);
         RefreshCharset();
         Resize(initialCols, initialRows);
         SyncRecommendedIterations();
@@ -1169,20 +1158,12 @@ namespace Mandelbrot
         }
 
         const auto colorStart = std::chrono::steady_clock::now();
-        m_theme.Recolor(
+        m_options.palette.theme.Recolor(
             m_iterations,
             m_pixels.data(),
             pixelCount,
-            m_options.frequency,
-            m_options.phase,
-            m_options.invert,
-            m_options.interior,
-            m_config.fractalType,
-            m_config.width,
-            &m_subpixelSamples,
-            true,
-            &m_options.lighting,
-            m_options.histogramEqualize);
+            m_options.palette,
+            RecolorContext{ m_config.fractalType, m_config.width, &m_subpixelSamples, true });
         const std::string ascii = RenderAsciiFrameStabilized(
             m_iterations,
             m_pixels,
@@ -1343,8 +1324,8 @@ namespace Mandelbrot
         case ConsoleKeyAction::ZoomInStep:
             MandelbrotEngine::ZoomViewport(
                 m_config, 2.0,
-                static_cast<double>(m_config.width) * 0.5,
-                static_cast<double>(m_config.height) * 0.5);
+                (static_cast<double>(m_config.width) - 1.0) * 0.5,
+                (static_cast<double>(m_config.height) - 1.0) * 0.5);
             m_targetX = m_config.hpCenterX;
             m_targetY = m_config.hpCenterY;
             m_hasActiveRandomTarget = false;
@@ -1355,8 +1336,8 @@ namespace Mandelbrot
         case ConsoleKeyAction::ZoomOutStep:
             MandelbrotEngine::ZoomViewport(
                 m_config, 0.5,
-                static_cast<double>(m_config.width) * 0.5,
-                static_cast<double>(m_config.height) * 0.5);
+                (static_cast<double>(m_config.width) - 1.0) * 0.5,
+                (static_cast<double>(m_config.height) - 1.0) * 0.5);
             m_targetX = m_config.hpCenterX;
             m_targetY = m_config.hpCenterY;
             m_hasActiveRandomTarget = false;
@@ -1433,9 +1414,10 @@ namespace Mandelbrot
             const auto& presets = GetAllPresets();
             if (!presets.empty())
             {
-                auto it = std::find(presets.begin(), presets.end(), m_theme.CurrentPreset());
+                auto& theme = m_options.palette.theme;
+                auto it = std::find(presets.begin(), presets.end(), theme.CurrentPreset());
                 const size_t nextIdx = (it == presets.end()) ? 0u : ((static_cast<size_t>(it - presets.begin()) + 1u) % presets.size());
-                m_theme.SetPreset(presets[nextIdx]);
+                theme.SetPreset(presets[nextIdx]);
                 m_temporalState.Reset();
             }
             return true;

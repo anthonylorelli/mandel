@@ -183,11 +183,13 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClInclude>
     <ClInclude Include="ColorTheme.h" />
+    <ClInclude Include="PaletteSettings.h" />
     <ClInclude Include="HighPrecision.h" />
     <ClInclude Include="FractalCatalog.h" />
     <ClInclude Include="FractalConfig.h" />
     <ClInclude Include="FractalFormulas.h" />
     <ClInclude Include="ViewportNavigation.h" />
+    <ClInclude Include="ViewportTransform.h" />
     <ClInclude Include="RenderPass.h" />
     <ClInclude Include="AutoExplore.h" />
     <ClInclude Include="JuliaSolver.h" />

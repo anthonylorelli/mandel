@@ -1,5 +1,5 @@
 #pragma once
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
 #include "JuliaView.h"
 #include "MandelbrotEngine.h"
 
@@ -47,14 +47,8 @@ namespace Mandelbrot
         FractalConfig view;
         int width{ DefaultStillImageWidth };
         int height{ DefaultStillImageHeight };
-        ColorTheme theme;
-        float frequency{ 1.0f };
-        float phase{ 0.0f };
-        bool invert{ false };
+        PaletteSettings palette{};
         bool useGpu{ true };
-        uint32_t interior{ 0xFF000000 };
-        DirectionalLightingParams lighting{};
-        bool histogramEqualize{ false };
 
         double Megapixels() const noexcept
         {
@@ -84,7 +78,7 @@ namespace Mandelbrot
             if (!std::isfinite(view.zoom) || view.zoom < MandelbrotEngine::MinZoom || view.zoom > MandelbrotEngine::MaxZoom ||
                 view.maxIterations < 1 ||
                 !std::isfinite(view.hpCenterX.ToDouble()) || !std::isfinite(view.hpCenterY.ToDouble()) ||
-                !std::isfinite(frequency) || !(frequency > 0.0f) || !std::isfinite(phase))
+                !palette.HasValidFrequencyAndPhase())
             {
                 throw std::invalid_argument("Invalid image view coordinates, zoom, iteration budget, or palette parameters.");
             }
@@ -99,11 +93,7 @@ namespace Mandelbrot
                     throw std::invalid_argument("Invalid Julia parameter coordinates.");
                 }
             }
-            if (!std::isfinite(lighting.azimuthDeg) || !std::isfinite(lighting.elevationDeg) || !std::isfinite(lighting.strength) ||
-                lighting.elevationDeg < DirectionalLightingParams::MinElevationDeg ||
-                lighting.elevationDeg > DirectionalLightingParams::MaxElevationDeg ||
-                lighting.strength < DirectionalLightingParams::MinStrength ||
-                lighting.strength > DirectionalLightingParams::MaxStrength)
+            if (!palette.HasValidLighting())
             {
                 throw std::invalid_argument("Invalid 3D directional lighting parameters.");
             }

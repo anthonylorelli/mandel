@@ -188,6 +188,18 @@ namespace Mandelbrot
         }
     }
 
+    void ApplyViewStateJson(const std::string& jsonUtf8, MoviePlan& plan, bool& outLoadedIterations)
+    {
+        ViewState state{ plan.start, plan.palette };
+        ApplyViewStateJson(jsonUtf8, state, outLoadedIterations);
+        plan.start = std::move(state.config);
+        plan.palette = std::move(state.palette);
+        if (outLoadedIterations)
+        {
+            plan.baseIterations = plan.start.maxIterations;
+        }
+    }
+
     CliParseResult ParseMovieCli(const std::vector<std::wstring>& args)
     {
         CliParseResult result;
@@ -1072,22 +1084,22 @@ namespace Mandelbrot
             if (coloringMode) plan.start.coloringMode = *coloringMode;
 
             // 7. Color & theme overrides.
-            if (themePreset) plan.theme.SetPreset(*themePreset);
-            if (frequency) plan.frequency = *frequency;
-            if (phase) plan.phase = *phase;
-            if (invert) plan.invert = *invert;
-            if (interiorColor) plan.interior = *interiorColor;
-            if (histogramEqualize) plan.histogramEqualize = *histogramEqualize;
-            if (lightAzimuth) plan.lighting.azimuthDeg = *lightAzimuth;
-            if (lightElevation) plan.lighting.elevationDeg = *lightElevation;
-            if (lightStrength) plan.lighting.strength = *lightStrength;
+            if (themePreset) plan.palette.theme.SetPreset(*themePreset);
+            if (frequency) plan.palette.frequency = *frequency;
+            if (phase) plan.palette.phaseOffset = *phase;
+            if (invert) plan.palette.invert = *invert;
+            if (interiorColor) plan.palette.interiorColor = *interiorColor;
+            if (histogramEqualize) plan.palette.histogramEqualize = *histogramEqualize;
+            if (lightAzimuth) plan.palette.lighting.azimuthDeg = *lightAzimuth;
+            if (lightElevation) plan.palette.lighting.elevationDeg = *lightElevation;
+            if (lightStrength) plan.palette.lighting.strength = *lightStrength;
             if (lightingEnabled)
             {
-                plan.lighting.enabled = *lightingEnabled;
+                plan.palette.lighting.enabled = *lightingEnabled;
             }
             else if (lightAzimuth || lightElevation || lightStrength)
             {
-                plan.lighting.enabled = true;
+                plan.palette.lighting.enabled = true;
             }
 
             // 8. Rendering overrides.
@@ -1134,14 +1146,8 @@ namespace Mandelbrot
                 imagePlan.view = plan.start;
                 imagePlan.width = plan.width;
                 imagePlan.height = plan.height;
-                imagePlan.theme = plan.theme;
-                imagePlan.frequency = plan.frequency;
-                imagePlan.phase = plan.phase;
-                imagePlan.invert = plan.invert;
+                imagePlan.palette = plan.palette;
                 imagePlan.useGpu = plan.useGpu;
-                imagePlan.interior = plan.interior;
-                imagePlan.lighting = plan.lighting;
-                imagePlan.histogramEqualize = plan.histogramEqualize;
                 imagePlan.Validate();
 
                 result.action = CliAction::ExportImage;
@@ -1155,13 +1161,7 @@ namespace Mandelbrot
             {
                 ConsoleAsciiOptions consoleOpts;
                 consoleOpts.start = plan.start;
-                consoleOpts.theme = plan.theme;
-                consoleOpts.frequency = plan.frequency;
-                consoleOpts.phase = plan.phase;
-                consoleOpts.invert = plan.invert;
-                consoleOpts.interior = plan.interior;
-                consoleOpts.lighting = plan.lighting;
-                consoleOpts.histogramEqualize = plan.histogramEqualize;
+                consoleOpts.palette = plan.palette;
 
                 consoleOpts.cols = resolvedAsciiCols;
                 consoleOpts.rows = resolvedAsciiRows;

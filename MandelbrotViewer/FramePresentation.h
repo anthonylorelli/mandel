@@ -1,5 +1,6 @@
 #pragma once
 #include "MandelbrotEngine.h"
+#include "ViewportTransform.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -48,17 +49,17 @@ namespace Mandelbrot
     // Pixel-boundary coordinates: a sample at index (x,y) is located at (x+0.5,y+0.5).
     inline FrameTransform FrameToViewport(const MandelbrotConfig& frame, const MandelbrotConfig& view)
     {
-        if (frame.width <= 0 || view.width <= 0 || !(frame.zoom > 0.0) || !(view.zoom > 0.0)) return {};
-        BigFloat frameCx, frameCy, viewCx, viewCy;
-        frame.ResolveHpCenter(frameCx, frameCy);
-        view.ResolveHpCenter(viewCx, viewCy);
-        const double pixelsPerUnit = (view.zoom / 3.0) * view.width;
-        const double scale = (view.zoom / frame.zoom) * (static_cast<double>(view.width) / frame.width);
+        if (frame.width <= 0 || frame.height <= 0 || view.width <= 0 || view.height <= 0 ||
+            !(frame.zoom > 0.0) || !(view.zoom > 0.0)) return {};
+        const auto frameVt = ViewportTransform::FromRenderConfig(frame);
+        const auto viewVt = ViewportTransform::FromRenderConfig(view);
+        const double pixelsPerUnit = viewVt.PixelsPerUnit();
+        const double scale = (viewVt.zoom / frameVt.zoom) * (static_cast<double>(view.width) / frame.width);
         return { scale,
             view.width * 0.5 - frame.width * 0.5 * scale +
-                (frameCx - viewCx).ToDouble() * pixelsPerUnit,
+                (frame.hpCenterX - view.hpCenterX).ToDouble() * pixelsPerUnit,
             view.height * 0.5 - frame.height * 0.5 * scale +
-                (viewCy - frameCy).ToDouble() * pixelsPerUnit };
+                (view.hpCenterY - frame.hpCenterY).ToDouble() * pixelsPerUnit };
     }
 
     inline bool FrameCoversViewport(const MandelbrotConfig& frame, const MandelbrotConfig& view)
@@ -82,16 +83,13 @@ namespace Mandelbrot
     {
         if (progress <= 0.0 || !(from.zoom > 0.0) || !(to.zoom > 0.0)) return from;
         if (progress >= 1.0) return to;
-        BigFloat fromCx, fromCy, toCx, toCy;
-        from.ResolveHpCenter(fromCx, fromCy);
-        to.ResolveHpCenter(toCx, toCy);
         auto view = to;
         const double ratio = to.zoom / from.zoom;
         const double scale = 1.0 + progress * (ratio - 1.0);
         view.zoom = std::clamp(from.zoom * scale, MandelbrotEngine::MinZoom, MandelbrotEngine::MaxZoom);
         const BigFloat weight(progress * ratio / scale);
-        view.SetCenter(fromCx + (toCx - fromCx) * weight,
-            fromCy + (toCy - fromCy) * weight);
+        view.SetCenter(from.hpCenterX + (to.hpCenterX - from.hpCenterX) * weight,
+            from.hpCenterY + (to.hpCenterY - from.hpCenterY) * weight);
         return view;
     }
 
