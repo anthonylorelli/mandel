@@ -66,9 +66,14 @@ namespace Mandelbrot
         const FractalConfig& innerKeyframe,
         int featherPx = 4) noexcept;
 
+    inline constexpr size_t kZoomOutEqualizeChunk = 4;
+
     ZoomPyramidPlan PlanZoomKeyframes(const MoviePlan& plan);
 
     size_t ComputeZoomPyramidChunkSize(int keyframeWidth, int keyframeHeight) noexcept;
+    size_t ComputeZoomPyramidChunkEnd(size_t chunkStart, size_t totalKeyframes, size_t maxChunk) noexcept;
+    bool ShouldSkipZoomOutInnerRect(size_t keyframeIndex, bool autoScaleIterations) noexcept;
+    uint64_t EstimateZoomPyramidWorkPixels(const ZoomPyramidPlan& pyramid, bool autoScaleIterations) noexcept;
 
     // Resamples an output movie frame from one keyframe (or crossfades across two overlapping
     // keyframes in linear light), with optional fused radial shutter blur.

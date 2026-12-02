@@ -46,6 +46,88 @@ namespace Mandelbrot
             const std::atomic<bool>* cancelToken = nullptr);
 
     private:
+        struct EnsureContext
+        {
+            FractalType type{ FractalType::Mandelbrot };
+            bool hasDualMemory{ false };
+            bool supportsBla{ false };
+            int width{ 0 };
+            int height{ 0 };
+            int maxIter{ 0 };
+            double clampedZoom{ 1.0 };
+            double spanX{ 0.0 };
+            double spanY{ 0.0 };
+            double stepX{ 0.0 };
+            double stepY{ 0.0 };
+            double centerPosX{ 0.0 };
+            double centerPosY{ 0.0 };
+            int activeLimbs{ 4 };
+            bool samePreparedGrid{ false };
+            double maxReuseDiffX{ 0.0 };
+            double maxReuseDiffY{ 0.0 };
+            const BigFloat* centerX{ nullptr };
+            const BigFloat* centerY{ nullptr };
+        };
+
+        struct CandidateOrbitState
+        {
+            BigFloat refCx{};
+            BigFloat refCy{};
+            BigFloat endZx{};
+            BigFloat endZy{};
+            double refPosX{ 0.0 };
+            double refPosY{ 0.0 };
+            int orbitLen{ 0 };
+            int computedMaxIter{ 0 };
+            int activeLimbs{ 4 };
+            double searchZoom{ 0.0 };
+            bool escaped{ false };
+        };
+
+        static int StepBigFloatOrbit(
+            FractalType type,
+            bool hasDualMemory,
+            const BigFloat& cRefX,
+            const BigFloat& cRefY,
+            int startM,
+            int targetMaxIter,
+            BigFloat& ioZx,
+            BigFloat& ioZy,
+            std::vector<ComplexOrbitPoint>& outOrbit,
+            bool& outEscaped,
+            int orbitLimbs,
+            const std::atomic<bool>* cancelToken);
+
+        bool TryReuseOrExtendOrbit(
+            const EnsureContext& ctx,
+            double& outRefPosX,
+            double& outRefPosY,
+            int& outBestRefLen,
+            const std::atomic<bool>* cancelToken,
+            bool& outCanceled);
+
+        bool ComputeInitialReferenceOrbit(
+            const EnsureContext& ctx,
+            int initTargetMaxIter,
+            int freshLimbs,
+            CandidateOrbitState& outCandidate,
+            const std::atomic<bool>* cancelToken);
+
+        bool SearchBestCandidate8x8(
+            const EnsureContext& ctx,
+            int initTargetMaxIter,
+            int freshLimbs,
+            CandidateOrbitState& ioCandidate,
+            const std::atomic<bool>* cancelToken);
+
+        bool EnsureBlaTable(
+            const EnsureContext& ctx,
+            ExecutionMode executionMode,
+            double refPosX,
+            double refPosY,
+            int bestRefLen,
+            const std::atomic<bool>* cancelToken);
+
         int m_minActiveLimbs{ 0 };
         bool m_hasPreferredAnchor{ false };
         BigFloat m_anchorX{};

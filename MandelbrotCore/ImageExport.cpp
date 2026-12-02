@@ -11,8 +11,10 @@
 #endif
 
 #include "ImageExport.h"
+#include "BandRenderer.h"
 #include "ExportPathUtils.h"
 #include "GpuFractalSolver.h"
+#include "ViewStateJson.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,13 +30,6 @@ namespace Mandelbrot
 {
     namespace
     {
-        struct ScopedExecutionMode
-        {
-            MandelbrotEngine& engine;
-            ExecutionMode previous;
-            ~ScopedExecutionMode() { engine.SetExecutionMode(previous); }
-        };
-
 #ifdef _WIN32
         struct Canceled {};
 
@@ -82,38 +77,12 @@ namespace Mandelbrot
 
         std::wstring ExceptionMessageToWide(const std::exception& error)
         {
-            const std::string message(error.what());
+            const std::string_view message(error.what());
             if (message.empty())
             {
                 return L"Unexpected image export error.";
             }
-            const int needed = MultiByteToWideChar(
-                CP_UTF8, MB_ERR_INVALID_CHARS, message.data(), static_cast<int>(message.size()), nullptr, 0);
-            if (needed > 0)
-            {
-                std::wstring out(static_cast<size_t>(needed), L'\0');
-                MultiByteToWideChar(
-                    CP_UTF8, MB_ERR_INVALID_CHARS, message.data(), static_cast<int>(message.size()), out.data(), needed);
-                return out;
-            }
-            const int acpNeeded = MultiByteToWideChar(
-                CP_ACP, 0, message.data(), static_cast<int>(message.size()), nullptr, 0);
-            if (acpNeeded > 0)
-            {
-                std::wstring out(static_cast<size_t>(acpNeeded), L'\0');
-                MultiByteToWideChar(
-                    CP_ACP, 0, message.data(), static_cast<int>(message.size()), out.data(), acpNeeded);
-                return out;
-            }
-            std::wstring fallback;
-            fallback.reserve(message.size());
-            for (unsigned char c : message) fallback.push_back(static_cast<wchar_t>(c));
-            return fallback;
-        }
-
-        std::wstring CreateUniqueStagingFile(const std::wstring& destination)
-        {
-            return detail::CreateUniqueSiblingStagingFile(destination, "Cannot create PNG output");
+            return detail::Utf8ToWide(message);
         }
 
         // Streams horizontal BGRA scanline strips sequentially into a lossless PNG via WIC,
@@ -365,27 +334,16 @@ namespace Mandelbrot
         {
             // Keep peak per-band VRAM buffers (subOutBuf 16B/px, activeStateBuf 20B/px) well under
             // D3D11's 128 MB safe cap even at 16K widths (15360..16384 px).
-            const int maxStripByMem = std::max(
-                1,
-                static_cast<int>((3ULL * 1024 * 1024) / static_cast<size_t>(width)) - 2);
-            const bool gpuMultiPassEligible =
-                (camera.fractalType == FractalType::Mandelbrot &&
-                 !camera.juliaSet &&
-                 camera.zoom >= GpuPerturbationThreshold);
-            const uint64_t effectiveDispatchIters = static_cast<uint64_t>(
-                gpuMultiPassEligible
-                    ? std::min(std::max(1, camera.maxIterations), 12288)
-                    : std::max(1, camera.maxIterations));
-            const uint64_t maxStripByTdr64 = 12'000'000'000ULL /
-                (static_cast<uint64_t>(width) * effectiveDispatchIters);
-            const int maxStripByTdr = static_cast<int>(
-                std::clamp<uint64_t>(maxStripByTdr64, 16ULL, static_cast<uint64_t>(height)));
-
+            constexpr uint64_t kStillImageGpuMemBudget = 3ULL * 1024 * 1024;
             if (requestedBandRows > 0)
             {
+                const int maxStripByMem = std::max(
+                    1,
+                    static_cast<int>(kStillImageGpuMemBudget / static_cast<size_t>(width)) - 2);
                 return std::clamp(requestedBandRows, 1, std::min(height, maxStripByMem));
             }
-            return std::min({ height, 512, maxStripByMem, maxStripByTdr });
+            return detail::ComputeGpuBandRows(
+                camera, width, height, std::min(height, 512), kStillImageGpuMemBudget);
         }
 
         if (requestedBandRows > 0)
@@ -424,11 +382,11 @@ namespace Mandelbrot
         MandelbrotEngine& engine = sharedEngine ? *sharedEngine : *localEngine;
         const ExecutionMode previousMode = engine.GetExecutionMode();
         const ExecutionMode effectiveMode = (previousMode == ExecutionMode::Scalar) ? ExecutionMode::Scalar : requestedMode;
-        ScopedExecutionMode modeGuard{ engine, previousMode };
+        detail::ScopedExecutionMode modeGuard{ engine, previousMode };
         engine.SetExecutionMode(effectiveMode);
 
         const FractalConfig camera = plan.RenderCamera();
-        const BigFloat step = BigFloat(3.0 / camera.zoom).Mul(BigFloat(1.0 / static_cast<double>(camera.width)));
+        const BigFloat step = detail::ComputeHorizontalBandStep(camera);
 
         if (!sharedEngine && !camera.juliaSet && camera.zoom >= GpuPerturbationThreshold)
         {
@@ -470,44 +428,33 @@ namespace Mandelbrot
                 engine.PrepareDeepReference(camera, &cancel);
                 if (cancel.load(std::memory_order_relaxed)) return false;
 
-                bool gpuOk = true;
-                while (row < camera.height && gpuOk)
-                {
-                    if (cancel.load(std::memory_order_relaxed)) return false;
-                    const int rows = std::min(gpuBandRows, camera.height - row);
-                    const int topHalo = (row > 0) ? 1 : 0;
-                    const int bottomHalo = (row + rows < camera.height) ? 1 : 0;
-                    const int firstRow = row - topHalo;
-                    const int bandHeight = rows + topHalo + bottomHalo;
-                    const BigFloat rowOffset((camera.height - bandHeight) * 0.5 - firstRow);
-
-                    FractalConfig band = camera;
-                    band.height = bandHeight;
-                    band.SetCenter(camera.hpCenterX, camera.hpCenterY + step.Mul(rowOffset));
-
-                    gpuBandPixels.resize(static_cast<size_t>(camera.width) * static_cast<size_t>(rows));
-                    gpuOk = engine.RenderGpuMovieBand(
-                        band, topHalo, rows, row,
-                        plan.palette.theme, plan.palette.frequency, plan.palette.phaseOffset,
-                        plan.palette.invert, plan.palette.interiorColor,
-                        gpuBandPixels.data(), &cancel, false, nullptr, &plan.palette.lighting, histPtr);
-                    if (cancel.load(std::memory_order_relaxed)) return false;
-
-                    if (gpuOk)
+                bool callbackAborted = false;
+                const bool gpuOk = detail::ForEachHorizontalBand(
+                    camera, step, camera.height, 0, camera.height, 0, gpuBandRows, cancel,
+                    [&](const detail::HorizontalBandSlice& slice, const FractalConfig& band) -> bool
                     {
-                        if (onBand && !onBand(row, rows, gpuBandPixels.data()))
+                        gpuBandPixels.resize(static_cast<size_t>(camera.width) * static_cast<size_t>(slice.visibleRows));
+                        const bool ok = engine.RenderGpuMovieBand(
+                            band, slice.topHalo, slice.visibleRows, slice.globalRow,
+                            plan.palette.theme, plan.palette.frequency, plan.palette.phaseOffset,
+                            plan.palette.invert, plan.palette.interiorColor,
+                            gpuBandPixels.data(), &cancel, false, nullptr, &plan.palette.lighting, histPtr);
+                        if (!ok || cancel.load(std::memory_order_relaxed)) return false;
+
+                        if (onBand && !onBand(slice.globalRow, slice.visibleRows, gpuBandPixels.data()))
                         {
+                            callbackAborted = true;
                             return false;
                         }
-                        row += rows;
+                        row = slice.globalRow + slice.visibleRows;
                         if (progress)
                         {
                             progress(row, camera.height);
                         }
-                    }
-                }
+                        return true;
+                    });
 
-                if (cancel.load(std::memory_order_relaxed)) return false;
+                if (callbackAborted || cancel.load(std::memory_order_relaxed)) return false;
                 if (gpuOk && row == camera.height)
                 {
                     return gpuFrame.Finish(camera.width, camera.height, nullptr, nullptr);
@@ -530,48 +477,27 @@ namespace Mandelbrot
         if (cancel.load(std::memory_order_relaxed)) return false;
 
         const int cpuBandRows = ComputeStillImageBandRows(camera, false, bandRows);
-        std::vector<float> iterations;
-        std::vector<SubpixelSamples> subpixels;
-        std::vector<uint32_t> painted;
 
-        while (row < camera.height)
-        {
-            if (cancel.load(std::memory_order_relaxed)) return false;
-            const int rows = std::min(cpuBandRows, camera.height - row);
-            const int topHalo = (row > 0) ? 1 : 0;
-            const int bottomHalo = (row + rows < camera.height) ? 1 : 0;
-            const int firstRow = row - topHalo;
-            const int bandHeight = rows + topHalo + bottomHalo;
-            const size_t bandCount = static_cast<size_t>(camera.width) * static_cast<size_t>(bandHeight);
-            painted.resize(bandCount);
-            const BigFloat rowOffset((camera.height - bandHeight) * 0.5 - firstRow);
-
-            FractalConfig band = camera;
-            band.height = bandHeight;
-            band.SetCenter(camera.hpCenterX, camera.hpCenterY + step.Mul(rowOffset));
-            engine.Compute(band, iterations, &cancel, &subpixels);
-            if (cancel.load(std::memory_order_relaxed)) return false;
-
-            // Halo rows preserve complete 3x3 neighborhoods across band boundaries for
-            // subpixel refinement and 3D directional relief normals.
-            plan.palette.theme.Recolor(
-                iterations, painted.data(), bandCount,
-                plan.palette,
-                RecolorContext{ band.fractalType, band.width, &subpixels, false, histPtr });
-
-            const uint32_t* visiblePixels = painted.data() + static_cast<size_t>(topHalo) * static_cast<size_t>(camera.width);
-            if (onBand && !onBand(row, rows, visiblePixels))
+        // Halo rows preserve complete 3x3 neighborhoods across band boundaries for
+        // subpixel refinement and 3D directional relief normals.
+        return detail::RenderBandedRect(
+            camera, 0, 0, camera.width, camera.height, row, cpuBandRows, plan.palette.theme, plan.palette, histPtr, engine, cancel,
+            [&](const detail::HorizontalBandSlice& slice,
+                const uint32_t* visiblePixels,
+                int /*subWidth*/,
+                int /*leftHalo*/) -> bool
             {
-                return false;
-            }
-            row += rows;
-            if (progress)
-            {
-                progress(row, camera.height);
-            }
-        }
-
-        return true;
+                if (onBand && !onBand(slice.globalRow, slice.visibleRows, visiblePixels))
+                {
+                    return false;
+                }
+                row = slice.globalRow + slice.visibleRows;
+                if (progress)
+                {
+                    progress(row, camera.height);
+                }
+                return true;
+            });
     }
 
     std::vector<uint32_t> RenderStillImage(
@@ -626,36 +552,20 @@ namespace Mandelbrot
         }
 
 #ifdef _WIN32
-        std::wstring staging = CreateUniqueStagingFile(destination);
-        const std::wstring destWin32 = detail::ToExtendedWin32Path(destination);
-        try
+        detail::ScopedStagingFile staging(destination, "Cannot create PNG output");
         {
+            StreamingPngWriter writer(staging.StagingPath(), width, height);
+            const int stripRows = std::clamp(
+                static_cast<int>((4ULL * 1024 * 1024) / static_cast<size_t>(width)),
+                1, height);
+            for (int row = 0; row < height; row += stripRows)
             {
-                StreamingPngWriter writer(staging, width, height);
-                const int stripRows = std::clamp(
-                    static_cast<int>((4ULL * 1024 * 1024) / static_cast<size_t>(width)),
-                    1, height);
-                for (int row = 0; row < height; row += stripRows)
-                {
-                    const int rows = std::min(stripRows, height - row);
-                    writer.WriteRows(bgraPixels + static_cast<size_t>(row) * static_cast<size_t>(width), rows);
-                }
-                writer.Finish();
+                const int rows = std::min(stripRows, height - row);
+                writer.WriteRows(bgraPixels + static_cast<size_t>(row) * static_cast<size_t>(width), rows);
             }
-            if (!MoveFileExW(staging.c_str(), destWin32.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            {
-                throw std::system_error(GetLastError(), std::system_category(), "Cannot save PNG image");
-            }
-            staging.clear();
+            writer.Finish();
         }
-        catch (...)
-        {
-            if (!staging.empty())
-            {
-                DeleteFileW(staging.c_str());
-            }
-            throw;
-        }
+        staging.Commit("Cannot save PNG image");
 #else
         throw std::runtime_error("WIC PNG export is only supported on Windows.");
 #endif
@@ -722,21 +632,17 @@ namespace Mandelbrot
     void ImageExporter::Run(ImagePlan plan, std::wstring destination)
     {
 #ifdef _WIN32
-        std::wstring staging;
-        bool ownsStaging = false;
         try
         {
             ThrowIfCanceled(m_cancel);
-            staging = CreateUniqueStagingFile(destination);
-            const std::wstring destWin32 = detail::ToExtendedWin32Path(destination);
-            ownsStaging = true;
+            detail::ScopedStagingFile staging(destination, "Cannot create PNG output");
 
             ProgressiveImagePreviewBuilder previewBuilder;
             previewBuilder.Reset(plan.width, plan.height);
             auto lastPreviewUpdate = std::chrono::steady_clock::now() - std::chrono::seconds(1);
 
             {
-                StreamingPngWriter writer(staging, plan.width, plan.height);
+                StreamingPngWriter writer(staging.StagingPath(), plan.width, plan.height);
 
                 const bool completed = RenderImageBands(
                     plan,
@@ -776,11 +682,7 @@ namespace Mandelbrot
             }
 
             ThrowIfCanceled(m_cancel);
-            if (!MoveFileExW(staging.c_str(), destWin32.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            {
-                throw std::system_error(GetLastError(), std::system_category(), "Cannot save completed PNG image");
-            }
-            staging.clear();
+            staging.Commit("Cannot save completed PNG image");
         }
         catch (const Canceled&)
         {
@@ -798,10 +700,6 @@ namespace Mandelbrot
             m_error = L"Unexpected image export error.";
         }
 
-        if (ownsStaging && !staging.empty())
-        {
-            DeleteFileW(staging.c_str());
-        }
         m_finalizing.store(false, std::memory_order_relaxed);
         std::lock_guard lock(m_mutex);
         m_endTime = std::chrono::steady_clock::now();

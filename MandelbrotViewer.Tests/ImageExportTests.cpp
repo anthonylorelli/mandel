@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "ImageExport.h"
+#include "BandRenderer.h"
 #include "MovieCli.h"
 #include "ViewState.h"
 
@@ -748,4 +749,46 @@ TEST_CASE(ImageExport, CliFormatsProgressAndRunsHeadlessExportAndCancellation)
     ASSERT_EQ(130, RunImageExportCli(cancelOpts, cOut, cErr, &cancel, false));
     ASSERT_TRUE(cErr.str().find(L"canceled") != std::wstring::npos);
     ASSERT_TRUE(ReadBytes(cancelPng.path) == sentinel);
+}
+
+TEST_CASE(ImageExport, UnifiedBandRendererStillImageAndPartialResumeParity)
+{
+    std::atomic<bool> cancel{ false };
+    ImagePlan plan;
+    plan.width = 128;
+    plan.height = 64;
+    plan.view.fractalType = FractalType::BurningShip;
+    plan.view.SetCenter(-1.75, 0.03125);
+    plan.view.zoom = 32.0;
+    plan.view.maxIterations = 200;
+    plan.palette.theme.SetPreset(PresetTheme::Inferno);
+    plan.palette.lighting.enabled = true;
+    plan.palette.lighting.azimuthDeg = 120.0f;
+    plan.palette.lighting.elevationDeg = 40.0f;
+    plan.palette.lighting.strength = 0.9f;
+    plan.useGpu = false;
+
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+    const auto singleBand = RenderStillImage(plan, cancel, {}, 64, &engine);
+    const auto multiBand11 = RenderStillImage(plan, cancel, {}, 11, &engine);
+    const auto oneRowBands = RenderStillImage(plan, cancel, {}, 1, &engine);
+
+    ASSERT_EQ(static_cast<size_t>(plan.width) * static_cast<size_t>(plan.height), singleBand.size());
+    ASSERT_TRUE(singleBand == multiBand11);
+    ASSERT_TRUE(singleBand == oneRowBands);
+
+    // Verify partial mid-image resume (simulating GPU-to-CPU mid-image fallback at row 23) is bit-identical.
+    std::vector<uint32_t> resumed(singleBand.begin(), singleBand.begin() + static_cast<ptrdiff_t>(23) * plan.width);
+    resumed.resize(singleBand.size(), 0u);
+    const bool ok = detail::RenderBandedRect(
+        plan.RenderCamera(), 0, 0, plan.width, plan.height, 23, 7,
+        plan.palette.theme, plan.palette, nullptr, engine, cancel,
+        [&](const detail::HorizontalBandSlice& slice, const uint32_t* vis, int subW, int leftHalo)
+        {
+            detail::CopyVisibleBandToRect(
+                resumed.data(), plan.width, 0, slice.globalRow, plan.width, slice.visibleRows, vis, subW, leftHalo);
+            return true;
+        });
+    ASSERT_TRUE(ok);
+    ASSERT_TRUE(singleBand == resumed);
 }

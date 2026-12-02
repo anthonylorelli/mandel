@@ -59,6 +59,8 @@
     <ClInclude Include="VideoBitstream.h"><Filter>Movie</Filter></ClInclude>
     <ClInclude Include="Mp4Muxer.h"><Filter>Movie</Filter></ClInclude>
     <ClInclude Include="MovieWriter.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="MfEncoderSession.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="BandRenderer.h"><Filter>Movie</Filter></ClInclude>
     <ClInclude Include="MovieFrameRenderer.h"><Filter>Movie</Filter></ClInclude>
     <ClInclude Include="ImageExport.h"><Filter>Movie</Filter></ClInclude>
     <ClInclude Include="MovieExport.h"><Filter>Movie</Filter></ClInclude>
@@ -92,6 +94,7 @@
     <ClCompile Include="VideoBitstream.cpp"><Filter>Movie</Filter></ClCompile>
     <ClCompile Include="Mp4Muxer.cpp"><Filter>Movie</Filter></ClCompile>
     <ClCompile Include="MoviePlan.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MfEncoderSession.cpp"><Filter>Movie</Filter></ClCompile>
     <ClCompile Include="MovieWriter.cpp"><Filter>Movie</Filter></ClCompile>
     <ClCompile Include="MovieFrameRenderer.cpp"><Filter>Movie</Filter></ClCompile>
     <ClCompile Include="ImageExport.cpp"><Filter>Movie</Filter></ClCompile>

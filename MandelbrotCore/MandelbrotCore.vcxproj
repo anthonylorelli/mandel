@@ -148,6 +148,8 @@
     <ClInclude Include="VideoBitstream.h" />
     <ClInclude Include="Mp4Muxer.h" />
     <ClInclude Include="MovieWriter.h" />
+    <ClInclude Include="MfEncoderSession.h" />
+    <ClInclude Include="BandRenderer.h" />
     <ClInclude Include="MovieFrameRenderer.h" />
     <ClInclude Include="ExportPathUtils.h" />
     <ClInclude Include="ImageExport.h" />
@@ -163,6 +165,7 @@
     <ClCompile Include="VideoBitstream.cpp" />
     <ClCompile Include="Mp4Muxer.cpp" />
     <ClCompile Include="MoviePlan.cpp" />
+    <ClCompile Include="MfEncoderSession.cpp" />
     <ClCompile Include="MovieWriter.cpp" />
     <ClCompile Include="MovieFrameRenderer.cpp" />
     <ClCompile Include="ImageExport.cpp" />

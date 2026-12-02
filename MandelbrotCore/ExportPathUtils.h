@@ -62,5 +62,53 @@ namespace Mandelbrot::detail
             }
         }
     }
+
+    // RAII sibling staging file that atomically replaces the destination on Commit()
+    // and deletes the temporary file on any early exit, exception, or cancellation.
+    class ScopedStagingFile
+    {
+    public:
+        ScopedStagingFile(const std::wstring& destination, const char* createErrorContext)
+            : m_destWin32(ToExtendedWin32Path(destination))
+            , m_stagingWin32(CreateUniqueSiblingStagingFile(destination, createErrorContext))
+        {
+        }
+
+        ~ScopedStagingFile() noexcept
+        {
+            Cleanup();
+        }
+
+        ScopedStagingFile(const ScopedStagingFile&) = delete;
+        ScopedStagingFile& operator=(const ScopedStagingFile&) = delete;
+
+        const std::wstring& StagingPath() const noexcept { return m_stagingWin32; }
+
+        void Commit(const char* commitErrorContext)
+        {
+            if (m_stagingWin32.empty()) return;
+            if (!MoveFileExW(
+                    m_stagingWin32.c_str(),
+                    m_destWin32.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            {
+                throw std::system_error(GetLastError(), std::system_category(), commitErrorContext);
+            }
+            m_stagingWin32.clear();
+        }
+
+        void Cleanup() noexcept
+        {
+            if (!m_stagingWin32.empty())
+            {
+                DeleteFileW(m_stagingWin32.c_str());
+                m_stagingWin32.clear();
+            }
+        }
+
+    private:
+        std::wstring m_destWin32;
+        std::wstring m_stagingWin32;
+    };
 }
 #endif
