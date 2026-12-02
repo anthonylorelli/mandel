@@ -1,0 +1,239 @@
+#ifndef MANDEL_PERTURB_LDS_COMMON_HLSLI
+#define MANDEL_PERTURB_LDS_COMMON_HLSLI
+
+#include "OrbitColor.hlsli"
+#include "PerturbCommon.hlsli"
+#include "WorkgroupCompact.hlsli"
+
+#define LDS_ORBIT_SIZE 2048u
+
+cbuffer Params : register(b0)
+{
+    uint width;
+    uint height;
+    uint maxIter;
+    uint refLen;
+    uint fractalType;
+    uint smoothFlag;
+    uint checkCardioid;
+    uint needScaleCheck;
+    uint rowOffset;
+    uint subpixelTotal;
+    float refCx;
+    float refCy;
+    uint outRowOffset, coloringMode, pad2, pad3;
+    uint skipX0, skipY0, skipX1, skipY1;
+};
+
+Buffer<float2> OrbitFast : register(t0);
+Buffer<float> ColCoords : register(t1);
+Buffer<float> RowCoords : register(t2);
+Buffer<uint> SubpixelIndices : register(t4);
+Buffer<uint> SubpixelCountSrv : register(t7);
+RWStructuredBuffer<float> OutIters : register(u0);
+RWStructuredBuffer<float> OutSubpixelsFlat : register(u1);
+
+groupshared float2 s_orbit[LDS_ORBIT_SIZE];
+
+uint LoadLdsOrbit512(uint gi)
+{
+    uint sharedLim = min(refLen + 1u, LDS_ORBIT_SIZE);
+    for (uint i = gi; i < sharedLim; i += 512u)
+        s_orbit[i] = OrbitFast[i];
+    return sharedLim;
+}
+
+float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
+{
+    if (checkCardioid != 0u && IsInMandelbrotCardioidOrBulbPerturb(refCx + dcx, refCy + dcy))
+        return -1.0f;
+
+    float dx = 0.0f, dy = 0.0f;
+    uint m = 0u;
+    uint iter = 0u;
+    float escZx = 0.0f, escZy = 0.0f;
+    uint ldsStop = min(refLen, LDS_ORBIT_SIZE);
+    float effBailout2 = (coloringMode == 1u) ? 1e6f : 16.0f;
+    float stripeSum = 0.0f, prevStripeSum = 0.0f, minDist = 1e30f;
+    uint stripeCount = 0u;
+
+    if (fractalType == 0u)
+    {
+        [loop]
+        while (iter < maxIter)
+        {
+            if (coloringMode == 0u && needScaleCheck == 0u && m > 0u && m < ldsStop)
+            {
+                uint endIter = iter + min(maxIter - iter, ldsStop - m);
+                [loop]
+                while (iter < endIter)
+                {
+                    float2 r = s_orbit[m];
+                    float zx = r.x + dx;
+                    float zy = r.y + dy;
+                    float mod2 = zx * zx + zy * zy;
+                    float dz2 = dx * dx + dy * dy;
+                    if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < dz2) break;
+                    float sx = r.x + zx;
+                    float sy = r.y + zy;
+                    float nextDx = sx * dx - sy * dy + dcx;
+                    dy = sx * dy + sy * dx + dcy;
+                    dx = nextDx;
+                    ++m;
+                    ++iter;
+                }
+                if (iter >= maxIter) break;
+            }
+
+            float2 r = (m < sharedLim) ? s_orbit[m] : OrbitFast[m];
+            float rx = r.x, ry = r.y;
+            float zx = rx + dx;
+            float zy = ry + dy;
+            float mod2 = zx * zx + zy * zy;
+            if (coloringMode != 0u && iter > 0u)
+            {
+                SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+            }
+            if (!IsFiniteF(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+
+            bool doRebase = (m == refLen);
+            if (!doRebase && m > 0u)
+            {
+                doRebase = (needScaleCheck != 0u)
+                    ? ShouldRebaseScaled(rx, ry, dx, dy)
+                    : (mod2 < (dx * dx + dy * dy));
+            }
+            if (doRebase)
+            {
+                dx = zx; dy = zy; m = 0u; rx = 0.0f; ry = 0.0f;
+            }
+            float sx = rx + zx;
+            float sy = ry + zy;
+            float nextDx = sx * dx - sy * dy + dcx;
+            dy = sx * dy + sy * dx + dcy;
+            dx = nextDx;
+            ++m;
+            ++iter;
+        }
+    }
+    else
+    {
+        [loop]
+        while (iter < maxIter)
+        {
+            if (coloringMode == 0u && needScaleCheck == 0u && m > 0u && m < ldsStop)
+            {
+                uint endIter = iter + min(maxIter - iter, ldsStop - m);
+                if (fractalType == 1u)
+                {
+                    [loop]
+                    while (iter < endIter)
+                    {
+                        float2 r = s_orbit[m];
+                        float zx = r.x + dx, zy = r.y + dy;
+                        float mod2 = zx * zx + zy * zy;
+                        if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        float sx = r.x + zx, sy = r.y + zy;
+                        float daX = DiffAbsF(r.x, dx), daY = DiffAbsF(r.y, dy);
+                        float nextDx = sx * dx - sy * dy + dcx;
+                        dy = -2.0f * (abs(r.x) * daY + abs(r.y) * daX + daX * daY) + dcy;
+                        dx = nextDx;
+                        ++m; ++iter;
+                    }
+                }
+                else if (fractalType == 2u)
+                {
+                    [loop]
+                    while (iter < endIter)
+                    {
+                        float2 r = s_orbit[m];
+                        float zx = r.x + dx, zy = r.y + dy;
+                        float mod2 = zx * zx + zy * zy;
+                        if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        float sx = r.x + zx, sy = r.y + zy;
+                        float nextDx = sx * dx - sy * dy + dcx;
+                        dy = -(sx * dy + sy * dx) + dcy;
+                        dx = nextDx;
+                        ++m; ++iter;
+                    }
+                }
+                else
+                {
+                    [loop]
+                    while (iter < endIter)
+                    {
+                        float2 r = s_orbit[m];
+                        float zx = r.x + dx, zy = r.y + dy;
+                        float mod2 = zx * zx + zy * zy;
+                        if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        float sx = r.x + zx, sy = r.y + zy;
+                        float daX = DiffAbsF(r.x, dx), daY = DiffAbsF(r.y, dy);
+                        float nextDx = DiffAbsF((r.x - r.y) * (r.x + r.y), sx * dx - sy * dy) + dcx;
+                        dy = -2.0f * (abs(r.x) * daY + abs(r.y) * daX + daX * daY) + dcy;
+                        dx = nextDx;
+                        ++m; ++iter;
+                    }
+                }
+                if (iter >= maxIter) break;
+            }
+
+            float2 r = (m < sharedLim) ? s_orbit[m] : OrbitFast[m];
+            float rx = r.x, ry = r.y;
+            float zx = rx + dx;
+            float zy = ry + dy;
+            float mod2 = zx * zx + zy * zy;
+            if (coloringMode != 0u && iter > 0u)
+            {
+                SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+            }
+            if (!IsFiniteF(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+
+            bool doRebase = (m == refLen);
+            if (!doRebase && m > 0u)
+            {
+                doRebase = (needScaleCheck != 0u)
+                    ? ShouldRebaseScaled(rx, ry, dx, dy)
+                    : (mod2 < (dx * dx + dy * dy));
+            }
+            if (doRebase)
+            {
+                dx = zx; dy = zy; m = 0u; rx = 0.0f; ry = 0.0f;
+            }
+
+            float sx = rx + zx;
+            float sy = ry + zy;
+            if (fractalType == 1u)
+            {
+                float daX = DiffAbsF(rx, dx);
+                float daY = DiffAbsF(ry, dy);
+                float nextDx = sx * dx - sy * dy + dcx;
+                dy = -2.0f * (abs(rx) * daY + abs(ry) * daX + daX * daY) + dcy;
+                dx = nextDx;
+            }
+            else if (fractalType == 2u)
+            {
+                float nextDx = sx * dx - sy * dy + dcx;
+                dy = -(sx * dy + sy * dx) + dcy;
+                dx = nextDx;
+            }
+            else
+            {
+                float daX = DiffAbsF(rx, dx);
+                float daY = DiffAbsF(ry, dy);
+                float nextDx = DiffAbsF((rx - ry) * (rx + ry), sx * dx - sy * dy) + dcx;
+                dy = -2.0f * (abs(rx) * daY + abs(ry) * daX + daX * daY) + dcy;
+                dx = nextDx;
+            }
+            ++m;
+            ++iter;
+        }
+    }
+
+    if (iter >= maxIter) return -1.0f;
+    if (coloringMode != 0u)
+        return FinishOrbitColor(coloringMode, smoothFlag, fractalType, iter, escZx * escZx + escZy * escZy, effBailout2, stripeSum, prevStripeSum, stripeCount, minDist);
+    if (smoothFlag == 0u) return float(iter);
+    return FinishPerturbSmooth(fractalType, iter, escZx, escZy, refCx + dcx, refCy + dcy);
+}
+
+#endif // MANDEL_PERTURB_LDS_COMMON_HLSLI

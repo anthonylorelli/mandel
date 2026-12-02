@@ -1,11 +1,9 @@
-#include "GpuFractalShaders.h"
+#ifndef MANDEL_PERTURB_DEEP_EXP_COMMON_HLSLI
+#define MANDEL_PERTURB_DEEP_EXP_COMMON_HLSLI
 
-namespace Mandelbrot::detail
-{
-    namespace
-    {
-        // Shader 4: Ultra-Deep FloatExp Perturbation + FloatExp BLA (zoom >= 1e22 .. 1e300).
-        constexpr const char* kPerturbDeepExpShaderSrc = R"(
+#include "PerturbCommon.hlsli"
+#include "WorkgroupCompact.hlsli"
+
 #define DEEP_LDS_FAST_SIZE 1024u
 #define DEEP_LDS_EXP_SIZE 512u
 
@@ -51,21 +49,6 @@ struct GpuBlaBlockExp
     int aExp, bExp, radExp;
 };
 
-struct GpuPerturbState
-{
-    float x, y;
-    int exp;
-    uint m;
-    uint iter;
-};
-
-struct GpuPerturbCycleState
-{
-    float chkX, chkY;
-    int chkExp;
-    uint periodAndSince;
-};
-
 Buffer<float2> OrbitFast : register(t0);
 StructuredBuffer<GpuOrbitPointExp> OrbitFull : register(t1);
 StructuredBuffer<GpuCoordExp> ColCoordsExp : register(t2);
@@ -90,7 +73,7 @@ groupshared uint s_groupBase;
 
 void Renorm2(inout float mx, inout float my, inout int e)
 {
-    if (!isfinite(mx) || !isfinite(my))
+    if (!IsFiniteF(mx) || !IsFiniteF(my))
     {
         mx = 0.5f;
         my = 0.0f;
@@ -213,7 +196,7 @@ bool StepDeepExp(
                 float zx = rx + dx;
                 float zy = ry + dy;
                 float mod2 = zx * zx + zy * zy;
-                if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
+                if (!IsFiniteF(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
                 float dz2 = dx * dx + dy * dy;
                 if (m == refLen || (m > 0u && mod2 < dz2))
                 {
@@ -293,7 +276,7 @@ bool StepDeepExp(
                 float ezx = emx * sc;
                 float ezy = emy * sc;
                 float emod2 = ezx * ezx + ezy * ezy;
-                didEscape = (!isfinite(emod2) || emod2 > 16.0f);
+                didEscape = (!IsFiniteF(emod2) || emod2 > 16.0f);
             }
             if (didEscape)
             {
@@ -311,7 +294,7 @@ bool StepDeepExp(
             float zx = rmx * rScale + dmx * dScale;
             float zy = rmy * rScale + dmy * dScale;
             float mod2 = zx * zx + zy * zy;
-            if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escExp = 0; escaped = true; break; }
+            if (!IsFiniteF(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escExp = 0; escaped = true; break; }
         }
 
         bool doRebase = (m == refLen);
@@ -419,27 +402,11 @@ bool StepDeepExp(
         float log2Mod = float(escExp) + 0.5f * log2(max(escZx * escZx + escZy * escZy, 1e-30f));
         float logZ = max(log2Mod * 0.69314718f, 1e-6f);
         float nu = float(iter) + 1.0f - log2(logZ);
-        outResult = isfinite(nu) ? max(0.0f, nu) : float(iter);
+        outResult = IsFiniteF(nu) ? max(0.0f, nu) : float(iter);
         return true;
     }
 
-    float zr = escZx, zi = escZy;
-    float zr2 = zr * zr, zi2 = zi * zi;
-    uint sIter = iter;
-    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
-    {
-        zi = 2.0f * zr * zi + refCy;
-        zr = zr2 - zi2 + refCx;
-        zr2 = zr * zr;
-        zi2 = zi * zi;
-        ++sIter;
-    }
-    float m2 = zr2 + zi2;
-    if (!isfinite(m2) || m2 <= 1.0f) { outResult = float(sIter); return true; }
-    float logZn = log(m2) * 0.5f;
-    if (!isfinite(logZn) || logZn <= 0.0f) { outResult = float(sIter); return true; }
-    float nu = float(sIter) + 1.0f - log2(logZn);
-    outResult = isfinite(nu) ? max(0.0f, nu) : float(sIter);
+    outResult = FinishMandelbrotSmoothEscape(iter, escZx, escZy, refCx, refCy);
     return true;
 }
 
@@ -471,313 +438,4 @@ void LoadDeepLds(uint gi, out uint fastLim, out uint expLim)
     }
 }
 
-[numthreads(16, 16, 1)]
-void CSPrimary(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
-{
-    uint fastLim, expLim;
-    LoadDeepLds(gi, fastLim, expLim);
-    GroupMemoryBarrierWithGroupSync();
-
-    uint py = tid.y + rowOffset;
-    if (tid.x >= width || py >= height) return;
-    if (tid.x >= skipX0 && tid.x < skipX1 && py >= skipY0 && py < skipY1) return;
-    OutIters[(tid.y + outRowOffset) * width + tid.x] = EvalDeepExp(ColCoordsExp[tid.x * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim);
-}
-
-[numthreads(16, 16, 1)]
-void CSPrimaryStage0(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
-{
-    if (gi == 0u) s_groupCount = 0u;
-    uint fastLim, expLim;
-    LoadDeepLds(gi, fastLim, expLim);
-    GroupMemoryBarrierWithGroupSync();
-
-    uint py = tid.y + rowOffset;
-    bool valid = (tid.x < width && py < height) &&
-        !(tid.x >= skipX0 && tid.x < skipX1 && py >= skipY0 && py < skipY1);
-    bool keepAlive = false;
-    uint fullIdx = py * width + tid.x;
-
-    if (valid)
-    {
-        float dmx = 0.0f, dmy = 0.0f;
-        int dExp = -1073741824;
-        uint m = 0u, iter = 0u;
-        float chkMx = 2.0f, chkMy = 2.0f;
-        int chkExp = -1073741823;
-        uint rebasePeriod = 4u, rebasesSince = 0u;
-        float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[tid.x * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim, stageIterLimit,
-            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
-        if (done)
-        {
-            OutIters[fullIdx] = res;
-        }
-        else
-        {
-            GpuPerturbState st;
-            st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
-            ActiveState[fullIdx] = st;
-            GpuPerturbCycleState cyc;
-            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
-            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
-            ActiveCycle[fullIdx] = cyc;
-            keepAlive = true;
-        }
-    }
-
-    uint localOffset = 0u;
-    if (keepAlive)
-    {
-        InterlockedAdd(s_groupCount, 1u, localOffset);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (gi == 0u && s_groupCount > 0u)
-    {
-        InterlockedAdd(OutActiveCount[0], s_groupCount, s_groupBase);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (keepAlive)
-    {
-        OutActiveIndices[s_groupBase + localOffset] = fullIdx;
-    }
-}
-
-[numthreads(256, 1, 1)]
-void CSPrimaryResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
-{
-    if (gi == 0u) s_groupCount = 0u;
-    uint fastLim, expLim;
-    LoadDeepLds(gi, fastLim, expLim);
-    GroupMemoryBarrierWithGroupSync();
-
-    uint activeTotal = SubpixelCountSrv[0];
-    uint activeIdx = (gid.y * 32768u + gid.x) * 256u + gi;
-    bool valid = (activeIdx < activeTotal);
-    bool keepAlive = false;
-    uint pix = 0u;
-
-    if (valid)
-    {
-        pix = SubpixelIndices[activeIdx];
-        uint py = pix / width;
-        uint px = pix - py * width;
-        GpuPerturbState st = ActiveState[pix];
-        GpuPerturbCycleState cyc = ActiveCycle[pix];
-        float dmx = st.x, dmy = st.y;
-        int dExp = st.exp;
-        uint m = st.m, iter = st.iter;
-        float chkMx = cyc.chkX, chkMy = cyc.chkY;
-        int chkExp = cyc.chkExp;
-        uint rebasePeriod = max(4u, cyc.periodAndSince >> 16);
-        uint rebasesSince = cyc.periodAndSince & 0xFFFFu;
-        float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[px * 3u + 1u], RowCoordsExp[py * 3u + 1u], fastLim, expLim, stageIterLimit,
-            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
-        if (done)
-        {
-            OutIters[pix] = res;
-        }
-        else
-        {
-            st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
-            ActiveState[pix] = st;
-            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
-            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
-            ActiveCycle[pix] = cyc;
-            keepAlive = true;
-        }
-    }
-
-    if (stageIterLimit < maxIter)
-    {
-        uint localOffset = 0u;
-        if (keepAlive)
-        {
-            InterlockedAdd(s_groupCount, 1u, localOffset);
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        if (gi == 0u && s_groupCount > 0u)
-        {
-            InterlockedAdd(OutActiveCount[0], s_groupCount, s_groupBase);
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        if (keepAlive)
-        {
-            OutActiveIndices[s_groupBase + localOffset] = pix;
-        }
-    }
-}
-
-[numthreads(256, 1, 1)]
-void CSSubpixels(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
-{
-    uint fastLim, expLim;
-    LoadDeepLds(gi, fastLim, expLim);
-    GroupMemoryBarrierWithGroupSync();
-
-    uint activeTotal = (subpixelTotal == 0xFFFFFFFFu) ? (SubpixelCountSrv[0] * 4u) : subpixelTotal;
-    uint sIdx = (gid.y * 32768u + gid.x) * 256u + gi;
-    if (sIdx >= activeTotal) return;
-    uint pix = SubpixelIndices[sIdx >> 2];
-    uint corner = sIdx & 3u;
-    uint py = pix / width;
-    uint px = pix - py * width;
-    uint kx = (corner & 1u) ? 2u : 0u;
-    uint ky = (corner & 2u) ? 2u : 0u;
-    OutSubpixelsFlat[sIdx] = EvalDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim);
-}
-
-[numthreads(256, 1, 1)]
-void CSSubpixelsStage0(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
-{
-    if (gi == 0u) s_groupCount = 0u;
-    uint fastLim, expLim;
-    LoadDeepLds(gi, fastLim, expLim);
-    GroupMemoryBarrierWithGroupSync();
-
-    uint totalRays = SubpixelCountSrv[0] * 4u;
-    uint rem = (totalRays > subRayOffset) ? (totalRays - subRayOffset) : 0u;
-    uint batchRays = (subpixelTotal == 0xFFFFFFFFu) ? rem : min(rem, subpixelTotal);
-    uint localIdx = (gid.y * 32768u + gid.x) * 256u + gi;
-    bool valid = (localIdx < batchRays);
-    bool keepAlive = false;
-    uint sIdx = subRayOffset + localIdx;
-
-    if (valid)
-    {
-        uint pix = SubpixelIndices[sIdx >> 2];
-        uint corner = sIdx & 3u;
-        uint py = pix / width;
-        uint px = pix - py * width;
-        uint kx = (corner & 1u) ? 2u : 0u;
-        uint ky = (corner & 2u) ? 2u : 0u;
-        float dmx = 0.0f, dmy = 0.0f;
-        int dExp = -1073741824;
-        uint m = 0u, iter = 0u;
-        float chkMx = 2.0f, chkMy = 2.0f;
-        int chkExp = -1073741823;
-        uint rebasePeriod = 4u, rebasesSince = 0u;
-        float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim, stageIterLimit,
-            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
-        if (done)
-        {
-            OutSubpixelsFlat[sIdx] = res;
-        }
-        else
-        {
-            GpuPerturbState st;
-            st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
-            ActiveState[localIdx] = st;
-            GpuPerturbCycleState cyc;
-            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
-            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
-            ActiveCycle[localIdx] = cyc;
-            keepAlive = true;
-        }
-    }
-
-    uint localOffset = 0u;
-    if (keepAlive)
-    {
-        InterlockedAdd(s_groupCount, 1u, localOffset);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (gi == 0u && s_groupCount > 0u)
-    {
-        InterlockedAdd(OutActiveCount[0], s_groupCount, s_groupBase);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (keepAlive)
-    {
-        OutActiveIndices[s_groupBase + localOffset] = sIdx;
-    }
-}
-
-[numthreads(256, 1, 1)]
-void CSSubpixelsResume(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
-{
-    if (gi == 0u) s_groupCount = 0u;
-    uint fastLim, expLim;
-    LoadDeepLds(gi, fastLim, expLim);
-    GroupMemoryBarrierWithGroupSync();
-
-    uint activeTotal = SubpixelCountSrv[0];
-    uint activeIdx = (gid.y * 32768u + gid.x) * 256u + gi;
-    bool valid = (activeIdx < activeTotal);
-    bool keepAlive = false;
-    uint sIdx = 0u;
-
-    if (valid)
-    {
-        sIdx = SubpixelIndices[activeIdx];
-        uint localIdx = sIdx - subRayOffset;
-        uint pix = SubpixelPixels[sIdx >> 2];
-        uint corner = sIdx & 3u;
-        uint py = pix / width;
-        uint px = pix - py * width;
-        uint kx = (corner & 1u) ? 2u : 0u;
-        uint ky = (corner & 2u) ? 2u : 0u;
-        GpuPerturbState st = ActiveState[localIdx];
-        GpuPerturbCycleState cyc = ActiveCycle[localIdx];
-        float dmx = st.x, dmy = st.y;
-        int dExp = st.exp;
-        uint m = st.m, iter = st.iter;
-        float chkMx = cyc.chkX, chkMy = cyc.chkY;
-        int chkExp = cyc.chkExp;
-        uint rebasePeriod = max(4u, cyc.periodAndSince >> 16);
-        uint rebasesSince = cyc.periodAndSince & 0xFFFFu;
-        float res = -1.0f;
-        bool done = StepDeepExp(ColCoordsExp[px * 3u + kx], RowCoordsExp[py * 3u + ky], fastLim, expLim, stageIterLimit,
-            dmx, dmy, dExp, m, iter, chkMx, chkMy, chkExp, rebasePeriod, rebasesSince, res);
-        if (done)
-        {
-            OutSubpixelsFlat[sIdx] = res;
-        }
-        else
-        {
-            st.x = dmx; st.y = dmy; st.exp = dExp; st.m = m; st.iter = iter;
-            ActiveState[localIdx] = st;
-            cyc.chkX = chkMx; cyc.chkY = chkMy; cyc.chkExp = chkExp;
-            cyc.periodAndSince = (rebasePeriod << 16) | (rebasesSince & 0xFFFFu);
-            ActiveCycle[localIdx] = cyc;
-            keepAlive = true;
-        }
-    }
-
-    if (stageIterLimit < maxIter)
-    {
-        uint localOffset = 0u;
-        if (keepAlive)
-        {
-            InterlockedAdd(s_groupCount, 1u, localOffset);
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        if (gi == 0u && s_groupCount > 0u)
-        {
-            InterlockedAdd(OutActiveCount[0], s_groupCount, s_groupBase);
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        if (keepAlive)
-        {
-            OutActiveIndices[s_groupBase + localOffset] = sIdx;
-        }
-    }
-}
-)";
-    }
-
-    const char* GetPerturbDeepExpShaderSource() noexcept
-    {
-        return kPerturbDeepExpShaderSrc;
-    }
-}
+#endif // MANDEL_PERTURB_DEEP_EXP_COMMON_HLSLI

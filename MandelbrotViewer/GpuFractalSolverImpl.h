@@ -50,17 +50,12 @@ namespace Mandelbrot
 
     inline constexpr size_t kGpuShaderCount = static_cast<size_t>(GpuShaderId::Count);
 
-    struct GpuFractalSolver::Impl
+    // Core D3D11 device, immediate context, shader cache, shared fixed CB/indirect/BLA-meta buffers,
+    // synchronization lock, and device-lost recovery backoff state.
+    struct GpuDeviceContext
     {
         template <typename T>
         using ComPtr = Microsoft::WRL::ComPtr<T>;
-
-        enum class PrepResult
-        {
-            Ok,
-            Canceled,
-            Fallback
-        };
 
         std::mutex mutex;
         std::atomic<bool> available{ false };
@@ -69,16 +64,30 @@ namespace Mandelbrot
         std::chrono::steady_clock::time_point nextRecoveryAttempt{};
         std::atomic<int64_t> nextRecoverySteadyNs{ 0 };
         uint32_t recoveryBackoffSec{ 2 };
-        bool multiPassSubpixelsEnabled{ true };
-        size_t multiPassSubpixelBatchLimit{ detail::kMaxMultiPassSubRays };
-        size_t fullFrameAccumMaxPixels{ detail::kMaxFullFrameAccumPixels };
 
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
-
         std::array<ComPtr<ID3D11ComputeShader>, kGpuShaderCount> shaders;
 
         ComPtr<ID3D11Buffer> constantBuffer;
+        ComPtr<ID3D11Buffer> indirectArgsBuf;
+        ComPtr<ID3D11UnorderedAccessView> indirectArgsUav;
+        ComPtr<ID3D11Buffer> blaMetaBuf;
+        ComPtr<ID3D11ShaderResourceView> blaMetaSrv;
+
+        bool CreateDeviceAndSharedBuffers() noexcept;
+        void MarkAvailable() noexcept;
+        void RecordRecoveryBackoff() noexcept;
+        void UnbindComputeResources() noexcept;
+        void Release() noexcept;
+    };
+
+    // Per-frame / per-band iteration, boundary-detection, subpixel, and multi-pass compaction
+    // GPU buffers plus reusable host staging vectors for chunked large-frame readback.
+    struct GpuBufferPool
+    {
+        template <typename T>
+        using ComPtr = Microsoft::WRL::ComPtr<T>;
 
         ComPtr<ID3D11Buffer> outItersBuf, outItersStaging;
         ComPtr<ID3D11UnorderedAccessView> outItersUav;
@@ -96,7 +105,6 @@ namespace Mandelbrot
         size_t subOutCapFloats{ 0 };
         size_t subOutStagingCapBytes{ 0 };
 
-        // Fused GPU post-processing & interactive readback resources
         ComPtr<ID3D11Buffer> subCounterBuf, subCounterStaging;
         ComPtr<ID3D11UnorderedAccessView> subCounterUav;
         ComPtr<ID3D11ShaderResourceView> subCounterSrv;
@@ -120,19 +128,6 @@ namespace Mandelbrot
         ComPtr<ID3D11UnorderedAccessView> activeCountUav[2];
         ComPtr<ID3D11ShaderResourceView> activeCountSrv[2];
 
-        ComPtr<ID3D11Buffer> indirectArgsBuf;
-        ComPtr<ID3D11UnorderedAccessView> indirectArgsUav;
-
-        ComPtr<ID3D11Buffer> paletteLutBuf;
-        ComPtr<ID3D11ShaderResourceView> paletteLutSrv;
-        uint64_t uploadedLutHash{ 0 };
-        bool hasUploadedLut{ false };
-
-        ComPtr<ID3D11Buffer> histCdfBuf;
-        ComPtr<ID3D11ShaderResourceView> histCdfSrv;
-        uint64_t uploadedHistHash{ 0 };
-        bool hasUploadedHist{ false };
-
         ComPtr<ID3D11Buffer> gpuSubIdxBuf;
         ComPtr<ID3D11UnorderedAccessView> gpuSubIdxUav;
         ComPtr<ID3D11ShaderResourceView> gpuSubIdxSrv;
@@ -144,20 +139,22 @@ namespace Mandelbrot
         size_t pixelSubInfoCapElems{ 0 };
         size_t pixelSubInfoStagingCapBytes{ 0 };
 
-        ComPtr<ID3D11Buffer> accumPixelsBuf, accumPixelsStaging;
-        ComPtr<ID3D11UnorderedAccessView> accumPixelsUav;
-        ComPtr<ID3D11ShaderResourceView> accumPixelsSrv;
-        size_t accumPixelsCapElems{ 0 };
-        size_t accumPixelsStagingCapBytes{ 0 };
-        bool movieFullFrameAccum{ false };
-        bool lastMovieFrameUsedFullAccum{ false };
-        bool movieShutterBlur{ false };
-        int movieFrameWidth{ 0 };
-        int movieFrameHeight{ 0 };
+        // Reusable host staging vectors for chunked large-frame tiled subpixel readback
+        std::vector<uint32_t> hostSlotOfPixel;
+        std::vector<uint32_t> hostTiledPixels;
+        std::vector<uint32_t> hostTiledSlots;
+        std::vector<float> hostSubFloats;
 
-        ComPtr<ID3D11Buffer> shutterPixelsBuf;
-        ComPtr<ID3D11UnorderedAccessView> shutterPixelsUav;
-        size_t shutterPixelsCapElems{ 0 };
+        bool InitializeFixedBuffers(ID3D11Device* device) noexcept;
+        void Release() noexcept;
+    };
+
+    // Perturbation coordinate tables, reference orbit buffers, BLA tables, upload cache keys,
+    // and host staging vectors for coordinate and orbit uploads.
+    struct GpuPerturbResources
+    {
+        template <typename T>
+        using ComPtr = Microsoft::WRL::ComPtr<T>;
 
         ComPtr<ID3D11Buffer> colCoordsBuf, rowCoordsBuf;
         ComPtr<ID3D11ShaderResourceView> colCoordsSrv, rowCoordsSrv;
@@ -190,9 +187,6 @@ namespace Mandelbrot
         ComPtr<ID3D11ShaderResourceView> blaExpSrv;
         size_t blaExpCapElems{ 0 };
 
-        ComPtr<ID3D11Buffer> blaMetaBuf;
-        ComPtr<ID3D11ShaderResourceView> blaMetaSrv;
-
         // Cached orbit & BLA state uploaded to GPU
         const DeepReferenceCache* uploadedCachePtr{ nullptr };
         uint64_t uploadedOrbitVersion{ 0 };
@@ -214,10 +208,68 @@ namespace Mandelbrot
         std::vector<detail::GpuCoordExp> hostColCoordsExp, hostRowCoordsExp;
         std::vector<float> hostOrbitFast;
         std::vector<detail::GpuOrbitPointExp> hostOrbitExp;
-        std::vector<uint32_t> hostSlotOfPixel;
-        std::vector<uint32_t> hostTiledPixels;
-        std::vector<uint32_t> hostTiledSlots;
-        std::vector<float> hostSubFloats;
+
+        void Release() noexcept;
+    };
+
+    // Fused GPU palette/histogram coloring LUTs, full-frame/strip BGRA accumulation buffers,
+    // radial shutter blur output buffer, active movie-frame state, and batching limits.
+    struct GpuMovieFrameState
+    {
+        template <typename T>
+        using ComPtr = Microsoft::WRL::ComPtr<T>;
+
+        ComPtr<ID3D11Buffer> paletteLutBuf;
+        ComPtr<ID3D11ShaderResourceView> paletteLutSrv;
+        uint64_t uploadedLutHash{ 0 };
+        bool hasUploadedLut{ false };
+
+        ComPtr<ID3D11Buffer> histCdfBuf;
+        ComPtr<ID3D11ShaderResourceView> histCdfSrv;
+        uint64_t uploadedHistHash{ 0 };
+        bool hasUploadedHist{ false };
+
+        ComPtr<ID3D11Buffer> accumPixelsBuf, accumPixelsStaging;
+        ComPtr<ID3D11UnorderedAccessView> accumPixelsUav;
+        ComPtr<ID3D11ShaderResourceView> accumPixelsSrv;
+        size_t accumPixelsCapElems{ 0 };
+        size_t accumPixelsStagingCapBytes{ 0 };
+
+        ComPtr<ID3D11Buffer> shutterPixelsBuf;
+        ComPtr<ID3D11UnorderedAccessView> shutterPixelsUav;
+        size_t shutterPixelsCapElems{ 0 };
+
+        bool movieFullFrameAccum{ false };
+        bool lastMovieFrameUsedFullAccum{ false };
+        bool movieShutterBlur{ false };
+        int movieFrameWidth{ 0 };
+        int movieFrameHeight{ 0 };
+
+        bool multiPassSubpixelsEnabled{ true };
+        size_t multiPassSubpixelBatchLimit{ detail::kMaxMultiPassSubRays };
+        size_t fullFrameAccumMaxPixels{ detail::kMaxFullFrameAccumPixels };
+
+        bool InitializeFixedBuffers(ID3D11Device* device) noexcept;
+        void ResetActiveFrame() noexcept;
+        void Release() noexcept;
+    };
+
+    struct GpuFractalSolver::Impl
+    {
+        template <typename T>
+        using ComPtr = Microsoft::WRL::ComPtr<T>;
+
+        enum class PrepResult
+        {
+            Ok,
+            Canceled,
+            Fallback
+        };
+
+        GpuDeviceContext dev;
+        GpuBufferPool buffers;
+        GpuPerturbResources perturb;
+        GpuMovieFrameState movie;
 
         explicit Impl(bool allowSoftwareAdapter);
 
@@ -377,6 +429,33 @@ namespace Mandelbrot
             double juliaBailout2,
             const detail::PostProcessCb& postCb,
             const std::atomic<bool>* cancelToken,
+            bool& outCanceled);
+
+        // Fast interactive TryCompute path (<= 4M pixels): single end-of-frame GPU sync point.
+        bool TryComputeSingleSyncInteractive(
+            detail::GpuShaderMode mode,
+            const FractalConfig& config,
+            const DeepReferenceState& refState,
+            double juliaCx,
+            double juliaCy,
+            double juliaBailout2,
+            std::vector<float>& outIterations,
+            const std::atomic<bool>* cancelToken,
+            std::vector<SubpixelSamples>* subpixelSamples,
+            bool& outCanceled);
+
+        // Large-frame TryCompute path (> 4M pixels): row-chunked primary + tiled subpixel batches.
+        bool TryComputeChunkedLargeFrame(
+            detail::GpuShaderMode mode,
+            const FractalConfig& config,
+            const DeepReferenceState& refState,
+            double juliaCx,
+            double juliaCy,
+            double juliaBailout2,
+            std::vector<float>& sampleWeights,
+            std::vector<float>& outIterations,
+            const std::atomic<bool>* cancelToken,
+            std::vector<SubpixelSamples>* subpixelSamples,
             bool& outCanceled);
 
         // Copies `bytes` from `srcBuf` to `stagingBuf`, maps, copies to `dst`, and unmaps.

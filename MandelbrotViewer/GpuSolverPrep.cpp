@@ -20,71 +20,72 @@ namespace Mandelbrot
         const size_t orbitCount = static_cast<size_t>(refState.refLen) + 1;
         const bool zoomDeepExp = NeedsGpuDeepExp(config.zoom, config.width);
 
-        if (cacheKey != uploadedCachePtr ||
-            refState.orbitVersion != uploadedOrbitVersion ||
-            refState.refLen > uploadedRefLen ||
-            config.fractalType != uploadedType)
+        if (cacheKey != perturb.uploadedCachePtr ||
+            refState.orbitVersion != perturb.uploadedOrbitVersion ||
+            refState.refLen > perturb.uploadedRefLen ||
+            config.fractalType != perturb.uploadedType)
         {
             // Invalidate keys BEFORE potential buffer reallocation so a failed upload
             // cannot leave stale keys pointing to uninitialized VRAM.
-            uploadedCachePtr = nullptr;
-            uploadedOrbitVersion = 0;
-            uploadedRefLen = -1;
-            uploadedHasDeepExpOrbit = false;
+            perturb.uploadedCachePtr = nullptr;
+            perturb.uploadedOrbitVersion = 0;
+            perturb.uploadedRefLen = -1;
+            perturb.uploadedHasDeepExpOrbit = false;
 
             if (!EnsureTypedSrvBuffer(
-                orbitCount, 8, DXGI_FORMAT_R32G32_FLOAT, orbitFastBuf, orbitFastSrv, orbitFastCapElems))
+                orbitCount, 8, DXGI_FORMAT_R32G32_FLOAT,
+                perturb.orbitFastBuf, perturb.orbitFastSrv, perturb.orbitFastCapElems))
             {
                 return false;
             }
-            hostOrbitFast.resize(orbitCount * 2);
+            perturb.hostOrbitFast.resize(orbitCount * 2);
             for (size_t m = 0; m < orbitCount; ++m)
             {
-                hostOrbitFast[m * 2 + 0] = static_cast<float>(refState.orbit[m].x);
-                hostOrbitFast[m * 2 + 1] = static_cast<float>(refState.orbit[m].y);
+                perturb.hostOrbitFast[m * 2 + 0] = static_cast<float>(refState.orbit[m].x);
+                perturb.hostOrbitFast[m * 2 + 1] = static_cast<float>(refState.orbit[m].y);
             }
-            if (!UploadBufferDiscard(orbitFastBuf.Get(), hostOrbitFast.data(), orbitCount * 8))
+            if (!UploadBufferDiscard(perturb.orbitFastBuf.Get(), perturb.hostOrbitFast.data(), orbitCount * 8))
             {
                 return false;
             }
-            uploadedCachePtr = cacheKey;
-            uploadedOrbitVersion = refState.orbitVersion;
-            uploadedRefLen = refState.refLen;
-            uploadedType = config.fractalType;
+            perturb.uploadedCachePtr = cacheKey;
+            perturb.uploadedOrbitVersion = refState.orbitVersion;
+            perturb.uploadedRefLen = refState.refLen;
+            perturb.uploadedType = config.fractalType;
         }
 
         if (config.fractalType == FractalType::Mandelbrot &&
             config.coloringMode == ColoringMode::EscapeTime)
         {
-            if (cacheKey != uploadedBlaCachePtr ||
-                refState.orbitVersion != uploadedBlaOrbitVersion ||
-                refState.refLen != uploadedBlaRefLen ||
-                uploadedBlaForceDeepExp != zoomDeepExp ||
-                cMax > uploadedBlaCMax * (1.0 + 1e-12) ||
-                cMax < uploadedBlaCMax * 0.25)
+            if (cacheKey != perturb.uploadedBlaCachePtr ||
+                refState.orbitVersion != perturb.uploadedBlaOrbitVersion ||
+                refState.refLen != perturb.uploadedBlaRefLen ||
+                perturb.uploadedBlaForceDeepExp != zoomDeepExp ||
+                cMax > perturb.uploadedBlaCMax * (1.0 + 1e-12) ||
+                cMax < perturb.uploadedBlaCMax * 0.25)
             {
                 // Invalidate cached BLA keys before Build() clears the previous table so
                 // cancellation or upload failure can never leave stale metadata enabled.
-                uploadedBlaCachePtr = nullptr;
-                uploadedBlaOrbitVersion = 0;
-                uploadedBlaRefLen = -1;
-                uploadedBlaCMax = 0.0;
-                uploadedBlaForceDeepExp = false;
-                uploadedHasBlaF32 = false;
-                uploadedHasBlaExp = false;
+                perturb.uploadedBlaCachePtr = nullptr;
+                perturb.uploadedBlaOrbitVersion = 0;
+                perturb.uploadedBlaRefLen = -1;
+                perturb.uploadedBlaCMax = 0.0;
+                perturb.uploadedBlaForceDeepExp = false;
+                perturb.uploadedHasBlaF32 = false;
+                perturb.uploadedHasBlaExp = false;
 
                 // Add cMax headroom so zoom-out trajectories and small pans reuse the
                 // same BLA table across many frames instead of rebuilding every frame.
                 const double headroomCMax = (cMax < 1e-6) ? (cMax * 1.5) : (cMax * 1.25);
                 double builtCMax = headroomCMax;
-                blaBuilder.Build(refState.orbit, refState.refLen, headroomCMax, cancelToken, zoomDeepExp);
+                perturb.blaBuilder.Build(refState.orbit, refState.refLen, headroomCMax, cancelToken, zoomDeepExp);
                 if (cancelToken && cancelToken->load(std::memory_order_relaxed))
                 {
                     return false;
                 }
-                if (blaBuilder.numLevels < 3 && headroomCMax > cMax)
+                if (perturb.blaBuilder.numLevels < 3 && headroomCMax > cMax)
                 {
-                    blaBuilder.Build(refState.orbit, refState.refLen, cMax, cancelToken, zoomDeepExp);
+                    perturb.blaBuilder.Build(refState.orbit, refState.refLen, cMax, cancelToken, zoomDeepExp);
                     builtCMax = cMax;
                     if (cancelToken && cancelToken->load(std::memory_order_relaxed))
                     {
@@ -92,101 +93,105 @@ namespace Mandelbrot
                     }
                 }
 
-                if (blaBuilder.numLevels >= 3)
+                if (perturb.blaBuilder.numLevels >= 3)
                 {
-                    if (!UploadBufferDiscard(blaMetaBuf.Get(), blaBuilder.levelMeta.data(), 32 * 8))
+                    if (!UploadBufferDiscard(dev.blaMetaBuf.Get(), perturb.blaBuilder.levelMeta.data(), 32 * 8))
                     {
                         return false;
                     }
                 }
 
-                uploadedBlaCachePtr = cacheKey;
-                uploadedBlaOrbitVersion = refState.orbitVersion;
-                uploadedBlaRefLen = refState.refLen;
-                uploadedBlaCMax = builtCMax;
-                uploadedBlaForceDeepExp = zoomDeepExp;
+                perturb.uploadedBlaCachePtr = cacheKey;
+                perturb.uploadedBlaOrbitVersion = refState.orbitVersion;
+                perturb.uploadedBlaRefLen = refState.refLen;
+                perturb.uploadedBlaCMax = builtCMax;
+                perturb.uploadedBlaForceDeepExp = zoomDeepExp;
             }
         }
         else
         {
-            blaBuilder.Clear();
-            uploadedBlaCachePtr = nullptr;
-            uploadedBlaOrbitVersion = 0;
-            uploadedBlaRefLen = -1;
-            uploadedBlaCMax = 0.0;
-            uploadedBlaForceDeepExp = false;
-            uploadedHasBlaF32 = false;
-            uploadedHasBlaExp = false;
+            perturb.blaBuilder.Clear();
+            perturb.uploadedBlaCachePtr = nullptr;
+            perturb.uploadedBlaOrbitVersion = 0;
+            perturb.uploadedBlaRefLen = -1;
+            perturb.uploadedBlaCMax = 0.0;
+            perturb.uploadedBlaForceDeepExp = false;
+            perturb.uploadedHasBlaF32 = false;
+            perturb.uploadedHasBlaExp = false;
         }
 
         const bool hasBla = (config.fractalType == FractalType::Mandelbrot &&
             config.coloringMode == ColoringMode::EscapeTime &&
-            blaBuilder.numLevels >= 3);
-        outRunDeepExp = zoomDeepExp || (hasBla && !blaBuilder.fitsFloat32);
+            perturb.blaBuilder.numLevels >= 3);
+        outRunDeepExp = zoomDeepExp || (hasBla && !perturb.blaBuilder.fitsFloat32);
 
-        if (outRunDeepExp && !uploadedHasDeepExpOrbit)
+        if (outRunDeepExp && !perturb.uploadedHasDeepExpOrbit)
         {
-            uploadedHasDeepExpOrbit = false;
+            perturb.uploadedHasDeepExpOrbit = false;
             if (!EnsureStructuredSrvBuffer(
-                orbitCount, sizeof(GpuOrbitPointExp), orbitFullBuf, orbitFullSrv, orbitFullCapElems))
+                orbitCount, sizeof(GpuOrbitPointExp),
+                perturb.orbitFullBuf, perturb.orbitFullSrv, perturb.orbitFullCapElems))
             {
                 return false;
             }
-            hostOrbitExp.resize(orbitCount);
+            perturb.hostOrbitExp.resize(orbitCount);
             for (size_t m = 0; m < orbitCount; ++m)
             {
                 const double rx = refState.orbit[m].x;
                 const double ry = refState.orbit[m].y;
-                SplitFrexp2(rx, ry, hostOrbitExp[m].rmx, hostOrbitExp[m].rmy, hostOrbitExp[m].rExp);
-                hostOrbitExp[m].pad0 = 0;
+                SplitFrexp2(rx, ry, perturb.hostOrbitExp[m].rmx, perturb.hostOrbitExp[m].rmy, perturb.hostOrbitExp[m].rExp);
+                perturb.hostOrbitExp[m].pad0 = 0;
             }
-            if (!UploadBufferDiscard(orbitFullBuf.Get(), hostOrbitExp.data(), orbitCount * sizeof(GpuOrbitPointExp)))
+            if (!UploadBufferDiscard(
+                perturb.orbitFullBuf.Get(), perturb.hostOrbitExp.data(), orbitCount * sizeof(GpuOrbitPointExp)))
             {
                 return false;
             }
-            uploadedHasDeepExpOrbit = true;
+            perturb.uploadedHasDeepExpOrbit = true;
         }
 
         if (hasBla)
         {
             if (outRunDeepExp)
             {
-                if (!uploadedHasBlaExp)
+                if (!perturb.uploadedHasBlaExp)
                 {
-                    uploadedHasBlaExp = false;
+                    perturb.uploadedHasBlaExp = false;
                     if (!EnsureStructuredSrvBuffer(
-                        blaBuilder.blocksExp.size(), sizeof(GpuBlaBlockExp), blaExpBuf, blaExpSrv, blaExpCapElems))
+                        perturb.blaBuilder.blocksExp.size(), sizeof(GpuBlaBlockExp),
+                        perturb.blaExpBuf, perturb.blaExpSrv, perturb.blaExpCapElems))
                     {
                         return false;
                     }
                     if (!UploadBufferDiscard(
-                        blaExpBuf.Get(),
-                        blaBuilder.blocksExp.data(),
-                        blaBuilder.blocksExp.size() * sizeof(GpuBlaBlockExp)))
+                        perturb.blaExpBuf.Get(),
+                        perturb.blaBuilder.blocksExp.data(),
+                        perturb.blaBuilder.blocksExp.size() * sizeof(GpuBlaBlockExp)))
                     {
                         return false;
                     }
-                    uploadedHasBlaExp = true;
+                    perturb.uploadedHasBlaExp = true;
                 }
             }
             else
             {
-                if (!uploadedHasBlaF32)
+                if (!perturb.uploadedHasBlaF32)
                 {
-                    uploadedHasBlaF32 = false;
+                    perturb.uploadedHasBlaF32 = false;
                     if (!EnsureStructuredSrvBuffer(
-                        blaBuilder.blocksF32.size(), sizeof(GpuBlaBlockF32), blaF32Buf, blaF32Srv, blaF32CapElems))
+                        perturb.blaBuilder.blocksF32.size(), sizeof(GpuBlaBlockF32),
+                        perturb.blaF32Buf, perturb.blaF32Srv, perturb.blaF32CapElems))
                     {
                         return false;
                     }
                     if (!UploadBufferDiscard(
-                        blaF32Buf.Get(),
-                        blaBuilder.blocksF32.data(),
-                        blaBuilder.blocksF32.size() * sizeof(GpuBlaBlockF32)))
+                        perturb.blaF32Buf.Get(),
+                        perturb.blaBuilder.blocksF32.data(),
+                        perturb.blaBuilder.blocksF32.size() * sizeof(GpuBlaBlockF32)))
                     {
                         return false;
                     }
-                    uploadedHasBlaF32 = true;
+                    perturb.uploadedHasBlaF32 = true;
                 }
             }
         }
@@ -230,47 +235,49 @@ namespace Mandelbrot
                 outJuliaBailout2 = std::max(baseBailout2, 4.0 * std::hypot(outJuliaCx, outJuliaCy));
             }
 
-            const bool reuseCols = hasUploadedCols && colCoordsBuf &&
-                uploadedColMode == outMode && uploadedColWidth == width &&
-                uploadedColOrigin == cx0 && uploadedColStep == step;
+            const bool reuseCols = perturb.hasUploadedCols && perturb.colCoordsBuf &&
+                perturb.uploadedColMode == outMode && perturb.uploadedColWidth == width &&
+                perturb.uploadedColOrigin == cx0 && perturb.uploadedColStep == step;
             if (!reuseCols)
             {
-                hasUploadedCols = false;
-                hostColCoords.resize(static_cast<size_t>(width) * 3);
+                perturb.hasUploadedCols = false;
+                perturb.hostColCoords.resize(static_cast<size_t>(width) * 3);
                 for (int x = 0; x < width; ++x)
                 {
-                    hostColCoords[static_cast<size_t>(x) * 3 + 0] = static_cast<float>(cx0 + ((x + 0.25) - halfW) * step);
-                    hostColCoords[static_cast<size_t>(x) * 3 + 1] = static_cast<float>(cx0 + ((x + 0.50) - halfW) * step);
-                    hostColCoords[static_cast<size_t>(x) * 3 + 2] = static_cast<float>(cx0 + ((x + 0.75) - halfW) * step);
+                    perturb.hostColCoords[static_cast<size_t>(x) * 3 + 0] = static_cast<float>(cx0 + ((x + 0.25) - halfW) * step);
+                    perturb.hostColCoords[static_cast<size_t>(x) * 3 + 1] = static_cast<float>(cx0 + ((x + 0.50) - halfW) * step);
+                    perturb.hostColCoords[static_cast<size_t>(x) * 3 + 2] = static_cast<float>(cx0 + ((x + 0.75) - halfW) * step);
                 }
                 if (!EnsureTypedSrvBuffer(
-                        hostColCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
-                        colCoordsBuf, colCoordsSrv, colCoordsCapFloats) ||
+                        perturb.hostColCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
+                        perturb.colCoordsBuf, perturb.colCoordsSrv, perturb.colCoordsCapFloats) ||
                     !UploadBufferDiscard(
-                        colCoordsBuf.Get(), hostColCoords.data(), hostColCoords.size() * sizeof(float)))
+                        perturb.colCoordsBuf.Get(), perturb.hostColCoords.data(),
+                        perturb.hostColCoords.size() * sizeof(float)))
                 {
                     return PrepResult::Fallback;
                 }
-                hasUploadedCols = true;
-                uploadedColMode = outMode;
-                uploadedColWidth = width;
-                uploadedColOrigin = cx0;
-                uploadedColStep = step;
+                perturb.hasUploadedCols = true;
+                perturb.uploadedColMode = outMode;
+                perturb.uploadedColWidth = width;
+                perturb.uploadedColOrigin = cx0;
+                perturb.uploadedColStep = step;
             }
 
-            hostRowCoords.resize(static_cast<size_t>(height) * 3);
+            perturb.hostRowCoords.resize(static_cast<size_t>(height) * 3);
             for (int y = 0; y < height; ++y)
             {
-                hostRowCoords[static_cast<size_t>(y) * 3 + 0] = static_cast<float>(cy0 + (halfH - (y + 0.25)) * step);
-                hostRowCoords[static_cast<size_t>(y) * 3 + 1] = static_cast<float>(cy0 + (halfH - (y + 0.50)) * step);
-                hostRowCoords[static_cast<size_t>(y) * 3 + 2] = static_cast<float>(cy0 + (halfH - (y + 0.75)) * step);
+                perturb.hostRowCoords[static_cast<size_t>(y) * 3 + 0] = static_cast<float>(cy0 + (halfH - (y + 0.25)) * step);
+                perturb.hostRowCoords[static_cast<size_t>(y) * 3 + 1] = static_cast<float>(cy0 + (halfH - (y + 0.50)) * step);
+                perturb.hostRowCoords[static_cast<size_t>(y) * 3 + 2] = static_cast<float>(cy0 + (halfH - (y + 0.75)) * step);
             }
 
             if (!EnsureTypedSrvBuffer(
-                    hostRowCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
-                    rowCoordsBuf, rowCoordsSrv, rowCoordsCapFloats) ||
+                    perturb.hostRowCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
+                    perturb.rowCoordsBuf, perturb.rowCoordsSrv, perturb.rowCoordsCapFloats) ||
                 !UploadBufferDiscard(
-                    rowCoordsBuf.Get(), hostRowCoords.data(), hostRowCoords.size() * sizeof(float)))
+                    perturb.rowCoordsBuf.Get(), perturb.hostRowCoords.data(),
+                    perturb.hostRowCoords.size() * sizeof(float)))
             {
                 return PrepResult::Fallback;
             }
@@ -304,61 +311,61 @@ namespace Mandelbrot
             int stepExp = 0;
             const double stepMantD = std::frexp(step, &stepExp);
 
-            const bool reuseCols = hasUploadedCols && colCoordsExpBuf &&
-                uploadedColMode == outMode && uploadedColWidth == width &&
-                uploadedColOrigin == outRefState.refPosX && uploadedColStep == step;
+            const bool reuseCols = perturb.hasUploadedCols && perturb.colCoordsExpBuf &&
+                perturb.uploadedColMode == outMode && perturb.uploadedColWidth == width &&
+                perturb.uploadedColOrigin == outRefState.refPosX && perturb.uploadedColStep == step;
             if (!reuseCols)
             {
-                hasUploadedCols = false;
-                hostColCoordsExp.resize(static_cast<size_t>(width) * 3);
+                perturb.hasUploadedCols = false;
+                perturb.hostColCoordsExp.resize(static_cast<size_t>(width) * 3);
                 for (int x = 0; x < width; ++x)
                 {
                     SplitFrexpSigned(((x - 0.25) - outRefState.refPosX) * stepMantD, stepExp,
-                        hostColCoordsExp[static_cast<size_t>(x) * 3 + 0].mant,
-                        hostColCoordsExp[static_cast<size_t>(x) * 3 + 0].exp);
+                        perturb.hostColCoordsExp[static_cast<size_t>(x) * 3 + 0].mant,
+                        perturb.hostColCoordsExp[static_cast<size_t>(x) * 3 + 0].exp);
                     SplitFrexpSigned((static_cast<double>(x) - outRefState.refPosX) * stepMantD, stepExp,
-                        hostColCoordsExp[static_cast<size_t>(x) * 3 + 1].mant,
-                        hostColCoordsExp[static_cast<size_t>(x) * 3 + 1].exp);
+                        perturb.hostColCoordsExp[static_cast<size_t>(x) * 3 + 1].mant,
+                        perturb.hostColCoordsExp[static_cast<size_t>(x) * 3 + 1].exp);
                     SplitFrexpSigned(((x + 0.25) - outRefState.refPosX) * stepMantD, stepExp,
-                        hostColCoordsExp[static_cast<size_t>(x) * 3 + 2].mant,
-                        hostColCoordsExp[static_cast<size_t>(x) * 3 + 2].exp);
+                        perturb.hostColCoordsExp[static_cast<size_t>(x) * 3 + 2].mant,
+                        perturb.hostColCoordsExp[static_cast<size_t>(x) * 3 + 2].exp);
                 }
                 if (!EnsureStructuredSrvBuffer(
-                        hostColCoordsExp.size(), sizeof(GpuCoordExp),
-                        colCoordsExpBuf, colCoordsExpSrv, colCoordsExpCapElems) ||
+                        perturb.hostColCoordsExp.size(), sizeof(GpuCoordExp),
+                        perturb.colCoordsExpBuf, perturb.colCoordsExpSrv, perturb.colCoordsExpCapElems) ||
                     !UploadBufferDiscard(
-                        colCoordsExpBuf.Get(), hostColCoordsExp.data(),
-                        hostColCoordsExp.size() * sizeof(GpuCoordExp)))
+                        perturb.colCoordsExpBuf.Get(), perturb.hostColCoordsExp.data(),
+                        perturb.hostColCoordsExp.size() * sizeof(GpuCoordExp)))
                 {
                     return PrepResult::Fallback;
                 }
-                hasUploadedCols = true;
-                uploadedColMode = outMode;
-                uploadedColWidth = width;
-                uploadedColOrigin = outRefState.refPosX;
-                uploadedColStep = step;
+                perturb.hasUploadedCols = true;
+                perturb.uploadedColMode = outMode;
+                perturb.uploadedColWidth = width;
+                perturb.uploadedColOrigin = outRefState.refPosX;
+                perturb.uploadedColStep = step;
             }
 
-            hostRowCoordsExp.resize(static_cast<size_t>(height) * 3);
+            perturb.hostRowCoordsExp.resize(static_cast<size_t>(height) * 3);
             for (int y = 0; y < height; ++y)
             {
                 SplitFrexpSigned((outRefState.refPosY - (y - 0.25)) * stepMantD, stepExp,
-                    hostRowCoordsExp[static_cast<size_t>(y) * 3 + 0].mant,
-                    hostRowCoordsExp[static_cast<size_t>(y) * 3 + 0].exp);
+                    perturb.hostRowCoordsExp[static_cast<size_t>(y) * 3 + 0].mant,
+                    perturb.hostRowCoordsExp[static_cast<size_t>(y) * 3 + 0].exp);
                 SplitFrexpSigned((outRefState.refPosY - static_cast<double>(y)) * stepMantD, stepExp,
-                    hostRowCoordsExp[static_cast<size_t>(y) * 3 + 1].mant,
-                    hostRowCoordsExp[static_cast<size_t>(y) * 3 + 1].exp);
+                    perturb.hostRowCoordsExp[static_cast<size_t>(y) * 3 + 1].mant,
+                    perturb.hostRowCoordsExp[static_cast<size_t>(y) * 3 + 1].exp);
                 SplitFrexpSigned((outRefState.refPosY - (y + 0.25)) * stepMantD, stepExp,
-                    hostRowCoordsExp[static_cast<size_t>(y) * 3 + 2].mant,
-                    hostRowCoordsExp[static_cast<size_t>(y) * 3 + 2].exp);
+                    perturb.hostRowCoordsExp[static_cast<size_t>(y) * 3 + 2].mant,
+                    perturb.hostRowCoordsExp[static_cast<size_t>(y) * 3 + 2].exp);
             }
 
             if (!EnsureStructuredSrvBuffer(
-                    hostRowCoordsExp.size(), sizeof(GpuCoordExp),
-                    rowCoordsExpBuf, rowCoordsExpSrv, rowCoordsExpCapElems) ||
+                    perturb.hostRowCoordsExp.size(), sizeof(GpuCoordExp),
+                    perturb.rowCoordsExpBuf, perturb.rowCoordsExpSrv, perturb.rowCoordsExpCapElems) ||
                 !UploadBufferDiscard(
-                    rowCoordsExpBuf.Get(), hostRowCoordsExp.data(),
-                    hostRowCoordsExp.size() * sizeof(GpuCoordExp)))
+                    perturb.rowCoordsExpBuf.Get(), perturb.hostRowCoordsExp.data(),
+                    perturb.hostRowCoordsExp.size() * sizeof(GpuCoordExp)))
             {
                 return PrepResult::Fallback;
             }
@@ -367,51 +374,53 @@ namespace Mandelbrot
         {
             const bool hasBla = (config.fractalType == FractalType::Mandelbrot &&
                 config.coloringMode == ColoringMode::EscapeTime &&
-                blaBuilder.numLevels >= 3);
+                perturb.blaBuilder.numLevels >= 3);
             outMode = hasBla ? GpuShaderMode::PerturbLdsBla : GpuShaderMode::PerturbLds;
 
-            const bool reuseCols = hasUploadedCols && colCoordsBuf &&
-                (uploadedColMode == GpuShaderMode::PerturbLds || uploadedColMode == GpuShaderMode::PerturbLdsBla) &&
-                uploadedColWidth == width &&
-                uploadedColOrigin == outRefState.refPosX && uploadedColStep == step;
+            const bool reuseCols = perturb.hasUploadedCols && perturb.colCoordsBuf &&
+                (perturb.uploadedColMode == GpuShaderMode::PerturbLds || perturb.uploadedColMode == GpuShaderMode::PerturbLdsBla) &&
+                perturb.uploadedColWidth == width &&
+                perturb.uploadedColOrigin == outRefState.refPosX && perturb.uploadedColStep == step;
             if (!reuseCols)
             {
-                hasUploadedCols = false;
-                hostColCoords.resize(static_cast<size_t>(width) * 3);
+                perturb.hasUploadedCols = false;
+                perturb.hostColCoords.resize(static_cast<size_t>(width) * 3);
                 for (int x = 0; x < width; ++x)
                 {
-                    hostColCoords[static_cast<size_t>(x) * 3 + 0] = static_cast<float>(((x - 0.25) - outRefState.refPosX) * step);
-                    hostColCoords[static_cast<size_t>(x) * 3 + 1] = static_cast<float>((static_cast<double>(x) - outRefState.refPosX) * step);
-                    hostColCoords[static_cast<size_t>(x) * 3 + 2] = static_cast<float>(((x + 0.25) - outRefState.refPosX) * step);
+                    perturb.hostColCoords[static_cast<size_t>(x) * 3 + 0] = static_cast<float>(((x - 0.25) - outRefState.refPosX) * step);
+                    perturb.hostColCoords[static_cast<size_t>(x) * 3 + 1] = static_cast<float>((static_cast<double>(x) - outRefState.refPosX) * step);
+                    perturb.hostColCoords[static_cast<size_t>(x) * 3 + 2] = static_cast<float>(((x + 0.25) - outRefState.refPosX) * step);
                 }
                 if (!EnsureTypedSrvBuffer(
-                        hostColCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
-                        colCoordsBuf, colCoordsSrv, colCoordsCapFloats) ||
+                        perturb.hostColCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
+                        perturb.colCoordsBuf, perturb.colCoordsSrv, perturb.colCoordsCapFloats) ||
                     !UploadBufferDiscard(
-                        colCoordsBuf.Get(), hostColCoords.data(), hostColCoords.size() * sizeof(float)))
+                        perturb.colCoordsBuf.Get(), perturb.hostColCoords.data(),
+                        perturb.hostColCoords.size() * sizeof(float)))
                 {
                     return PrepResult::Fallback;
                 }
-                hasUploadedCols = true;
-                uploadedColMode = outMode;
-                uploadedColWidth = width;
-                uploadedColOrigin = outRefState.refPosX;
-                uploadedColStep = step;
+                perturb.hasUploadedCols = true;
+                perturb.uploadedColMode = outMode;
+                perturb.uploadedColWidth = width;
+                perturb.uploadedColOrigin = outRefState.refPosX;
+                perturb.uploadedColStep = step;
             }
 
-            hostRowCoords.resize(static_cast<size_t>(height) * 3);
+            perturb.hostRowCoords.resize(static_cast<size_t>(height) * 3);
             for (int y = 0; y < height; ++y)
             {
-                hostRowCoords[static_cast<size_t>(y) * 3 + 0] = static_cast<float>((outRefState.refPosY - (y - 0.25)) * step);
-                hostRowCoords[static_cast<size_t>(y) * 3 + 1] = static_cast<float>((outRefState.refPosY - static_cast<double>(y)) * step);
-                hostRowCoords[static_cast<size_t>(y) * 3 + 2] = static_cast<float>((outRefState.refPosY - (y + 0.25)) * step);
+                perturb.hostRowCoords[static_cast<size_t>(y) * 3 + 0] = static_cast<float>((outRefState.refPosY - (y - 0.25)) * step);
+                perturb.hostRowCoords[static_cast<size_t>(y) * 3 + 1] = static_cast<float>((outRefState.refPosY - static_cast<double>(y)) * step);
+                perturb.hostRowCoords[static_cast<size_t>(y) * 3 + 2] = static_cast<float>((outRefState.refPosY - (y + 0.25)) * step);
             }
 
             if (!EnsureTypedSrvBuffer(
-                    hostRowCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
-                    rowCoordsBuf, rowCoordsSrv, rowCoordsCapFloats) ||
+                    perturb.hostRowCoords.size(), 4, DXGI_FORMAT_R32_FLOAT,
+                    perturb.rowCoordsBuf, perturb.rowCoordsSrv, perturb.rowCoordsCapFloats) ||
                 !UploadBufferDiscard(
-                    rowCoordsBuf.Get(), hostRowCoords.data(), hostRowCoords.size() * sizeof(float)))
+                    perturb.rowCoordsBuf.Get(), perturb.hostRowCoords.data(),
+                    perturb.hostRowCoords.size() * sizeof(float)))
             {
                 return PrepResult::Fallback;
             }
@@ -477,7 +486,7 @@ namespace Mandelbrot
             cb.skipY0 = skipY0;
             cb.skipX1 = skipX1;
             cb.skipY1 = skipY1;
-            return UploadBufferDiscard(constantBuffer.Get(), &cb, sizeof(cb));
+            return UploadBufferDiscard(dev.constantBuffer.Get(), &cb, sizeof(cb));
         }
         case GpuShaderMode::PerturbLds:
         {
@@ -502,7 +511,7 @@ namespace Mandelbrot
             cb.skipY0 = skipY0;
             cb.skipX1 = skipX1;
             cb.skipY1 = skipY1;
-            return UploadBufferDiscard(constantBuffer.Get(), &cb, sizeof(cb));
+            return UploadBufferDiscard(dev.constantBuffer.Get(), &cb, sizeof(cb));
         }
         case GpuShaderMode::PerturbLdsBla:
         {
@@ -512,10 +521,10 @@ namespace Mandelbrot
             cb.maxIter = static_cast<uint32_t>(config.maxIterations);
             cb.refLen = static_cast<uint32_t>(refState.refLen);
             cb.smoothFlag = config.smooth ? 1u : 0u;
-            cb.blaNumLevels = blaBuilder.numLevels;
+            cb.blaNumLevels = perturb.blaBuilder.numLevels;
             cb.rowOffset = rowOffset;
             cb.subpixelTotal = subTotal;
-            cb.blaMaxRadius = static_cast<float>(blaBuilder.maxRadD);
+            cb.blaMaxRadius = static_cast<float>(perturb.blaBuilder.maxRadD);
             cb.refCx = static_cast<float>(refState.refCxDouble);
             cb.refCy = static_cast<float>(refState.refCyDouble);
             cb.checkCardioid = (config.zoom < 1e6) ? 1u : 0u;
@@ -526,12 +535,12 @@ namespace Mandelbrot
             cb.skipY0 = skipY0;
             cb.skipX1 = skipX1;
             cb.skipY1 = skipY1;
-            return UploadBufferDiscard(constantBuffer.Get(), &cb, sizeof(cb));
+            return UploadBufferDiscard(dev.constantBuffer.Get(), &cb, sizeof(cb));
         }
         case GpuShaderMode::PerturbDeepExp:
         default:
         {
-            const bool useBla = (config.fractalType == FractalType::Mandelbrot && blaBuilder.numLevels >= 3);
+            const bool useBla = (config.fractalType == FractalType::Mandelbrot && perturb.blaBuilder.numLevels >= 3);
             PerturbDeepExpCb cb{};
             cb.width = static_cast<uint32_t>(config.width);
             cb.height = effectiveHeight;
@@ -539,11 +548,11 @@ namespace Mandelbrot
             cb.refLen = static_cast<uint32_t>(refState.refLen);
             cb.smoothFlag = config.smooth ? 1u : 0u;
             cb.useBla = useBla ? 1u : 0u;
-            cb.blaNumLevels = blaBuilder.numLevels;
+            cb.blaNumLevels = perturb.blaBuilder.numLevels;
             cb.rowOffset = rowOffset;
             cb.subpixelTotal = subTotal;
-            cb.blaMaxRadMant = blaBuilder.maxRadMant;
-            cb.blaMaxRadExp = blaBuilder.maxRadExp;
+            cb.blaMaxRadMant = perturb.blaBuilder.maxRadMant;
+            cb.blaMaxRadExp = perturb.blaBuilder.maxRadExp;
             cb.refCx = static_cast<float>(refState.refCxDouble);
             cb.refCy = static_cast<float>(refState.refCyDouble);
             cb.outRowOffset = outRowOffset;
@@ -553,7 +562,7 @@ namespace Mandelbrot
             cb.skipY0 = skipY0;
             cb.skipX1 = skipX1;
             cb.skipY1 = skipY1;
-            return UploadBufferDiscard(constantBuffer.Get(), &cb, sizeof(cb));
+            return UploadBufferDiscard(dev.constantBuffer.Get(), &cb, sizeof(cb));
         }
         }
     }
@@ -568,37 +577,37 @@ namespace Mandelbrot
         switch (mode)
         {
         case GpuShaderMode::Shallow:
-            srvs[0] = colCoordsSrv.Get();
-            srvs[1] = rowCoordsSrv.Get();
+            srvs[0] = perturb.colCoordsSrv.Get();
+            srvs[1] = perturb.rowCoordsSrv.Get();
             srvs[4] = activeSubIdxSrv;
             break;
         case GpuShaderMode::PerturbLds:
-            srvs[0] = orbitFastSrv.Get();
-            srvs[1] = colCoordsSrv.Get();
-            srvs[2] = rowCoordsSrv.Get();
+            srvs[0] = perturb.orbitFastSrv.Get();
+            srvs[1] = perturb.colCoordsSrv.Get();
+            srvs[2] = perturb.rowCoordsSrv.Get();
             srvs[4] = activeSubIdxSrv;
             break;
         case GpuShaderMode::PerturbLdsBla:
-            srvs[0] = orbitFastSrv.Get();
-            srvs[1] = colCoordsSrv.Get();
-            srvs[2] = rowCoordsSrv.Get();
-            srvs[3] = blaF32Srv.Get();
-            srvs[4] = blaMetaSrv.Get();
+            srvs[0] = perturb.orbitFastSrv.Get();
+            srvs[1] = perturb.colCoordsSrv.Get();
+            srvs[2] = perturb.rowCoordsSrv.Get();
+            srvs[3] = perturb.blaF32Srv.Get();
+            srvs[4] = dev.blaMetaSrv.Get();
             srvs[5] = activeSubIdxSrv;
             break;
         case GpuShaderMode::PerturbDeepExp:
-            srvs[0] = orbitFastSrv.Get();
-            srvs[1] = orbitFullSrv.Get();
-            srvs[2] = colCoordsExpSrv.Get();
-            srvs[3] = rowCoordsExpSrv.Get();
-            srvs[4] = blaExpSrv.Get();
-            srvs[5] = blaMetaSrv.Get();
+            srvs[0] = perturb.orbitFastSrv.Get();
+            srvs[1] = perturb.orbitFullSrv.Get();
+            srvs[2] = perturb.colCoordsExpSrv.Get();
+            srvs[3] = perturb.rowCoordsExpSrv.Get();
+            srvs[4] = perturb.blaExpSrv.Get();
+            srvs[5] = dev.blaMetaSrv.Get();
             srvs[6] = activeSubIdxSrv;
             break;
         }
         srvs[7] = activeSubCountSrv;
         srvs[8] = subpixelPixelsSrv;
-        context->CSSetShaderResources(0, 9, srvs);
+        dev.context->CSSetShaderResources(0, 9, srvs);
     }
 
     bool GpuFractalSolver::Impl::DispatchMultiPassResumeLoop(
@@ -644,40 +653,40 @@ namespace Mandelbrot
 
             // Build DispatchIndirect args for surviving active pixels/rays.
             UnbindComputeResources();
-            if (!UploadBufferDiscard(constantBuffer.Get(), &activeIndCb, sizeof(activeIndCb)))
+            if (!UploadBufferDiscard(dev.constantBuffer.Get(), &activeIndCb, sizeof(activeIndCb)))
             {
                 return false;
             }
-            ID3D11UnorderedAccessView* indUavs[6]{ indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr, nullptr };
-            context->CSSetUnorderedAccessViews(0, 6, indUavs, nullptr);
+            ID3D11UnorderedAccessView* indUavs[6]{ dev.indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr, nullptr };
+            dev.context->CSSetUnorderedAccessViews(0, 6, indUavs, nullptr);
             ID3D11ShaderResourceView* indSrvs[9]{};
-            indSrvs[5] = activeCountSrv[activeIn].Get();
-            context->CSSetShaderResources(0, 9, indSrvs);
-            context->CSSetShader(csActiveInd, nullptr, 0);
-            context->Dispatch(1, 1, 1);
+            indSrvs[5] = buffers.activeCountSrv[activeIn].Get();
+            dev.context->CSSetShaderResources(0, 9, indSrvs);
+            dev.context->CSSetShader(csActiveInd, nullptr, 0);
+            dev.context->Dispatch(1, 1, 1);
 
             // Resume only surviving pixels/rays in densely packed warps.
             UnbindComputeResources();
             if (!isFinalStage)
             {
-                context->ClearUnorderedAccessViewUint(activeCountUav[activeOut].Get(), zeros);
+                dev.context->ClearUnorderedAccessViewUint(buffers.activeCountUav[activeOut].Get(), zeros);
             }
 
             BindFractalSrvs(
                 mode,
-                activeIdxSrv[activeIn].Get(),
-                activeCountSrv[activeIn].Get(),
-                isSubpixelPass ? gpuSubIdxSrv.Get() : nullptr);
+                buffers.activeIdxSrv[activeIn].Get(),
+                buffers.activeCountSrv[activeIn].Get(),
+                isSubpixelPass ? buffers.gpuSubIdxSrv.Get() : nullptr);
             ID3D11UnorderedAccessView* resumeUavs[6]{
-                isSubpixelPass ? nullptr : outItersUav.Get(),
-                isSubpixelPass ? subOutUav.Get() : nullptr,
-                activeStateUav.Get(),
-                isFinalStage ? nullptr : activeIdxUav[activeOut].Get(),
-                isFinalStage ? nullptr : activeCountUav[activeOut].Get(),
-                activeCycleUav.Get()
+                isSubpixelPass ? nullptr : buffers.outItersUav.Get(),
+                isSubpixelPass ? buffers.subOutUav.Get() : nullptr,
+                buffers.activeStateUav.Get(),
+                isFinalStage ? nullptr : buffers.activeIdxUav[activeOut].Get(),
+                isFinalStage ? nullptr : buffers.activeCountUav[activeOut].Get(),
+                buffers.activeCycleUav.Get()
             };
-            context->CSSetUnorderedAccessViews(0, 6, resumeUavs, nullptr);
-            context->CSSetShader(csResume, nullptr, 0);
+            dev.context->CSSetUnorderedAccessViews(0, 6, resumeUavs, nullptr);
+            dev.context->CSSetShader(csResume, nullptr, 0);
 
             if (!UploadFractalCb(
                 mode, config, refState, juliaCx, juliaCy, juliaBailout2,
@@ -686,12 +695,12 @@ namespace Mandelbrot
                 UnbindComputeResources();
                 return false;
             }
-            context->DispatchIndirect(indirectArgsBuf.Get(), 0);
+            dev.context->DispatchIndirect(dev.indirectArgsBuf.Get(), 0);
             if (isFinalStage ||
                 (flushEveryStage && ((stageIdx & 1u) == 0u || stageStep >= 8192u)) ||
                 (!flushEveryStage && stageStep >= 12288u))
             {
-                context->Flush();
+                dev.context->Flush();
             }
 
             activeIn = activeOut;
@@ -724,24 +733,24 @@ namespace Mandelbrot
         }
 
         const UINT zeros[4]{ 0, 0, 0, 0 };
-        context->ClearUnorderedAccessViewUint(subCounterUav.Get(), zeros);
+        dev.context->ClearUnorderedAccessViewUint(buffers.subCounterUav.Get(), zeros);
 
         ID3D11UnorderedAccessView* detectUavs[3]{
-            gpuSubIdxUav.Get(),
-            pixelSubInfoUav.Get(),
-            subCounterUav.Get()
+            buffers.gpuSubIdxUav.Get(),
+            buffers.pixelSubInfoUav.Get(),
+            buffers.subCounterUav.Get()
         };
-        context->CSSetUnorderedAccessViews(0, 3, detectUavs, nullptr);
-        ID3D11ShaderResourceView* detectSrvs[9]{ outItersSrv.Get() };
-        context->CSSetShaderResources(0, 9, detectSrvs);
+        dev.context->CSSetUnorderedAccessViews(0, 3, detectUavs, nullptr);
+        ID3D11ShaderResourceView* detectSrvs[9]{ buffers.outItersSrv.Get() };
+        dev.context->CSSetShaderResources(0, 9, detectSrvs);
 
-        if (!UploadBufferDiscard(constantBuffer.Get(), &postCb, sizeof(postCb)))
+        if (!UploadBufferDiscard(dev.constantBuffer.Get(), &postCb, sizeof(postCb)))
         {
             UnbindComputeResources();
             return false;
         }
-        context->CSSetShader(csDetect, nullptr, 0);
-        context->Dispatch(
+        dev.context->CSSetShader(csDetect, nullptr, 0);
+        dev.context->Dispatch(
             static_cast<UINT>((postCb.width + 15u) / 16u),
             static_cast<UINT>((postCb.visibleRows + 15u) / 16u),
             1);
@@ -749,29 +758,29 @@ namespace Mandelbrot
         const uint32_t maxIterU = static_cast<uint32_t>(config.maxIterations);
         const size_t visiblePixels = static_cast<size_t>(postCb.width) * static_cast<size_t>(postCb.visibleRows);
         const size_t maxSubRays = visiblePixels * 4;
-        const size_t batchCap = std::clamp<size_t>(multiPassSubpixelBatchLimit, 1, kMaxMultiPassSubRays);
+        const size_t batchCap = std::clamp<size_t>(movie.multiPassSubpixelBatchLimit, 1, kMaxMultiPassSubRays);
         const size_t allocRays = std::min(maxSubRays, batchCap);
 
         ID3D11ComputeShader* csSubStage0 = nullptr;
         ID3D11ComputeShader* csActiveInd = nullptr;
         ID3D11ComputeShader* csSubResume = nullptr;
         const bool useMultiPassSub =
-            multiPassSubpixelsEnabled &&
+            movie.multiPassSubpixelsEnabled &&
             (mode == GpuShaderMode::PerturbLdsBla || mode == GpuShaderMode::PerturbDeepExp) &&
             maxIterU > kMultiPassMinMaxIter &&
             allocRays > 0 &&
             EnsureStructuredUavBuffer(
                 allocRays, sizeof(GpuPerturbState),
-                activeStateBuf, activeStateUav, activeStateCapElems) &&
+                buffers.activeStateBuf, buffers.activeStateUav, buffers.activeStateCapElems) &&
             EnsureStructuredUavBuffer(
                 allocRays, sizeof(GpuPerturbCycleState),
-                activeCycleBuf, activeCycleUav, activeCycleCapElems) &&
+                buffers.activeCycleBuf, buffers.activeCycleUav, buffers.activeCycleCapElems) &&
             EnsureTypedUavSrvBuffer(
                 allocRays, sizeof(uint32_t), DXGI_FORMAT_R32_UINT,
-                activeIdxBuf[0], activeIdxUav[0], activeIdxSrv[0], activeIdxCapElems[0]) &&
+                buffers.activeIdxBuf[0], buffers.activeIdxUav[0], buffers.activeIdxSrv[0], buffers.activeIdxCapElems[0]) &&
             EnsureTypedUavSrvBuffer(
                 allocRays, sizeof(uint32_t), DXGI_FORMAT_R32_UINT,
-                activeIdxBuf[1], activeIdxUav[1], activeIdxSrv[1], activeIdxCapElems[1]) &&
+                buffers.activeIdxBuf[1], buffers.activeIdxUav[1], buffers.activeIdxSrv[1], buffers.activeIdxCapElems[1]) &&
             (csSubStage0 = EnsureShader(
                 (mode == GpuShaderMode::PerturbLdsBla) ? GpuShaderId::LdsBlaSubStage0 : GpuShaderId::DeepExpSubStage0)) != nullptr &&
             (csActiveInd = EnsureShader(GpuShaderId::PostBuildActiveIndirect)) != nullptr &&
@@ -800,33 +809,33 @@ namespace Mandelbrot
 
                 // Build Stage-0 DispatchIndirect thread-group count for this ray batch.
                 UnbindComputeResources();
-                if (!UploadBufferDiscard(constantBuffer.Get(), &batchPostCb, sizeof(batchPostCb)))
+                if (!UploadBufferDiscard(dev.constantBuffer.Get(), &batchPostCb, sizeof(batchPostCb)))
                 {
                     return false;
                 }
-                ID3D11UnorderedAccessView* buildIndUavs[6]{ indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr, nullptr };
-                context->CSSetUnorderedAccessViews(0, 6, buildIndUavs, nullptr);
+                ID3D11UnorderedAccessView* buildIndUavs[6]{ dev.indirectArgsUav.Get(), nullptr, nullptr, nullptr, nullptr, nullptr };
+                dev.context->CSSetUnorderedAccessViews(0, 6, buildIndUavs, nullptr);
                 ID3D11ShaderResourceView* buildIndSrvs[9]{};
-                buildIndSrvs[5] = subCounterSrv.Get();
-                context->CSSetShaderResources(0, 9, buildIndSrvs);
-                context->CSSetShader(csBuildInd, nullptr, 0);
-                context->Dispatch(1, 1, 1);
+                buildIndSrvs[5] = buffers.subCounterSrv.Get();
+                dev.context->CSSetShaderResources(0, 9, buildIndSrvs);
+                dev.context->CSSetShader(csBuildInd, nullptr, 0);
+                dev.context->Dispatch(1, 1, 1);
 
                 // Stage 0: evaluate 0..stage0Limit and compact surviving boundary rays into activeIdxBuf[0].
                 UnbindComputeResources();
-                context->ClearUnorderedAccessViewUint(activeCountUav[0].Get(), zeros);
+                dev.context->ClearUnorderedAccessViewUint(buffers.activeCountUav[0].Get(), zeros);
 
-                BindFractalSrvs(mode, gpuSubIdxSrv.Get(), subCounterSrv.Get(), nullptr);
+                BindFractalSrvs(mode, buffers.gpuSubIdxSrv.Get(), buffers.subCounterSrv.Get(), nullptr);
                 ID3D11UnorderedAccessView* stage0Uavs[6]{
                     nullptr,
-                    subOutUav.Get(),
-                    activeStateUav.Get(),
-                    activeIdxUav[0].Get(),
-                    activeCountUav[0].Get(),
-                    activeCycleUav.Get()
+                    buffers.subOutUav.Get(),
+                    buffers.activeStateUav.Get(),
+                    buffers.activeIdxUav[0].Get(),
+                    buffers.activeCountUav[0].Get(),
+                    buffers.activeCycleUav.Get()
                 };
-                context->CSSetUnorderedAccessViews(0, 6, stage0Uavs, nullptr);
-                context->CSSetShader(csSubStage0, nullptr, 0);
+                dev.context->CSSetUnorderedAccessViews(0, 6, stage0Uavs, nullptr);
+                dev.context->CSSetShader(csSubStage0, nullptr, 0);
 
                 if (!UploadFractalCb(
                     mode, config, refState, juliaCx, juliaCy, juliaBailout2,
@@ -835,7 +844,7 @@ namespace Mandelbrot
                     UnbindComputeResources();
                     return false;
                 }
-                context->DispatchIndirect(indirectArgsBuf.Get(), 0);
+                dev.context->DispatchIndirect(dev.indirectArgsBuf.Get(), 0);
 
                 const bool flushEveryStage = (batchOffset == 0);
                 if (!DispatchMultiPassResumeLoop(
@@ -860,23 +869,23 @@ namespace Mandelbrot
         PostProcessCb singlePostCb = postCb;
         singlePostCb.subRayOffset = 0u;
         singlePostCb.subRayLimit = 0u;
-        if (!UploadBufferDiscard(constantBuffer.Get(), &singlePostCb, sizeof(singlePostCb)))
+        if (!UploadBufferDiscard(dev.constantBuffer.Get(), &singlePostCb, sizeof(singlePostCb)))
         {
             return false;
         }
-        ID3D11UnorderedAccessView* buildIndUavs[3]{ indirectArgsUav.Get(), nullptr, nullptr };
-        context->CSSetUnorderedAccessViews(0, 3, buildIndUavs, nullptr);
+        ID3D11UnorderedAccessView* buildIndUavs[3]{ dev.indirectArgsUav.Get(), nullptr, nullptr };
+        dev.context->CSSetUnorderedAccessViews(0, 3, buildIndUavs, nullptr);
         ID3D11ShaderResourceView* buildIndSrvs[9]{};
-        buildIndSrvs[5] = subCounterSrv.Get();
-        context->CSSetShaderResources(0, 9, buildIndSrvs);
-        context->CSSetShader(csBuildInd, nullptr, 0);
-        context->Dispatch(1, 1, 1);
+        buildIndSrvs[5] = buffers.subCounterSrv.Get();
+        dev.context->CSSetShaderResources(0, 9, buildIndSrvs);
+        dev.context->CSSetShader(csBuildInd, nullptr, 0);
+        dev.context->Dispatch(1, 1, 1);
 
         // Evaluate 4x subpixels directly on GPU via DispatchIndirect (zero CPU round-trip).
         UnbindComputeResources();
-        ID3D11UnorderedAccessView* subUavs[3]{ nullptr, subOutUav.Get(), nullptr };
-        context->CSSetUnorderedAccessViews(0, 3, subUavs, nullptr);
-        BindFractalSrvs(mode, gpuSubIdxSrv.Get(), subCounterSrv.Get(), nullptr);
+        ID3D11UnorderedAccessView* subUavs[3]{ nullptr, buffers.subOutUav.Get(), nullptr };
+        dev.context->CSSetUnorderedAccessViews(0, 3, subUavs, nullptr);
+        BindFractalSrvs(mode, buffers.gpuSubIdxSrv.Get(), buffers.subCounterSrv.Get(), nullptr);
 
         if (!UploadFractalCb(
             mode, config, refState, juliaCx, juliaCy, juliaBailout2,
@@ -886,7 +895,7 @@ namespace Mandelbrot
             UnbindComputeResources();
             return false;
         }
-        context->DispatchIndirect(indirectArgsBuf.Get(), 0);
+        dev.context->DispatchIndirect(dev.indirectArgsBuf.Get(), 0);
         UnbindComputeResources();
         return true;
     }
@@ -902,16 +911,16 @@ namespace Mandelbrot
             return false;
         }
         D3D11_BOX box{ 0, 0, 0, static_cast<UINT>(bytes), 1, 1 };
-        context->CopySubresourceRegion(stagingBuf, 0, 0, 0, 0, srcBuf, 0, &box);
+        dev.context->CopySubresourceRegion(stagingBuf, 0, 0, 0, 0, srcBuf, 0, &box);
 
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (FAILED(context->Map(stagingBuf, 0, D3D11_MAP_READ, 0, &mapped)))
+        if (FAILED(dev.context->Map(stagingBuf, 0, D3D11_MAP_READ, 0, &mapped)))
         {
             CheckDeviceLost();
             return false;
         }
         std::memcpy(dst, mapped.pData, bytes);
-        context->Unmap(stagingBuf, 0);
+        dev.context->Unmap(stagingBuf, 0);
         return true;
     }
 
@@ -925,7 +934,7 @@ namespace Mandelbrot
             return;
         }
 
-        std::lock_guard lock(m_impl->mutex);
+        std::lock_guard lock(m_impl->dev.mutex);
         if (!m_impl->TryRecoverDeviceLocked() || !m_impl->CanSupportConfig(config))
         {
             return;
