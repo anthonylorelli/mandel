@@ -368,15 +368,19 @@ namespace TestHarness
             (void)(expr); \
         } catch (const exType&) { \
             _th_caught = true; \
-        } catch (const std::exception& _th_ex) { \
-            std::ostringstream _th_ss; \
-            _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ")\n" \
-                   << "             Threw unexpected std::exception: " << _th_ex.what(); \
-            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } catch (...) { \
-            std::ostringstream _th_ss; \
-            _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ") threw unexpected non-std::exception"; \
-            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
+            try { \
+                throw; \
+            } catch (const std::exception& _th_ex) { \
+                std::ostringstream _th_ss; \
+                _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ")\n" \
+                       << "             Threw unexpected std::exception: " << _th_ex.what(); \
+                throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
+            } catch (...) { \
+                std::ostringstream _th_ss; \
+                _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ") threw unexpected non-std::exception"; \
+                throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
+            } \
         } \
         if (!_th_caught) { \
             std::ostringstream _th_ss; \

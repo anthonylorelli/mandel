@@ -772,8 +772,9 @@ jobs:
           # Create release or update if tag release already exists
           $prevErrPref = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          $existingBody = gh release view $tag --json body -q .body 2>$null
+          $existingBodyLines = @(gh release view $tag --json body -q .body 2>$null)
           $releaseExists = ($LASTEXITCODE -eq 0)
+          $existingBody = ($existingBodyLines -join "`n")
           $ErrorActionPreference = $prevErrPref
 
           if ($releaseExists) {

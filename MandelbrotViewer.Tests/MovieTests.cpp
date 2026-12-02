@@ -35,18 +35,21 @@ namespace
     }
     struct File
     {
+        std::filesystem::path dir;
         std::filesystem::path path;
         File()
         {
             static std::atomic<uint64_t> next{};
-            path = std::filesystem::temp_directory_path() / (L"mandel-movie-" + std::to_wstring(GetCurrentProcessId()) +
-                L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++next) + L".mp4");
+            dir = std::filesystem::temp_directory_path() / (L"mandel-movie-" + std::to_wstring(GetCurrentProcessId()) +
+                L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++next));
+            std::error_code ignored;
+            std::filesystem::create_directories(dir, ignored);
+            path = dir / L"out.mp4";
         }
         ~File()
         {
             std::error_code ignored;
-            std::filesystem::remove(path, ignored);
-            std::filesystem::remove(std::filesystem::path(path.wstring() + L".tmp"), ignored);
+            std::filesystem::remove_all(dir, ignored);
         }
     };
     std::vector<uint8_t> Read(const std::filesystem::path& path)
@@ -491,7 +494,24 @@ TEST_CASE(Movie, VideoWriterSupportsBothCodecsAndEightKFrames)
     }
 
     File file; std::vector<uint32_t> pixels(static_cast<size_t>(7680) * 4320, 0xFF27496D);
-    { MovieWriter writer(file.path.wstring(), 7680, 4320, 60, MovieCodec::Hevc); writer.WriteFrame(pixels); writer.Finish(); }
+    MovieCodec eightKActive = MovieCodec::Hevc;
+    {
+        MovieWriter writer(file.path.wstring(), 7680, 4320, 60, MovieCodec::Hevc);
+        eightKActive = writer.ActiveCodec();
+        if (hasHevcMft)
+        {
+            ASSERT_TRUE(eightKActive == MovieCodec::Hevc);
+        }
+        else
+        {
+            std::cout << "             [ SKIP     ] HEVC encoder MFT not installed on this host; 8K frame fell back to H.264.\n";
+        }
+        writer.WriteFrame(pixels);
+        writer.Finish();
+    }
+    const auto eightKBytes = Read(file.path);
+    const char* eightKConfigTag = (eightKActive == MovieCodec::Hevc) ? "hvcC" : "avcC";
+    ASSERT_TRUE(std::search(eightKBytes.begin(), eightKBytes.end(), eightKConfigTag, eightKConfigTag + 4) != eightKBytes.end());
     ScopedComMf comMf;
     {
         ComPtr<IMFSourceReader> reader;

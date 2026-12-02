@@ -213,6 +213,7 @@
     <ClInclude Include="Mp4Muxer.h" />
     <ClInclude Include="MovieWriter.h" />
     <ClInclude Include="MovieFrameRenderer.h" />
+    <ClInclude Include="ExportPathUtils.h" />
     <ClInclude Include="ImageExport.h" />
     <ClInclude Include="MovieExport.h" />
     <ClInclude Include="ConsoleAscii.h" />
@@ -324,6 +325,7 @@
       </PackagingOutputs>
     </ItemGroup>
     <Message Importance="high" Condition="Exists('$(_CliLauncherPath)')" Text="Bundling CLI console launcher into MSIX: $(_CliLauncherPath)" />
+    <Warning Condition="!Exists('$(_CliLauncherPath)')" Text="CLI console launcher '$(_CliLauncherPath)' not found; build MandelbrotViewer.Cli before packaging MSIX." />
   </Target>
   <Target Name="_SyncLegacyProjectOutDir" AfterTargets="Build" Condition="'$(BuildMsix)' != 'true' and '$(OutDir)' != '$(ProjectDir)$(Platform)\$(Configuration)\'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)$(Platform)\$(Configuration)\" SkipUnchangedFiles="true" />

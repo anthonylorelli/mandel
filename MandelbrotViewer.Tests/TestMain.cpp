@@ -20,6 +20,7 @@ TEST_CASE(TestHarness, MacroHygieneAndAssertThrows)
     ASSERT_NEAR(diff, 0.0, 1e-12);
     std::vector<int> empty;
     ASSERT_THROWS(empty.at(0), std::out_of_range);
+    ASSERT_THROWS(empty.at(0), std::exception);
 }
 
 int main(int argc, char* argv[])
