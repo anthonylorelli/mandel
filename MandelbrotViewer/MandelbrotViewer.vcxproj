@@ -115,7 +115,7 @@
       <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <OpenMPSupport>true</OpenMPSupport>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(IntermediateOutputPath);$(IntermediateOutputPath)Generated Files;$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\MandelbrotCore;$(IntermediateOutputPath);$(IntermediateOutputPath)Generated Files;$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;_WINDOWS;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
@@ -182,45 +182,6 @@
     <ClInclude Include="MainWindow.xaml.h">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClInclude>
-    <ClInclude Include="ColorTheme.h" />
-    <ClInclude Include="PaletteSettings.h" />
-    <ClInclude Include="HighPrecision.h" />
-    <ClInclude Include="FractalCatalog.h" />
-    <ClInclude Include="FractalConfig.h" />
-    <ClInclude Include="FractalFormulas.h" />
-    <ClInclude Include="ViewportNavigation.h" />
-    <ClInclude Include="ViewportTransform.h" />
-    <ClInclude Include="RenderPass.h" />
-    <ClInclude Include="AutoExplore.h" />
-    <ClInclude Include="JuliaSolver.h" />
-    <ClInclude Include="DeepReferenceCache.h" />
-    <ClInclude Include="DeepZoomSolver.h" />
-    <ClInclude Include="GpuSolverTypes.h" />
-    <ClInclude Include="GpuMandelbrotBla.h" />
-    <ClInclude Include="GpuFractalSolver.h" />
-    <ClInclude Include="GpuFractalSolverImpl.h" />
-    <ClInclude Include="MandelbrotSimd.h" />
-    <ClInclude Include="MandelbrotEngine.h" />
-    <ClInclude Include="MandelbrotBla.h" />
-    <ClInclude Include="ViewState.h" />
-    <ClInclude Include="FrameTiming.h" />
-    <ClInclude Include="BackgroundRenderer.h" />
-    <ClInclude Include="FramePresentation.h" />
-    <ClInclude Include="PixelSampling.h" />
-    <ClInclude Include="JuliaView.h" />
-    <ClInclude Include="JuliaTour.h" />
-    <ClInclude Include="MoviePlan.h" />
-    <ClInclude Include="VideoBitstream.h" />
-    <ClInclude Include="Mp4Muxer.h" />
-    <ClInclude Include="MovieWriter.h" />
-    <ClInclude Include="MovieFrameRenderer.h" />
-    <ClInclude Include="ExportPathUtils.h" />
-    <ClInclude Include="ImageExport.h" />
-    <ClInclude Include="MovieExport.h" />
-    <ClInclude Include="ConsoleAscii.h" />
-    <ClInclude Include="ViewStateJson.h" />
-    <ClInclude Include="MovieCli.h" />
-    <ClInclude Include="MovieZoomPyramid.h" />
     <ClInclude Include="resource.h" />
   </ItemGroup>
   <ItemGroup>

@@ -11,6 +11,7 @@ on:
       - 'packaging/**'
       - 'MandelbrotViewer.sln'
       - 'MandelbrotCore/MandelbrotCore.vcxproj'
+      - 'MandelbrotCore/Shaders/**'
       - 'MandelbrotViewer.Cli/**'
       - 'MandelbrotViewer/Package.appxmanifest'
       - 'MandelbrotViewer/MandelbrotViewer.vcxproj'
