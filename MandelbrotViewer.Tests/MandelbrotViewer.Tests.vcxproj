@@ -142,10 +142,10 @@
     <ClCompile Include="GpuTests.cpp" />
     <ClCompile Include="JuliaTests.cpp" />
     <ClCompile Include="JuliaTourTests.cpp" />
-    <ClCompile Include="MovieTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="ImageExportTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="MovieCliTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
-    <ClCompile Include="ConsoleAsciiTests.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="MovieTests.cpp" />
+    <ClCompile Include="ImageExportTests.cpp" />
+    <ClCompile Include="MovieCliTests.cpp" />
+    <ClCompile Include="ConsoleAsciiTests.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

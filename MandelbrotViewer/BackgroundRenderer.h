@@ -49,7 +49,8 @@ namespace Mandelbrot
         explicit BackgroundRenderer(
             NotifyReady notify,
             Compute compute = {},
-            ExecutionMode executionMode = ExecutionMode::Automatic);
+            ExecutionMode executionMode = ExecutionMode::Automatic,
+            bool allowSoftwareGpu = false);
         ~BackgroundRenderer();
         BackgroundRenderer(const BackgroundRenderer&) = delete;
         BackgroundRenderer& operator=(const BackgroundRenderer&) = delete;

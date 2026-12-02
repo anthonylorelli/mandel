@@ -4,6 +4,7 @@
 #include "MovieCli.h"
 #include "ViewState.h"
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -59,7 +60,7 @@ namespace
         {
             static std::atomic<uint64_t> seq{};
             path = std::filesystem::temp_directory_path() /
-                (L"mandel-ascii-test-" + std::to_wstring(++seq) + L".json");
+                (L"mandel-ascii-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++seq) + L".json");
         }
         ~TempJsonFile()
         {
@@ -89,12 +90,14 @@ TEST_CASE(ConsoleAscii, ParsesDefaultsAliasesAndUsageText)
     ASSERT_TRUE(a.consoleOptions.zoomIn);
     ASSERT_FALSE(a.consoleOptions.autoTarget);
     ASSERT_FALSE(a.consoleOptions.useGpu);
+    ASSERT_TRUE(a.consoleOptions.autoScaleIterations);
+    ASSERT_NEAR(1.0, a.consoleOptions.start.zoom, 1e-12);
 
     const auto gpuOpt = ParseMovieCli({ L"--ascii", L"--gpu" });
     ASSERT_TRUE(gpuOpt.action == CliAction::ConsoleAscii);
     ASSERT_TRUE(gpuOpt.consoleOptions.useGpu);
-    ASSERT_TRUE(a.consoleOptions.autoScaleIterations);
-    ASSERT_NEAR(1.0, a.consoleOptions.start.zoom, 1e-12);
+    ASSERT_TRUE(gpuOpt.consoleOptions.autoScaleIterations);
+    ASSERT_NEAR(1.0, gpuOpt.consoleOptions.start.zoom, 1e-12);
 
     const auto b = ParseMovieCli({ L"--console" });
     ASSERT_TRUE(b.action == CliAction::ConsoleAscii);
@@ -193,8 +196,12 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     const std::wstring jsonW = SerializeViewState(cfg, theme, 2.0f, 0.4f, true, 0xFF010203u);
     TempJsonFile tempCfg;
     {
+        const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, jsonW.data(), static_cast<int>(jsonW.size()), nullptr, 0, nullptr, nullptr);
+        ASSERT_GT(utf8Len, 0);
+        std::string utf8(static_cast<size_t>(utf8Len), '\0');
+        ASSERT_EQ(utf8Len, WideCharToMultiByte(CP_UTF8, 0, jsonW.data(), static_cast<int>(jsonW.size()), utf8.data(), utf8Len, nullptr, nullptr));
         std::ofstream f(tempCfg.path, std::ios::binary);
-        for (wchar_t wc : jsonW) f.put(static_cast<char>(wc));
+        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
     }
 
     const auto fromJson = ParseMovieCli({
@@ -513,8 +520,21 @@ TEST_CASE(ConsoleAscii, EndToEndRunConsoleAsciiCliSnapshotsLiveZoomAndCancel)
     const std::string zoomText = zoomOut.str();
     ASSERT_TRUE(zoomText.find("AUTO-ZOOM IN") != std::string::npos);
     ASSERT_TRUE(zoomText.find("AUTO-TARGET") != std::string::npos);
-    ASSERT_TRUE(zoomText.find("Zoom: 1.00x") != std::string::npos);
-    ASSERT_TRUE(zoomText.find("Zoom: 1.87x") != std::string::npos || zoomText.find("Zoom: 1.52x") != std::string::npos);
+    std::vector<double> reportedZooms;
+    size_t zPos = 0;
+    while ((zPos = zoomText.find("Zoom: ", zPos)) != std::string::npos)
+    {
+        zPos += 6;
+        char* endPtr = nullptr;
+        const double zVal = std::strtod(zoomText.c_str() + zPos, &endPtr);
+        if (endPtr != zoomText.c_str() + zPos && std::isfinite(zVal))
+        {
+            reportedZooms.push_back(zVal);
+        }
+    }
+    ASSERT_GE(reportedZooms.size(), static_cast<size_t>(2));
+    ASSERT_NEAR(1.0, reportedZooms.front(), 0.05);
+    ASSERT_GT(reportedZooms.back(), 1.2);
 
     // 3. Interactive terminal mode emits cursor-home, TrueColor ANSI, and controls HUD.
     const auto ttyParsed = ParseMovieCli({

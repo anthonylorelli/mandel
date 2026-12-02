@@ -9,10 +9,14 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'packaging/**'
+      - 'MandelbrotViewer.sln'
       - 'MandelbrotCore/MandelbrotCore.vcxproj'
+      - 'MandelbrotViewer.Cli/**'
       - 'MandelbrotViewer/Package.appxmanifest'
       - 'MandelbrotViewer/MandelbrotViewer.vcxproj'
       - 'MandelbrotViewer/MandelbrotViewer.rc'
+      - 'MandelbrotViewer/packages.config'
+      - 'MandelbrotViewer/app.manifest'
       - 'MandelbrotViewer/Assets/**'
   workflow_dispatch:
     inputs:
@@ -172,10 +176,8 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
 
-      - name: Setup NuGet
-        uses: NuGet/setup-nuget@v4
-
       - name: Cache NuGet packages
+        id: nuget-cache
         uses: actions/cache@v6
         with:
           path: packages
@@ -183,7 +185,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
+      - name: Setup NuGet
+        if: steps.nuget-cache.outputs.cache-hit != 'true'
+        uses: NuGet/setup-nuget@v4
+
       - name: Restore NuGet packages
+        if: steps.nuget-cache.outputs.cache-hit != 'true'
         run: nuget restore MandelbrotViewer.sln -PackagesDirectory packages
 
       - name: Ensure C++ ARM64 build tools are installed
@@ -221,8 +228,7 @@ jobs:
             -Publisher $env:MSIX_PUBLISHER `
             -PackageName $env:MSIX_PACKAGE_NAME
 
-      - name: Build and run unit tests (${{ matrix.platform }})
-        if: matrix.run_tests
+      - name: Build (and run on x64) unit tests (${{ matrix.platform }})
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -254,16 +260,18 @@ jobs:
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $testExe = ".\${{ matrix.platform }}\Release\MandelbrotViewer.Tests.exe"
-          if (-not (Test-Path $testExe)) {
-            $testExe = ".\MandelbrotViewer.Tests\${{ matrix.platform }}\Release\MandelbrotViewer.Tests.exe"
+          if ('${{ matrix.run_tests }}' -eq 'true') {
+            $testExe = ".\${{ matrix.platform }}\Release\MandelbrotViewer.Tests.exe"
+            if (-not (Test-Path $testExe)) {
+              $testExe = ".\MandelbrotViewer.Tests\${{ matrix.platform }}\Release\MandelbrotViewer.Tests.exe"
+            }
+            if (-not (Test-Path $testExe)) {
+              Write-Error "Test executable not found"
+              exit 1
+            }
+            & $testExe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          if (-not (Test-Path $testExe)) {
-            Write-Error "Test executable not found"
-            exit 1
-          }
-          & $testExe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build self-contained MSIX (${{ matrix.platform }})
         shell: pwsh
@@ -312,11 +320,24 @@ jobs:
           $appPackagesDir = Join-Path $PWD "AppPackages\${{ matrix.platform }}\"
           New-Item -ItemType Directory -Path $appPackagesDir -Force | Out-Null
 
-          Write-Host "Building self-contained MSIX (${{ matrix.platform }}) with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
-          msbuild MandelbrotViewer\MandelbrotViewer.vcxproj `
-            /t:Rebuild `
+          Write-Host "Building CLI console launcher (${{ matrix.platform }})..."
+          msbuild MandelbrotViewer.Cli\MandelbrotViewer.Cli.vcxproj `
+            /t:Build `
             /p:Configuration=Release `
             /p:Platform=${{ matrix.platform }} `
+            /p:SolutionDir="$PWD\" `
+            $toolsetArg `
+            /p:WindowsTargetPlatformVersion=$targetSdk `
+            /p:MultiProcessorCompilation=true `
+            /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "Building self-contained MSIX (${{ matrix.platform }}) with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
+          msbuild MandelbrotViewer\MandelbrotViewer.vcxproj `
+            /t:Build `
+            /p:Configuration=Release `
+            /p:Platform=${{ matrix.platform }} `
+            /p:SolutionDir="$PWD\" `
             $toolsetArg `
             /p:WindowsTargetPlatformVersion=$targetSdk `
             /p:TargetPlatformVersion=$targetSdk `
@@ -364,11 +385,17 @@ jobs:
           [xml]$manifest = Get-Content (Join-Path $inspectDir 'AppxManifest.xml') -Raw -Encoding UTF8
           $ns = New-Object System.Xml.XmlNamespaceManager($manifest.NameTable)
           $ns.AddNamespace('ns', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+          $ns.AddNamespace('uap5', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/5')
 
           $identity = $manifest.SelectSingleNode('/ns:Package/ns:Identity', $ns)
           Write-Host "Manifest Identity: Name=$($identity.Name), Arch=$($identity.ProcessorArchitecture), Version=$($identity.Version), Publisher=$($identity.Publisher)"
           if ($identity.Name -ne $env:MSIX_PACKAGE_NAME -or $identity.Version -ne $env:MSIX_VERSION -or $identity.Publisher -ne $env:MSIX_PUBLISHER -or $identity.ProcessorArchitecture.ToLowerInvariant() -ne "${{ matrix.platform }}".ToLowerInvariant()) {
             throw "AppxManifest.xml Identity mismatch!"
+          }
+
+          $execAlias = $manifest.SelectSingleNode("//uap5:ExecutionAlias[@Alias='MandelbrotViewer.exe']", $ns)
+          if (-not $execAlias) {
+            throw "Expected uap5:ExecutionAlias for MandelbrotViewer.exe in AppxManifest.xml!"
           }
 
           $pkgDeps = $manifest.SelectNodes('/ns:Package/ns:Dependencies/ns:PackageDependency', $ns)
@@ -395,6 +422,7 @@ jobs:
           $required = @(
             'AppxManifest.xml',
             'MandelbrotViewer.exe',
+            'MandelbrotViewer.com',
             'resources.pri',
             'Microsoft.UI.Xaml.dll',
             'vcruntime140.dll',
@@ -742,11 +770,26 @@ jobs:
           $assets = @(Get-ChildItem -Path "release-assets" -File | ForEach-Object { $_.FullName })
 
           # Create release or update if tag release already exists
-          $null = gh release view $tag --json url 2>&1
-          if ($LASTEXITCODE -eq 0) {
+          $prevErrPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          $existingBodyLines = @(gh release view $tag --json body -q .body 2>$null)
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $existingBody = ($existingBodyLines -join "`n")
+          $ErrorActionPreference = $prevErrPref
+
+          if ($releaseExists) {
             gh release upload $tag @assets --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release edit $tag --notes-file $notesFile
+            $editArgs = @('release', 'edit', $tag)
+            if ($env:IS_PRERELEASE -eq "true") {
+              $editArgs += '--prerelease'
+            } else {
+              $editArgs += '--prerelease=false'
+            }
+            if ([string]::IsNullOrWhiteSpace($existingBody)) {
+              $editArgs += @('--notes-file', $notesFile)
+            }
+            & gh @editArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             $ghArgs = @(

@@ -46,23 +46,39 @@ namespace TestHarness
 
         int Run(int argc, char* argv[])
         {
-            // Enable ANSI color codes on Windows console
+            // Enable ANSI color codes only when stdout is an interactive Windows console.
             HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
             DWORD dwMode = 0;
-            if (hOut != INVALID_HANDLE_VALUE && GetConsoleMode(hOut, &dwMode))
+            bool useColor = false;
+            if (hOut != nullptr && hOut != INVALID_HANDLE_VALUE && GetConsoleMode(hOut, &dwMode))
             {
-                SetConsoleMode(hOut, dwMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                useColor = (SetConsoleMode(hOut, dwMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0);
             }
 
+            const char* cReset  = useColor ? "\033[0m"    : "";
+            const char* cCyan   = useColor ? "\033[1;36m" : "";
+            const char* cWhite  = useColor ? "\033[1;37m" : "";
+            const char* cBlue   = useColor ? "\033[1;34m" : "";
+            const char* cGreen  = useColor ? "\033[1;32m" : "";
+            const char* cRed    = useColor ? "\033[1;31m" : "";
+            const char* cYellow = useColor ? "\033[33m"   : "";
+
             std::string filter;
+            bool hasFilter = false;
             bool listOnly = false;
 
             for (int i = 1; i < argc; ++i)
             {
                 std::string arg = argv[i];
-                if ((arg == "--filter" || arg == "-f") && i + 1 < argc)
+                if (arg == "--filter" || arg == "-f")
                 {
+                    if (i + 1 >= argc)
+                    {
+                        std::cerr << "Error: " << arg << " requires a filter substring argument.\n";
+                        return 2;
+                    }
                     filter = argv[++i];
+                    hasFilter = true;
                 }
                 else if (arg == "--list" || arg == "-l")
                 {
@@ -77,6 +93,12 @@ namespace TestHarness
                               << "  --list, -l            List all registered tests\n"
                               << "  --help, -h            Show this help message\n";
                     return 0;
+                }
+                else
+                {
+                    std::cerr << "Error: Unknown argument: " << arg << "\n"
+                              << "Use --help to see supported options.\n";
+                    return 2;
                 }
             }
 
@@ -94,16 +116,29 @@ namespace TestHarness
             for (const auto& test : m_tests)
             {
                 std::string fullName = test.suite + "." + test.name;
-                if (filter.empty() || fullName.find(filter) != std::string::npos)
+                if (!hasFilter || filter.empty() || fullName.find(filter) != std::string::npos)
                 {
                     matchedTests.push_back(&test);
                 }
             }
 
-            std::cout << "\033[1;36m======================================================================\033[0m\n";
-            std::cout << "\033[1;37m                 MANDELBROT VIEWER UNIT TESTS                         \033[0m\n";
-            std::cout << "\033[1;36m======================================================================\033[0m\n";
-            if (!filter.empty())
+            if (matchedTests.empty())
+            {
+                if (hasFilter)
+                {
+                    std::cerr << "Error: Filter \"" << filter << "\" matched 0 of " << m_tests.size() << " registered tests.\n";
+                }
+                else
+                {
+                    std::cerr << "Error: No unit tests are registered.\n";
+                }
+                return 1;
+            }
+
+            std::cout << cCyan << "======================================================================" << cReset << "\n";
+            std::cout << cWhite << "                 MANDELBROT VIEWER UNIT TESTS                         " << cReset << "\n";
+            std::cout << cCyan << "======================================================================" << cReset << "\n";
+            if (hasFilter && !filter.empty())
             {
                 std::cout << "Filter: \"" << filter << "\" (matched " << matchedTests.size() << " of " << m_tests.size() << " tests)\n\n";
             }
@@ -114,12 +149,13 @@ namespace TestHarness
 
             int passedCount = 0;
             int failedCount = 0;
+            std::vector<std::string> failedNames;
             const auto suiteStart = std::chrono::high_resolution_clock::now();
 
             for (const auto* pTest : matchedTests)
             {
                 std::string fullName = pTest->suite + "." + pTest->name;
-                std::cout << "\033[1;34m[ RUN      ]\033[0m " << fullName << "\n";
+                std::cout << cBlue << "[ RUN      ]" << cReset << " " << fullName << "\n" << std::flush;
 
                 bool testPassed = false;
                 std::string failureMsg;
@@ -156,37 +192,42 @@ namespace TestHarness
                 if (testPassed)
                 {
                     passedCount++;
-                    std::cout << "\033[1;32m[       OK ]\033[0m " << fullName
+                    std::cout << cGreen << "[       OK ]" << cReset << " " << fullName
                               << " (" << std::fixed << std::setprecision(2) << elapsed.count() << " ms)\n";
                 }
                 else
                 {
                     failedCount++;
-                    std::cout << "\033[1;31m[  FAILED  ]\033[0m " << fullName
+                    failedNames.push_back(fullName);
+                    std::cout << cRed << "[  FAILED  ]" << cReset << " " << fullName
                               << " (" << std::fixed << std::setprecision(2) << elapsed.count() << " ms)\n";
                     if (!failureFile.empty())
                     {
-                        std::cout << "             \033[33m" << failureFile << ":" << failureLine << "\033[0m\n";
+                        std::cout << "             " << cYellow << failureFile << ":" << failureLine << cReset << "\n";
                     }
-                    std::cout << "             \033[1;31m" << failureMsg << "\033[0m\n";
+                    std::cout << "             " << cRed << failureMsg << cReset << "\n";
                 }
             }
 
             const auto suiteEnd = std::chrono::high_resolution_clock::now();
             const std::chrono::duration<double, std::milli> suiteElapsed = suiteEnd - suiteStart;
 
-            std::cout << "\033[1;36m======================================================================\033[0m\n";
+            std::cout << cCyan << "======================================================================" << cReset << "\n";
             if (failedCount == 0)
             {
-                std::cout << "\033[1;32m[  PASSED  ]\033[0m All " << passedCount << " tests passed! ("
+                std::cout << cGreen << "[  PASSED  ]" << cReset << " All " << passedCount << " tests passed! ("
                           << std::fixed << std::setprecision(1) << suiteElapsed.count() << " ms total)\n";
             }
             else
             {
-                std::cout << "\033[1;31m[  FAILED  ]\033[0m " << failedCount << " of " << matchedTests.size()
+                std::cout << cRed << "[  FAILED  ]" << cReset << " " << failedCount << " of " << matchedTests.size()
                           << " tests failed! (" << std::fixed << std::setprecision(1) << suiteElapsed.count() << " ms total)\n";
+                for (const auto& name : failedNames)
+                {
+                    std::cout << "             " << cRed << "- " << name << cReset << "\n";
+                }
             }
-            std::cout << "\033[1;36m======================================================================\033[0m\n";
+            std::cout << cCyan << "======================================================================" << cReset << "\n" << std::flush;
 
             return (failedCount == 0) ? 0 : 1;
         }
@@ -213,109 +254,137 @@ namespace TestHarness
 #define ASSERT_TRUE(condition) \
     do { \
         if (!(condition)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_TRUE(" #condition ")"; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_TRUE(" #condition ")"; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_FALSE(condition) \
     do { \
         if (condition) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_FALSE(" #condition ") was true"; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_FALSE(" #condition ") was true"; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_EQ(expected, actual) \
     do { \
-        auto exp_val = (expected); \
-        auto act_val = (actual); \
-        if (!(exp_val == act_val)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_EQ(" #expected ", " #actual ")\n" \
-               << "             Expected: " << exp_val << "\n" \
-               << "             Actual:   " << act_val; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        auto _th_exp = (expected); \
+        auto _th_act = (actual); \
+        if (!(_th_exp == _th_act)) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_EQ(" #expected ", " #actual ")\n" \
+                   << "             Expected: " << _th_exp << "\n" \
+                   << "             Actual:   " << _th_act; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_NE(val1, val2) \
     do { \
-        auto v1 = (val1); \
-        auto v2 = (val2); \
-        if (v1 == v2) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_NE(" #val1 ", " #val2 ") both equal " << v1; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        auto _th_v1 = (val1); \
+        auto _th_v2 = (val2); \
+        if (_th_v1 == _th_v2) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_NE(" #val1 ", " #val2 ") both equal " << _th_v1; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_NEAR(expected, actual, tolerance) \
     do { \
-        double exp_d = static_cast<double>(expected); \
-        double act_d = static_cast<double>(actual); \
-        double tol_d = static_cast<double>(tolerance); \
-        double diff = std::abs(exp_d - act_d); \
-        if (!(diff <= tol_d)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_NEAR(" #expected ", " #actual ", " #tolerance ")\n" \
-               << "             Expected:  " << std::setprecision(8) << exp_d << "\n" \
-               << "             Actual:    " << std::setprecision(8) << act_d << "\n" \
-               << "             Diff:      " << std::setprecision(8) << diff << " (tolerance: " << tol_d << ")"; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        double _th_exp = static_cast<double>(expected); \
+        double _th_act = static_cast<double>(actual); \
+        double _th_tol = static_cast<double>(tolerance); \
+        double _th_diff = std::abs(_th_exp - _th_act); \
+        if (!(_th_diff <= _th_tol)) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_NEAR(" #expected ", " #actual ", " #tolerance ")\n" \
+                   << "             Expected:  " << std::setprecision(15) << _th_exp << "\n" \
+                   << "             Actual:    " << std::setprecision(15) << _th_act << "\n" \
+                   << "             Diff:      " << std::setprecision(15) << _th_diff << " (tolerance: " << _th_tol << ")"; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_GT(val1, val2) \
     do { \
-        auto v1 = (val1); \
-        auto v2 = (val2); \
-        if (!(v1 > v2)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_GT(" #val1 ", " #val2 ")\n" \
-               << "             Value 1: " << v1 << "\n" \
-               << "             Value 2: " << v2; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        auto _th_v1 = (val1); \
+        auto _th_v2 = (val2); \
+        if (!(_th_v1 > _th_v2)) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_GT(" #val1 ", " #val2 ")\n" \
+                   << "             Value 1: " << _th_v1 << "\n" \
+                   << "             Value 2: " << _th_v2; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_LT(val1, val2) \
     do { \
-        auto v1 = (val1); \
-        auto v2 = (val2); \
-        if (!(v1 < v2)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_LT(" #val1 ", " #val2 ")\n" \
-               << "             Value 1: " << v1 << "\n" \
-               << "             Value 2: " << v2; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        auto _th_v1 = (val1); \
+        auto _th_v2 = (val2); \
+        if (!(_th_v1 < _th_v2)) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_LT(" #val1 ", " #val2 ")\n" \
+                   << "             Value 1: " << _th_v1 << "\n" \
+                   << "             Value 2: " << _th_v2; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_GE(val1, val2) \
     do { \
-        auto v1 = (val1); \
-        auto v2 = (val2); \
-        if (!(v1 >= v2)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_GE(" #val1 ", " #val2 ")\n" \
-               << "             Value 1: " << v1 << "\n" \
-               << "             Value 2: " << v2; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        auto _th_v1 = (val1); \
+        auto _th_v2 = (val2); \
+        if (!(_th_v1 >= _th_v2)) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_GE(" #val1 ", " #val2 ")\n" \
+                   << "             Value 1: " << _th_v1 << "\n" \
+                   << "             Value 2: " << _th_v2; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
 
 #define ASSERT_LE(val1, val2) \
     do { \
-        auto v1 = (val1); \
-        auto v2 = (val2); \
-        if (!(v1 <= v2)) { \
-            std::ostringstream ss; \
-            ss << "Assertion failed: ASSERT_LE(" #val1 ", " #val2 ")\n" \
-               << "             Value 1: " << v1 << "\n" \
-               << "             Value 2: " << v2; \
-            throw ::TestHarness::TestFailureException(ss.str(), __FILE__, __LINE__); \
+        auto _th_v1 = (val1); \
+        auto _th_v2 = (val2); \
+        if (!(_th_v1 <= _th_v2)) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_LE(" #val1 ", " #val2 ")\n" \
+                   << "             Value 1: " << _th_v1 << "\n" \
+                   << "             Value 2: " << _th_v2; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
+        } \
+    } while (0)
+
+#define ASSERT_THROWS(expr, exType) \
+    do { \
+        bool _th_caught = false; \
+        try { \
+            (void)(expr); \
+        } catch (const exType&) { \
+            _th_caught = true; \
+        } catch (...) { \
+            try { \
+                throw; \
+            } catch (const std::exception& _th_ex) { \
+                std::ostringstream _th_ss; \
+                _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ")\n" \
+                       << "             Threw unexpected std::exception: " << _th_ex.what(); \
+                throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
+            } catch (...) { \
+                std::ostringstream _th_ss; \
+                _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ") threw unexpected non-std::exception"; \
+                throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
+            } \
+        } \
+        if (!_th_caught) { \
+            std::ostringstream _th_ss; \
+            _th_ss << "Assertion failed: ASSERT_THROWS(" #expr ", " #exType ") did not throw"; \
+            throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
