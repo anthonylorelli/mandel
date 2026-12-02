@@ -1,6 +1,8 @@
 #ifndef MANDEL_PERTURB_COMMON_HLSLI
 #define MANDEL_PERTURB_COMMON_HLSLI
 
+#include "PhaseCurve.hlsli"
+
 struct GpuPerturbState
 {
     float x, y;
@@ -55,7 +57,7 @@ float FinishMandelbrotSmoothEscape(uint iter, float zr, float zi, float cxApprox
     uint sIter = iter;
 
     [loop]
-    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
+    for (uint extra = 0u; extra < 3u && IsFiniteF(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
     {
         zi = 2.0f * zr * zi + cyApprox;
         zr = zr2 - zi2 + cxApprox;
@@ -65,11 +67,11 @@ float FinishMandelbrotSmoothEscape(uint iter, float zr, float zi, float cxApprox
     }
 
     float m2 = zr2 + zi2;
-    if (!isfinite(m2) || m2 <= 1.0f) return float(sIter);
+    if (!IsFiniteF(m2) || m2 <= 1.0f) return float(sIter);
     float logZn = log(m2) * 0.5f;
-    if (!isfinite(logZn) || logZn <= 0.0f) return float(sIter);
+    if (!IsFiniteF(logZn) || logZn <= 0.0f) return float(sIter);
     float nu = float(sIter) + 1.0f - log2(logZn);
-    return isfinite(nu) ? max(0.0f, nu) : float(sIter);
+    return IsFiniteF(nu) ? max(0.0f, nu) : float(sIter);
 }
 
 float FinishPerturbSmooth(uint fType, uint iter, float zr, float zi, float cxApprox, float cyApprox)
@@ -79,7 +81,7 @@ float FinishPerturbSmooth(uint fType, uint iter, float zr, float zi, float cxApp
     uint sIter = iter;
 
     [loop]
-    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
+    for (uint extra = 0u; extra < 3u && IsFiniteF(zr2 + zi2) && (zr2 + zi2) < 1e18f; ++extra)
     {
         if (fType == 0u)
         {
@@ -107,11 +109,11 @@ float FinishPerturbSmooth(uint fType, uint iter, float zr, float zi, float cxApp
     }
 
     float m2 = zr2 + zi2;
-    if (!isfinite(m2) || m2 <= 1.0f) return float(sIter);
+    if (!IsFiniteF(m2) || m2 <= 1.0f) return float(sIter);
     float logZn = log(m2) * 0.5f;
-    if (!isfinite(logZn) || logZn <= 0.0f) return float(sIter);
+    if (!IsFiniteF(logZn) || logZn <= 0.0f) return float(sIter);
     float nu = float(sIter) + 1.0f - log2(logZn);
-    return isfinite(nu) ? max(0.0f, nu) : float(sIter);
+    return IsFiniteF(nu) ? max(0.0f, nu) : float(sIter);
 }
 
 #endif // MANDEL_PERTURB_COMMON_HLSLI

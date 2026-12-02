@@ -21,8 +21,14 @@ float LookupHistCdf(float rawVal)
 
 float MapIterToPhase(float iterVal)
 {
-    float raw = (iterVal <= 0.0f) ? 0.0f : (kPhaseLogScale * log(1.0f + iterVal * kPhaseInvKnee));
-    return (histEnabled != 0u) ? (LookupHistCdf(raw) * histCycles * frequency) : (raw * frequency);
+    float raw = (!IsFiniteF(iterVal) || iterVal <= 0.0f) ? 0.0f : (kPhaseLogScale * log(1.0f + iterVal * kPhaseInvKnee));
+    float result = raw * frequency;
+    [branch]
+    if (histEnabled != 0u)
+    {
+        result = LookupHistCdf(raw) * histCycles * frequency;
+    }
+    return result;
 }
 
 float SampleHeightGpu(int sx, int sy, float fallbackH)
@@ -79,34 +85,44 @@ uint ColorAtPhaseGpu(float basePhase, float deltaU)
 
 uint ColorIterationGpu(float value)
 {
-    if (value < 0.0f) return interiorColor;
-    if (fractalType == 7u)
+    uint result = interiorColor;
+    if (IsFiniteF(value) && value >= 0.0f)
     {
-        int root = NewtonBasin(value);
-        float iter = DecodeNewtonSteps(value);
-        float rootBase = float(uint(max(root, 0)) % 3u) * (1.0f / 3.0f);
-        float compressedIter = 12.0f * log(1.0f + iter * (1.0f / 12.0f));
-        float rawRing = (histEnabled != 0u)
-            ? (LookupHistCdf(compressedIter) * frequency + phaseOffset)
-            : (compressedIter * 0.06f * frequency + phaseOffset);
-        float ring = rawRing - floor(rawRing);
-        if (ring >= 1.0f) ring = 0.0f;
-        float u = rootBase + ring * (1.0f / 3.0f);
-        if (u >= 1.0f) u -= 1.0f;
-        if (invertFlag != 0u) u = 1.0f - u;
-        uint color = PaletteLut[uint(u * 4095.0f) & 4095u];
-        float shading = max(0.35f, 1.0f / (1.0f + 0.025f * compressedIter));
-        if (shading < 0.99f)
+        if (fractalType == 7u)
         {
-            uint a = (color >> 24) & 255u;
-            uint r = uint(float((color >> 16) & 255u) * shading);
-            uint g = uint(float((color >> 8) & 255u) * shading);
-            uint b = uint(float(color & 255u) * shading);
-            color = (a << 24) | (r << 16) | (g << 8) | b;
+            int root = NewtonBasin(value);
+            float iter = DecodeNewtonSteps(value);
+            float rootBase = float(uint(max(root, 0)) % 3u) * (1.0f / 3.0f);
+            float compressedIter = 12.0f * log(1.0f + iter * (1.0f / 12.0f));
+            float rawRing = compressedIter * 0.06f * frequency + phaseOffset;
+            [branch]
+            if (histEnabled != 0u)
+            {
+                rawRing = LookupHistCdf(compressedIter) * frequency + phaseOffset;
+            }
+            float ring = rawRing - floor(rawRing);
+            if (ring >= 1.0f) ring = 0.0f;
+            float u = rootBase + ring * (1.0f / 3.0f);
+            if (u >= 1.0f) u -= 1.0f;
+            if (invertFlag != 0u) u = 1.0f - u;
+            uint color = PaletteLut[uint(u * 4095.0f) & 4095u];
+            float shading = max(0.35f, 1.0f / (1.0f + 0.025f * compressedIter));
+            if (shading < 0.99f)
+            {
+                uint a = (color >> 24) & 255u;
+                uint r = uint(float((color >> 16) & 255u) * shading);
+                uint g = uint(float((color >> 8) & 255u) * shading);
+                uint b = uint(float(color & 255u) * shading);
+                color = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            result = color;
         }
-        return color;
+        else
+        {
+            result = SamplePaletteLut(MapIterToPhase(value) + phaseOffset);
+        }
     }
-    return SamplePaletteLut(MapIterToPhase(value) + phaseOffset);
+    return result;
 }
 
 [numthreads(16, 16, 1)]
@@ -125,25 +141,25 @@ void main(uint3 tid : SV_DispatchThreadID)
     uint fullIdx = yRow * width + tid.x;
     float centerIter = InIters[fullIdx];
     uint centerColor;
-    if (filterPaletteFlag != 0u && fractalType != 7u && centerIter >= 0.0f)
+    if (filterPaletteFlag != 0u && fractalType != 7u && IsFiniteF(centerIter) && centerIter >= 0.0f)
     {
         float basePhase = MapIterToPhase(centerIter);
         float deltaU = 0.0f;
         float rIter = (tid.x + 1u < width) ? InIters[fullIdx + 1u] : -1.0f;
-        if (rIter >= 0.0f)
+        if (IsFiniteF(rIter) && rIter >= 0.0f)
         {
             deltaU = max(deltaU, abs(MapIterToPhase(rIter) - basePhase));
         }
         else if (tid.x > 0u)
         {
             float lIter = InIters[fullIdx - 1u];
-            if (lIter >= 0.0f) deltaU = max(deltaU, abs(basePhase - MapIterToPhase(lIter)));
+            if (IsFiniteF(lIter) && lIter >= 0.0f) deltaU = max(deltaU, abs(basePhase - MapIterToPhase(lIter)));
         }
         uint nyRow = (yRow + 1u < bandHeight) ? (yRow + 1u) : ((yRow > 0u) ? (yRow - 1u) : yRow);
         if (nyRow != yRow)
         {
             float vIter = InIters[nyRow * width + tid.x];
-            if (vIter >= 0.0f) deltaU = max(deltaU, abs(MapIterToPhase(vIter) - basePhase));
+            if (IsFiniteF(vIter) && vIter >= 0.0f) deltaU = max(deltaU, abs(MapIterToPhase(vIter) - basePhase));
         }
         centerColor = ColorAtPhaseGpu(basePhase, deltaU);
     }
@@ -153,9 +169,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
 
     uint resolvedColor = centerColor;
-    float safeLightStrength = isfinite(lightStrength) ? clamp(lightStrength, 0.0f, 2.5f) : 0.0f;
+    bool centerEscaped = IsFiniteF(centerIter) && centerIter >= 0.0f;
+    float safeLightStrength = IsFiniteF(lightStrength) ? clamp(lightStrength, 0.0f, 2.5f) : 0.0f;
     float lightCenterH = (safeLightStrength > 0.0f) ? HeightFromIterGpu(centerIter, fractalType) : -1.0f;
-    float lightEscapedFrac = (centerIter >= 0.0f) ? 1.0f : 0.0f;
+    float lightEscapedFrac = centerEscaped ? 1.0f : 0.0f;
 
     GpuPixelSubInfo info = InPixelSubInfo[tid.y * width + tid.x];
     if (info.slot != 0xFFFFFFFFu && info.weight > 0.0f)
@@ -167,13 +184,18 @@ void main(uint3 tid : SV_DispatchThreadID)
             InSubpixelsFlat[baseIdx + 2u],
             InSubpixelsFlat[baseIdx + 3u]
         };
+        [unroll]
+        for (uint s = 0u; s < 4u; ++s)
+        {
+            if (!IsFiniteF(sIter[s])) sIter[s] = -1.0f;
+        }
         float weight = min(info.weight, 1.0f);
 
         if (sIter[0] < 0.0f && sIter[1] < 0.0f && sIter[2] < 0.0f && sIter[3] < 0.0f &&
             (centerColor == interiorColor || weight >= 1.0f))
         {
             resolvedColor = interiorColor;
-            lightEscapedFrac = (centerIter < 0.0f || weight >= 1.0f) ? 0.0f : (1.0f - weight);
+            lightEscapedFrac = (!centerEscaped || weight >= 1.0f) ? 0.0f : (1.0f - weight);
         }
         else
         {
@@ -186,11 +208,11 @@ void main(uint3 tid : SV_DispatchThreadID)
                 {
                     if (sIter[s] >= 0.0f)
                     {
-                        if (centerIter < 0.0f) hSum += HeightFromIterGpu(sIter[s], fractalType);
+                        if (!centerEscaped) hSum += HeightFromIterGpu(sIter[s], fractalType);
                         ++escapedCount;
                     }
                 }
-                if (centerIter < 0.0f)
+                if (!centerEscaped)
                 {
                     if (escapedCount > 0u)
                     {

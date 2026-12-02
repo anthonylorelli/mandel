@@ -67,6 +67,7 @@
   <PropertyGroup>
     <OutDir>$(ProjectDir)$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
+    <GeneratedShaderDir>$([System.IO.Path]::Combine('$(ProjectDir)', '$(IntDir)', 'Shaders'))</GeneratedShaderDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(UseCompilerCache)' == 'true'">
     <TrackFileAccess>false</TrackFileAccess>
@@ -80,14 +81,14 @@
       <WarningLevel>Level4</WarningLevel>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <OpenMPSupport>true</OpenMPSupport>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\MandelbrotViewer;$(ProjectDir)$(IntDir)Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\MandelbrotViewer;$(GeneratedShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <FxCompile>
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>main</EntryPointName>
-      <HeaderFileOutput>$(ProjectDir)$(IntDir)Shaders\%(Filename).h</HeaderFileOutput>
+      <HeaderFileOutput>$(GeneratedShaderDir)\%(Filename).h</HeaderFileOutput>
       <VariableName>g_%(Filename)</VariableName>
       <ObjectFileOutput></ObjectFileOutput>
       <DisableOptimizations>false</DisableOptimizations>
@@ -225,6 +226,6 @@
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <Target Name="EnsureShaderHeaderDir" BeforeTargets="FxCompile">
-    <MakeDir Directories="$(ProjectDir)$(IntDir)Shaders" />
+    <MakeDir Directories="$(GeneratedShaderDir)" />
   </Target>
 </Project>

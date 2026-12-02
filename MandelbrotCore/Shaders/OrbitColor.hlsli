@@ -47,11 +47,11 @@ float FinishOrbitColor(
             float curAvg = stripeSum / float(stripeCount);
             float avg = curAvg;
             float t = 1.0f;
-            if (smoothEnabled != 0u && stripeCount >= 2u && isfinite(escapeMod2) && escapeMod2 > 1.0f && effBailout2 > 1.0f)
+            if (smoothEnabled != 0u && stripeCount >= 2u && IsFiniteF(escapeMod2) && escapeMod2 > 1.0f && effBailout2 > 1.0f)
             {
                 float logZn = 0.5f * log(escapeMod2);
                 float logR = 0.5f * log(effBailout2);
-                if (isfinite(logZn) && logZn > 0.0f && logR > 0.0f)
+                if (IsFiniteF(logZn) && logZn > 0.0f && logR > 0.0f)
                 {
                     float invLnDeg = (fType == 5u) ? 0.9102392266f : 1.4426950409f;
                     t = saturate(1.0f - log(max(logZn / logR, 1e-12f)) * invLnDeg);

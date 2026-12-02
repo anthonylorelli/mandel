@@ -756,6 +756,10 @@ namespace Mandelbrot
     ID3D11ComputeShader* GpuFractalSolver::Impl::EnsureShader(GpuShaderId id)
     {
         const size_t idx = static_cast<size_t>(id);
+        if (idx >= kGpuShaderCount)
+        {
+            return nullptr;
+        }
         auto& slot = dev.shaders[idx];
         if (slot)
         {

@@ -1819,7 +1819,7 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
         }
     };
 
-    // 1. Shallow Mandelbrot (GpuShallowShader)
+    // 1. Shallow Mandelbrot (ShallowCommon.hlsli)
     {
         FractalConfig cfg;
         cfg.width = 96;
@@ -1830,7 +1830,7 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
         verifyParity(cfg);
     }
 
-    // 2. Shallow Julia (GpuShallowShader)
+    // 2. Shallow Julia (ShallowCommon.hlsli)
     {
         FractalConfig cfg;
         cfg.width = 96;

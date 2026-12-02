@@ -38,7 +38,7 @@ float FinishSmoothEscape(uint fType, uint iter, float zr, float zi, float prevZr
     float maxExtraMod2 = (fType == 5u) ? 1e11f : 1e18f;
 
     [loop]
-    for (uint extra = 0u; extra < 3u && isfinite(zr2 + zi2) && (zr2 + zi2) < maxExtraMod2; ++extra)
+    for (uint extra = 0u; extra < 3u && IsFiniteF(zr2 + zi2) && (zr2 + zi2) < maxExtraMod2; ++extra)
     {
         if (fType == 0u)
         {
@@ -86,13 +86,13 @@ float FinishSmoothEscape(uint fType, uint iter, float zr, float zi, float prevZr
     }
 
     float m2 = zr2 + zi2;
-    if (!isfinite(m2) || m2 <= 1.0f) return float(sIter);
+    if (!IsFiniteF(m2) || m2 <= 1.0f) return float(sIter);
     float logZn = log(m2) * 0.5f;
-    if (!isfinite(logZn) || logZn <= 0.0f) return float(sIter);
+    if (!IsFiniteF(logZn) || logZn <= 0.0f) return float(sIter);
     float nu = (fType == 5u)
         ? (float(sIter) + 1.0f - log(logZn) * 0.9102392266f)
         : (float(sIter) + 1.0f - log2(logZn));
-    return isfinite(nu) ? max(0.0f, nu) : float(sIter);
+    return IsFiniteF(nu) ? max(0.0f, nu) : float(sIter);
 }
 
 float EvalShallowJulia(float xCoord, float yCoord)
@@ -118,7 +118,7 @@ float EvalShallowJulia(float xCoord, float yCoord)
             {
                 SampleOrbitColor(coloringMode, zr, zi, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
-            if (((asuint(mod2) & 0x7F800000u) == 0x7F800000u) || mod2 > bailout2)
+            if (!IsFiniteF(mod2) || mod2 > bailout2)
             {
                 if (coloringMode != 0u)
                 {
@@ -172,7 +172,7 @@ float EvalShallowSample(float xCoord, float yCoord)
             float zr2 = zr * zr;
             float zi2 = zi * zi;
             float r2 = zr2 + zi2;
-            if (((asuint(r2) & 0x7F800000u) == 0x7F800000u) || r2 < 1e-36f) break;
+            if (!IsFiniteF(r2) || r2 < 1e-36f) break;
 
             float d0 = (zr - 1.0f) * (zr - 1.0f) + zi2;
             if (d0 < TOL_SQ) { rootIndex = 0; distSq = d0; break; }
@@ -226,7 +226,7 @@ float EvalShallowSample(float xCoord, float yCoord)
             while (iter < maxIter)
             {
                 float mod2 = zr2 + zi2;
-                if (((asuint(mod2) & 0x7F800000u) == 0x7F800000u) || mod2 > effBailout2) break;
+                if (!IsFiniteF(mod2) || mod2 > effBailout2) break;
                 zi = 2.0f * zr * zi + cy;
                 zr = zr2 - zi2 + cx;
                 zr2 = zr * zr;
@@ -284,7 +284,7 @@ float EvalShallowSample(float xCoord, float yCoord)
         while (iter < maxIter)
         {
             float mod2 = zr2 + zi2;
-            if (((asuint(mod2) & 0x7F800000u) == 0x7F800000u) || mod2 > effBailout2) break;
+            if (!IsFiniteF(mod2) || mod2 > effBailout2) break;
             if (fractalType == 1u)
             {
                 zi = -2.0f * abs(zr * zi) + cy;

@@ -90,7 +90,7 @@ bool StepPerturbLdsBla(
                 float zy = r.y + dy;
                 float mod2 = zx * zx + zy * zy;
                 float dz2 = dx * dx + dy * dy;
-                if (!isfinite(mod2) || mod2 > 16.0f || mod2 < dz2 || dz2 < 1e-30f) break;
+                if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < dz2 || dz2 < 1e-30f) break;
                 float sx = r.x + zx;
                 float sy = r.y + zy;
                 float nextDx = sx * dx - sy * dy + dcx;
@@ -108,7 +108,7 @@ bool StepPerturbLdsBla(
         float zx = rx + dx;
         float zy = ry + dy;
         float mod2 = zx * zx + zy * zy;
-        if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
+        if (!IsFiniteF(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
 
         bool doRebase = (m == refLen);
         if (!doRebase && m > 0u && ShouldRebaseScaled(rx, ry, dx, dy))
@@ -149,7 +149,7 @@ bool StepPerturbLdsBla(
                 if (!(maxD * 1.41421356f < blk.radius)) continue;
                 float nx = (blk.ar * dx - blk.ai * dy) + (blk.br * dcx - blk.bi * dcy);
                 float ny = (blk.ar * dy + blk.ai * dx) + (blk.br * dcy + blk.bi * dcx);
-                if (!isfinite(nx) || !isfinite(ny)) continue;
+                if (!IsFiniteF(nx) || !IsFiniteF(ny)) continue;
                 dx = nx; dy = ny;
                 skipped = len;
                 break;

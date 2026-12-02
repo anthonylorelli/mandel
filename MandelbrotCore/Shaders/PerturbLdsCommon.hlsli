@@ -73,7 +73,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                     float zy = r.y + dy;
                     float mod2 = zx * zx + zy * zy;
                     float dz2 = dx * dx + dy * dy;
-                    if (!isfinite(mod2) || mod2 > 16.0f || mod2 < dz2) break;
+                    if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < dz2) break;
                     float sx = r.x + zx;
                     float sy = r.y + zy;
                     float nextDx = sx * dx - sy * dy + dcx;
@@ -94,7 +94,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             {
                 SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
-            if (!isfinite(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+            if (!IsFiniteF(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
 
             bool doRebase = (m == refLen);
             if (!doRebase && m > 0u)
@@ -132,7 +132,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                         float2 r = s_orbit[m];
                         float zx = r.x + dx, zy = r.y + dy;
                         float mod2 = zx * zx + zy * zy;
-                        if (!isfinite(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
                         float sx = r.x + zx, sy = r.y + zy;
                         float daX = DiffAbsF(r.x, dx), daY = DiffAbsF(r.y, dy);
                         float nextDx = sx * dx - sy * dy + dcx;
@@ -149,7 +149,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                         float2 r = s_orbit[m];
                         float zx = r.x + dx, zy = r.y + dy;
                         float mod2 = zx * zx + zy * zy;
-                        if (!isfinite(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
                         float sx = r.x + zx, sy = r.y + zy;
                         float nextDx = sx * dx - sy * dy + dcx;
                         dy = -(sx * dy + sy * dx) + dcy;
@@ -165,7 +165,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                         float2 r = s_orbit[m];
                         float zx = r.x + dx, zy = r.y + dy;
                         float mod2 = zx * zx + zy * zy;
-                        if (!isfinite(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
+                        if (!IsFiniteF(mod2) || mod2 > 16.0f || mod2 < (dx * dx + dy * dy)) break;
                         float sx = r.x + zx, sy = r.y + zy;
                         float daX = DiffAbsF(r.x, dx), daY = DiffAbsF(r.y, dy);
                         float nextDx = DiffAbsF((r.x - r.y) * (r.x + r.y), sx * dx - sy * dy) + dcx;
@@ -186,7 +186,7 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             {
                 SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
             }
-            if (!isfinite(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+            if (!IsFiniteF(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
 
             bool doRebase = (m == refLen);
             if (!doRebase && m > 0u)

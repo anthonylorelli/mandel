@@ -33,7 +33,7 @@ void main(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
         uint y0 = (y > 0u) ? (y - 1u) : 0u;
         uint y1 = min(bandHeight - 1u, y + 1u);
 
-        if (center < 0.0f)
+        if (!IsFiniteF(center) || center < 0.0f)
         {
             bool boundary = false;
             [loop]
@@ -43,7 +43,8 @@ void main(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
                 [loop]
                 for (uint nx = x0; nx <= x1; ++nx)
                 {
-                    if (InIters[rowBase + nx] >= 0.0f) { boundary = true; break; }
+                    float nVal = InIters[rowBase + nx];
+                    if (IsFiniteF(nVal) && nVal >= 0.0f) { boundary = true; break; }
                 }
             }
             weight = boundary ? 1.0f : 0.0f;
@@ -62,7 +63,7 @@ void main(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
                 {
                     if (nx == x && ny == y) continue;
                     float neighbor = InIters[rowBase + nx];
-                    if (neighbor < 0.0f) { boundary = true; continue; }
+                    if (!IsFiniteF(neighbor) || neighbor < 0.0f) { boundary = true; continue; }
                     bool sameBasin = (fractalType != 7u) || (NewtonBasin(center) == NewtonBasin(neighbor));
                     if (!sameBasin || (smoothFlag == 0u && center != neighbor))
                     {

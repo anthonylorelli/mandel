@@ -73,7 +73,7 @@ groupshared uint s_groupBase;
 
 void Renorm2(inout float mx, inout float my, inout int e)
 {
-    if (((asuint(mx) & 0x7F800000u) == 0x7F800000u) || ((asuint(my) & 0x7F800000u) == 0x7F800000u))
+    if (!IsFiniteF(mx) || !IsFiniteF(my))
     {
         mx = 0.5f;
         my = 0.0f;
@@ -196,7 +196,7 @@ bool StepDeepExp(
                 float zx = rx + dx;
                 float zy = ry + dy;
                 float mod2 = zx * zx + zy * zy;
-                if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
+                if (!IsFiniteF(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escaped = true; break; }
                 float dz2 = dx * dx + dy * dy;
                 if (m == refLen || (m > 0u && mod2 < dz2))
                 {
@@ -276,7 +276,7 @@ bool StepDeepExp(
                 float ezx = emx * sc;
                 float ezy = emy * sc;
                 float emod2 = ezx * ezx + ezy * ezy;
-                didEscape = (!isfinite(emod2) || emod2 > 16.0f);
+                didEscape = (!IsFiniteF(emod2) || emod2 > 16.0f);
             }
             if (didEscape)
             {
@@ -294,7 +294,7 @@ bool StepDeepExp(
             float zx = rmx * rScale + dmx * dScale;
             float zy = rmy * rScale + dmy * dScale;
             float mod2 = zx * zx + zy * zy;
-            if (!isfinite(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escExp = 0; escaped = true; break; }
+            if (!IsFiniteF(mod2) || mod2 > 16.0f) { escZx = zx; escZy = zy; escExp = 0; escaped = true; break; }
         }
 
         bool doRebase = (m == refLen);
@@ -402,7 +402,7 @@ bool StepDeepExp(
         float log2Mod = float(escExp) + 0.5f * log2(max(escZx * escZx + escZy * escZy, 1e-30f));
         float logZ = max(log2Mod * 0.69314718f, 1e-6f);
         float nu = float(iter) + 1.0f - log2(logZ);
-        outResult = isfinite(nu) ? max(0.0f, nu) : float(iter);
+        outResult = IsFiniteF(nu) ? max(0.0f, nu) : float(iter);
         return true;
     }
 
