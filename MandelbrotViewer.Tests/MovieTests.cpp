@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "MoviePlan.h"
+#include "BandRenderer.h"
 #include "MovieWriter.h"
 #include "MovieExport.h"
 #include "MovieZoomPyramid.h"
@@ -1729,6 +1730,170 @@ TEST_CASE(Movie, StripResamplerProducesSeamlessOutputAcrossMultiStripBoundaries)
     rect.blendX0 = 16; rect.blendX1 = 184; rect.blendY0 = 6; rect.blendY1 = 154;
     CompositeInnerKeyframe(outerPixels, outerKf, primary, kf, rect, cancel);
     ASSERT_NE(0xFF102030u, outerPixels[static_cast<size_t>(75) * outerKf.width + 100]);
+}
+
+TEST_CASE(Movie, UnifiedBandRendererMatchesSingleBandAcrossMultiBandSubRectAndHalos)
+{
+    // 1. Verify HorizontalBandSlice halo clamping at top, interior, bottom, and single-band edges.
+    {
+        const auto single = detail::MakeHorizontalBandSlice(64, 0, 64, 0, 64);
+        ASSERT_EQ(0, single.localRow);
+        ASSERT_EQ(0, single.globalRow);
+        ASSERT_EQ(64, single.visibleRows);
+        ASSERT_EQ(0, single.topHalo);
+        ASSERT_EQ(0, single.bottomHalo);
+        ASSERT_EQ(0, single.firstGlobalY);
+        ASSERT_EQ(64, single.bandHeight);
+
+        const auto top = detail::MakeHorizontalBandSlice(64, 0, 64, 0, 16);
+        ASSERT_EQ(0, top.topHalo);
+        ASSERT_EQ(1, top.bottomHalo);
+        ASSERT_EQ(17, top.bandHeight);
+
+        const auto mid = detail::MakeHorizontalBandSlice(64, 0, 64, 16, 16);
+        ASSERT_EQ(1, mid.topHalo);
+        ASSERT_EQ(1, mid.bottomHalo);
+        ASSERT_EQ(15, mid.firstGlobalY);
+        ASSERT_EQ(18, mid.bandHeight);
+
+        const auto bot = detail::MakeHorizontalBandSlice(64, 0, 64, 48, 16);
+        ASSERT_EQ(1, bot.topHalo);
+        ASSERT_EQ(0, bot.bottomHalo);
+        ASSERT_EQ(47, bot.firstGlobalY);
+        ASSERT_EQ(17, bot.bandHeight);
+
+        // Sub-rect starting in interior (y0=10, height=20) gets both halos when inside [0, 64).
+        const auto sub = detail::MakeHorizontalBandSlice(64, 10, 20, 0, 20);
+        ASSERT_EQ(10, sub.globalRow);
+        ASSERT_EQ(1, sub.topHalo);
+        ASSERT_EQ(1, sub.bottomHalo);
+        ASSERT_EQ(9, sub.firstGlobalY);
+        ASSERT_EQ(22, sub.bandHeight);
+
+        // Direct MakeBandCamera verification: full-frame band keeps centerY; top half shifts centerY up by fullH/4 steps.
+        FractalConfig probe;
+        probe.width = 128;
+        probe.height = 64;
+        probe.SetCenter(-0.75, 0.125);
+        probe.zoom = 4.0;
+        probe.renderStride = 4;
+        probe.edgeRefine = true;
+        const BigFloat step = detail::ComputeHorizontalBandStep(probe);
+        const auto fullBandCam = detail::MakeBandCamera(probe, step, 64, single);
+        ASSERT_EQ(64, fullBandCam.height);
+        ASSERT_EQ(1, fullBandCam.renderStride);
+        ASSERT_FALSE(fullBandCam.edgeRefine);
+        ASSERT_TRUE(fullBandCam.hpCenterX == probe.hpCenterX);
+        ASSERT_TRUE(fullBandCam.hpCenterY == probe.hpCenterY);
+
+        const auto topHalf = detail::MakeHorizontalBandSlice(64, 0, 32, 0, 32);
+        const auto topHalfCam = detail::MakeBandCamera(probe, step, 64, topHalf);
+        ASSERT_EQ(33, topHalfCam.height);
+        const BigFloat expectedCenterY = probe.hpCenterY + step.Mul(BigFloat((64.0 - 33.0) * 0.5));
+        ASSERT_TRUE(topHalfCam.hpCenterY == expectedCenterY);
+
+        // Defensive guard: non-positive maxBandRows returns false without looping.
+        const std::atomic<bool> noCancel{ false };
+        ASSERT_FALSE(detail::ForEachHorizontalBand(
+            probe, step, 64, 0, 64, 0, 0, noCancel,
+            [](const detail::HorizontalBandSlice&, const FractalConfig&) { return true; }));
+    }
+
+    // 2. Verify multi-band, 1-row halo-clamped, and sub-rect RenderBandedRect match 1-band bit-for-bit.
+    FractalConfig cam;
+    cam.fractalType = FractalType::Mandelbrot;
+    cam.width = 128;
+    cam.height = 64;
+    cam.SetCenter(-0.75, 0.125);
+    cam.zoom = 4.0;
+    cam.maxIterations = 128;
+    cam.renderStride = 1;
+    cam.edgeRefine = false;
+
+    PaletteSettings pal;
+    pal.theme.SetPreset(PresetTheme::ElectricBlue);
+    pal.lighting.enabled = true;
+    pal.lighting.azimuthDeg = 135.0f;
+    pal.lighting.elevationDeg = 45.0f;
+    pal.lighting.strength = 1.0f;
+
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+    const std::atomic<bool> cancel{ false };
+    const size_t total = static_cast<size_t>(cam.width) * static_cast<size_t>(cam.height);
+
+    auto renderFullWithBands = [&](int bandRows)
+    {
+        std::vector<uint32_t> dst(total, 0u);
+        const bool ok = detail::RenderBandedRect(
+            cam, 0, 0, cam.width, cam.height, 0, bandRows, pal.theme, pal, nullptr, engine, cancel,
+            [&](const detail::HorizontalBandSlice& slice, const uint32_t* vis, int subW, int leftHalo)
+            {
+                detail::CopyVisibleBandToRect(dst.data(), cam.width, 0, slice.globalRow, cam.width, slice.visibleRows, vis, subW, leftHalo);
+                return true;
+            });
+        ASSERT_TRUE(ok);
+        return dst;
+    };
+
+    const auto refSingleBand = renderFullWithBands(cam.height);
+    const auto multiBand13 = renderFullWithBands(13);
+    const auto singleRowBands = renderFullWithBands(1);
+    ASSERT_TRUE(refSingleBand == multiBand13);
+    ASSERT_TRUE(refSingleBand == singleRowBands);
+
+    // Sub-rect composition covering the entire 128x64 canvas with exact dyadic sub-widths:
+    // Top [0..17), Bottom [47..64), Middle-Left [0..63) (subW=64), Middle-Center [63..65) (subW=4),
+    // and Middle-Right [65..128) (subW=64) -> every single pixel matches refSingleBand bit-for-bit!
+    std::vector<uint32_t> composed(total, 0u);
+    const std::array<std::array<int, 4>, 5> rects{{
+        { 0, 0, 128, 17 },
+        { 0, 47, 128, 17 },
+        { 0, 17, 63, 30 },
+        { 63, 17, 2, 30 },
+        { 65, 17, 63, 30 }
+    }};
+    for (const auto& r : rects)
+    {
+        const bool ok = detail::RenderBandedRect(
+            cam, r[0], r[1], r[2], r[3], 0, 9, pal.theme, pal, nullptr, engine, cancel,
+            [&](const detail::HorizontalBandSlice& slice, const uint32_t* vis, int subW, int leftHalo)
+            {
+                detail::CopyVisibleBandToRect(composed.data(), cam.width, r[0], slice.globalRow, r[2], slice.visibleRows, vis, subW, leftHalo);
+                return true;
+            });
+        ASSERT_TRUE(ok);
+    }
+    ASSERT_TRUE(refSingleBand == composed);
+
+    // 3. Verify RenderMovieFrame band-size invariance matches single-band output bit-for-bit.
+    MoviePlan plan = SmallMovie();
+    plan.width = 64;
+    plan.height = 48;
+    plan.useGpu = false;
+    plan.palette = pal;
+    const auto frameSingle = RenderMovieFrame(plan, 0.0, cancel, {}, 48, &engine);
+    const auto frameBanded = RenderMovieFrame(plan, 0.0, cancel, {}, 11, &engine);
+    ASSERT_TRUE(frameSingle == frameBanded);
+
+    // 4. Verify shared zoom pyramid chunking and work estimation match PlanZoomKeyframes.
+    ASSERT_EQ(3u, ComputeZoomPyramidChunkEnd(0, 10, 6));
+    ASSERT_EQ(9u, ComputeZoomPyramidChunkEnd(3, 10, 6));
+    ASSERT_EQ(10u, ComputeZoomPyramidChunkEnd(9, 10, 6));
+    ASSERT_FALSE(ShouldSkipZoomOutInnerRect(0, true));
+    ASSERT_TRUE(ShouldSkipZoomOutInnerRect(1, true));
+    ASSERT_FALSE(ShouldSkipZoomOutInnerRect(kZoomOutEqualizeChunk, true));
+    ASSERT_TRUE(ShouldSkipZoomOutInnerRect(kZoomOutEqualizeChunk, false));
+
+    MoviePlan pyrPlan = SmallMovie();
+    pyrPlan.width = 64;
+    pyrPlan.height = 48;
+    pyrPlan.seconds = 4;
+    pyrPlan.fps = 24;
+    pyrPlan.start.zoom = 1.0;
+    pyrPlan.endZoom = 64.0;
+    const auto pyr = PlanZoomKeyframes(pyrPlan);
+    ASSERT_TRUE(pyr.enabled);
+    ASSERT_EQ(pyr.estimatedKeyframePixels, EstimateZoomPyramidWorkPixels(pyr, pyrPlan.autoScaleIterations));
 }
 
 

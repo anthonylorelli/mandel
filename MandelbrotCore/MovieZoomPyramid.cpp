@@ -195,6 +195,70 @@ namespace Mandelbrot
         return static_cast<size_t>(std::clamp<uint64_t>(ramBudget / std::max<uint64_t>(1, keyframeBytes), 1, 6));
     }
 
+    size_t ComputeZoomPyramidChunkEnd(size_t chunkStart, size_t totalKeyframes, size_t maxChunk) noexcept
+    {
+        const size_t safeMaxChunk = std::max<size_t>(1, maxChunk);
+        const size_t chunkCap = (chunkStart == 0) ? std::min<size_t>(safeMaxChunk, 3) : safeMaxChunk;
+        return std::min(totalKeyframes, chunkStart + chunkCap);
+    }
+
+    bool ShouldSkipZoomOutInnerRect(size_t keyframeIndex, bool autoScaleIterations) noexcept
+    {
+        return keyframeIndex > 0 && (!autoScaleIterations || (keyframeIndex % kZoomOutEqualizeChunk) != 0);
+    }
+
+    uint64_t EstimateZoomPyramidWorkPixels(const ZoomPyramidPlan& pyramid, bool autoScaleIterations) noexcept
+    {
+        if (pyramid.keyframes.empty() || pyramid.keyframeWidth <= 0 || pyramid.keyframeHeight <= 0)
+        {
+            return 0;
+        }
+
+        const uint64_t kfFullPixels =
+            static_cast<uint64_t>(pyramid.keyframeWidth) * static_cast<uint64_t>(pyramid.keyframeHeight);
+        uint64_t estPixels = 0;
+
+        if (pyramid.zoomIn)
+        {
+            const size_t maxChunk = ComputeZoomPyramidChunkSize(pyramid.keyframeWidth, pyramid.keyframeHeight);
+            for (size_t cStart = 0; cStart < pyramid.keyframes.size();)
+            {
+                const size_t cEnd = ComputeZoomPyramidChunkEnd(cStart, pyramid.keyframes.size(), maxChunk);
+                for (size_t k = cStart; k < cEnd; ++k)
+                {
+                    uint64_t pixels = kfFullPixels;
+                    if (k + 1 < cEnd)
+                    {
+                        const auto inner = ComputeInnerSkipRect(pyramid.keyframes[k].camera, pyramid.keyframes[k + 1].camera);
+                        if (inner.valid)
+                        {
+                            pixels -= static_cast<uint64_t>(inner.x1 - inner.x0) * static_cast<uint64_t>(inner.y1 - inner.y0);
+                        }
+                    }
+                    estPixels += pixels;
+                }
+                cStart = cEnd;
+            }
+        }
+        else
+        {
+            for (size_t k = 0; k < pyramid.keyframes.size(); ++k)
+            {
+                uint64_t pixels = kfFullPixels;
+                if (ShouldSkipZoomOutInnerRect(k, autoScaleIterations))
+                {
+                    const auto inner = ComputeInnerSkipRect(pyramid.keyframes[k].camera, pyramid.keyframes[k - 1].camera);
+                    if (inner.valid)
+                    {
+                        pixels -= static_cast<uint64_t>(inner.x1 - inner.x0) * static_cast<uint64_t>(inner.y1 - inner.y0);
+                    }
+                }
+                estPixels += pixels;
+            }
+        }
+        return estPixels;
+    }
+
     ZoomPyramidPlan PlanZoomKeyframes(const MoviePlan& plan)
     {
         ZoomPyramidPlan result{};
@@ -340,48 +404,7 @@ namespace Mandelbrot
         }
 
         // Estimate rendered pixels including concentric inner-rectangle reuse.
-        const uint64_t kfFullPixels = static_cast<uint64_t>(kfWidth) * static_cast<uint64_t>(kfHeight);
-        uint64_t estPixels = 0;
-        if (zoomIn)
-        {
-            const size_t maxChunk = ComputeZoomPyramidChunkSize(kfWidth, kfHeight);
-            for (size_t cStart = 0; cStart < result.keyframes.size();)
-            {
-                const size_t chunkCap = (cStart == 0) ? std::min<size_t>(maxChunk, 3) : maxChunk;
-                const size_t cEnd = std::min(result.keyframes.size(), cStart + chunkCap);
-                for (size_t k = cStart; k < cEnd; ++k)
-                {
-                    uint64_t pixels = kfFullPixels;
-                    if (k + 1 < cEnd)
-                    {
-                        const auto inner = ComputeInnerSkipRect(result.keyframes[k].camera, result.keyframes[k + 1].camera);
-                        if (inner.valid)
-                        {
-                            pixels -= static_cast<uint64_t>(inner.x1 - inner.x0) * static_cast<uint64_t>(inner.y1 - inner.y0);
-                        }
-                    }
-                    estPixels += pixels;
-                }
-                cStart = cEnd;
-            }
-        }
-        else
-        {
-            for (size_t k = 0; k < result.keyframes.size(); ++k)
-            {
-                uint64_t pixels = kfFullPixels;
-                if (k > 0)
-                {
-                    const auto inner = ComputeInnerSkipRect(result.keyframes[k].camera, result.keyframes[k - 1].camera);
-                    if (inner.valid)
-                    {
-                        pixels -= static_cast<uint64_t>(inner.x1 - inner.x0) * static_cast<uint64_t>(inner.y1 - inner.y0);
-                    }
-                }
-                estPixels += pixels;
-            }
-        }
-
+        const uint64_t estPixels = EstimateZoomPyramidWorkPixels(result, plan.autoScaleIterations);
         result.estimatedKeyframePixels = estPixels;
         // Require at least ~28% pixel savings to outweigh resampling overhead.
         if (estPixels * 100 < result.directPixels * 72)
