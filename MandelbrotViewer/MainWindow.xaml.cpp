@@ -230,7 +230,7 @@ namespace winrt::MandelbrotViewer::implementation
             L"Start random Julia tour", L"Stop random Julia tour");
     }
 
-    double MainWindow::QueryRasterizationScale() const
+    double MainWindow::QueryRasterizationScale()
     {
         if (WindowRoot())
         {

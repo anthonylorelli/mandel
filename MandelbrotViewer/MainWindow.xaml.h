@@ -179,7 +179,7 @@ namespace winrt::MandelbrotViewer::implementation
         bool IsEffectiveDarkTheme() const;
         void ApplyAppTheme(Mandelbrot::AppTheme theme);
         void SyncWindowThemeVisuals();
-        double QueryRasterizationScale() const;
+        double QueryRasterizationScale();
         void OnRasterizationScaleChanged();
         void UpdateMainViewportMetrics();
         void UploadOrRecolorMainFrame(const Mandelbrot::RenderResult& result);
