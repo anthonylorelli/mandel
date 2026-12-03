@@ -45,7 +45,8 @@ namespace Mandelbrot::detail
             (static_cast<uint64_t>(safeW) * effectiveDispatchIters);
         const int maxStripByTdr = static_cast<int>(
             std::clamp<uint64_t>(maxStripByTdr64, 16ULL, static_cast<uint64_t>(safeH)));
-        return std::min({ maxBandRows, maxStripByMem, maxStripByTdr });
+        const int safeMaxRows = std::max(1, maxBandRows);
+        return std::min({ safeMaxRows, maxStripByMem, maxStripByTdr });
     }
 
     // Geometry of a single horizontal rendering band inside a target sub-rectangle [rectY0, rectY0 + rectHeight),
@@ -177,6 +178,8 @@ namespace Mandelbrot::detail
         const std::atomic<bool>& cancel,
         BandCallback&& onBand)
     {
+        if (rectHeight <= 0 || startLocalRow >= rectHeight) return true;
+        if (maxBandRows < 1) return false;
         for (int localRow = startLocalRow; localRow < rectHeight; localRow += maxBandRows)
         {
             if (cancel.load(std::memory_order_relaxed)) return false;

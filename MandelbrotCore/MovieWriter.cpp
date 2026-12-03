@@ -8,6 +8,9 @@
 #include <utility>
 #include <vector>
 
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "ole32.lib")
+
 namespace Mandelbrot
 {
     using Microsoft::WRL::ComPtr;

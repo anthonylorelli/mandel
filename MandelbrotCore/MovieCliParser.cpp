@@ -422,44 +422,48 @@ namespace Mandelbrot
 
             float ReadFiniteFloat(const char* optionName, const wchar_t* errorPrefix)
             {
-                const auto val = ReadRequiredString(optionName);
-                double d = 0.0;
-                const bool ok = TryParseDouble(val, d);
-                const float f = static_cast<float>(d);
-                if (!ok || !std::isfinite(f))
+                std::wstring_view raw;
+                float f = 0.0f;
+                if (!TryReadFloat(optionName, f, raw))
                 {
-                    throw CliParseError{ std::wstring(errorPrefix) + std::wstring(val) };
+                    throw CliParseError{ std::wstring(errorPrefix) + std::wstring(raw) };
                 }
                 return f;
             }
 
             float ReadBoundFloat(const char* optionName, float minVal, float maxVal, const wchar_t* errorPrefix)
             {
-                const auto val = ReadRequiredString(optionName);
-                double d = 0.0;
-                const bool ok = TryParseDouble(val, d);
-                const float f = static_cast<float>(d);
-                if (!ok || !std::isfinite(f) || f < minVal || f > maxVal)
+                std::wstring_view raw;
+                float f = 0.0f;
+                if (!TryReadFloat(optionName, f, raw) || f < minVal || f > maxVal)
                 {
-                    throw CliParseError{ std::wstring(errorPrefix) + std::wstring(val) };
+                    throw CliParseError{ std::wstring(errorPrefix) + std::wstring(raw) };
                 }
                 return f;
             }
 
             float ReadPositiveFloat(const char* optionName, const wchar_t* errorPrefix)
             {
-                const auto val = ReadRequiredString(optionName);
-                double d = 0.0;
-                const bool ok = TryParseDouble(val, d);
-                const float f = static_cast<float>(d);
-                if (!ok || !std::isfinite(f) || !(f > 0.0f))
+                std::wstring_view raw;
+                float f = 0.0f;
+                if (!TryReadFloat(optionName, f, raw) || !(f > 0.0f))
                 {
-                    throw CliParseError{ std::wstring(errorPrefix) + std::wstring(val) };
+                    throw CliParseError{ std::wstring(errorPrefix) + std::wstring(raw) };
                 }
                 return f;
             }
 
         private:
+            bool TryReadFloat(const char* optionName, float& outValue, std::wstring_view& outRaw)
+            {
+                outRaw = ReadRequiredString(optionName);
+                double d = 0.0;
+                if (!TryParseDouble(outRaw, d)) return false;
+                const float f = static_cast<float>(d);
+                if (!std::isfinite(f)) return false;
+                outValue = f;
+                return true;
+            }
             const std::vector<std::wstring>& m_args;
             size_t m_index{ 0 };
             std::wstring_view m_token;

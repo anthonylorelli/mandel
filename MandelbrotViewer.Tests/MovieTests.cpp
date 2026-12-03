@@ -1769,6 +1769,34 @@ TEST_CASE(Movie, UnifiedBandRendererMatchesSingleBandAcrossMultiBandSubRectAndHa
         ASSERT_EQ(1, sub.bottomHalo);
         ASSERT_EQ(9, sub.firstGlobalY);
         ASSERT_EQ(22, sub.bandHeight);
+
+        // Direct MakeBandCamera verification: full-frame band keeps centerY; top half shifts centerY up by fullH/4 steps.
+        FractalConfig probe;
+        probe.width = 128;
+        probe.height = 64;
+        probe.SetCenter(-0.75, 0.125);
+        probe.zoom = 4.0;
+        probe.renderStride = 4;
+        probe.edgeRefine = true;
+        const BigFloat step = detail::ComputeHorizontalBandStep(probe);
+        const auto fullBandCam = detail::MakeBandCamera(probe, step, 64, single);
+        ASSERT_EQ(64, fullBandCam.height);
+        ASSERT_EQ(1, fullBandCam.renderStride);
+        ASSERT_FALSE(fullBandCam.edgeRefine);
+        ASSERT_TRUE(fullBandCam.hpCenterX == probe.hpCenterX);
+        ASSERT_TRUE(fullBandCam.hpCenterY == probe.hpCenterY);
+
+        const auto topHalf = detail::MakeHorizontalBandSlice(64, 0, 32, 0, 32);
+        const auto topHalfCam = detail::MakeBandCamera(probe, step, 64, topHalf);
+        ASSERT_EQ(33, topHalfCam.height);
+        const BigFloat expectedCenterY = probe.hpCenterY + step.Mul(BigFloat((64.0 - 33.0) * 0.5));
+        ASSERT_TRUE(topHalfCam.hpCenterY == expectedCenterY);
+
+        // Defensive guard: non-positive maxBandRows returns false without looping.
+        const std::atomic<bool> noCancel{ false };
+        ASSERT_FALSE(detail::ForEachHorizontalBand(
+            probe, step, 64, 0, 64, 0, 0, noCancel,
+            [](const detail::HorizontalBandSlice&, const FractalConfig&) { return true; }));
     }
 
     // 2. Verify multi-band, 1-row halo-clamped, and sub-rect RenderBandedRect match 1-band bit-for-bit.

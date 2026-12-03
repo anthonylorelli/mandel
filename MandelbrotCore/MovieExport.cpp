@@ -13,8 +13,6 @@
 #include <algorithm>
 #include <condition_variable>
 #include <exception>
-#include <filesystem>
-#include <system_error>
 
 #pragma comment(lib, "ole32.lib")
 
@@ -555,8 +553,7 @@ namespace Mandelbrot
         catch (const std::exception& error)
         {
             std::lock_guard lock(m_mutex);
-            const std::string_view message(error.what());
-            m_error = message.empty() ? L"Unexpected movie export error." : detail::Utf8ToWide(message);
+            m_error = detail::ExceptionMessageToWide(error, L"Unexpected movie export error.");
         }
         catch (...)
         {

@@ -1,4 +1,5 @@
 #include "AsciiRasterizer.h"
+#include "ColorTheme.h"
 #include "ViewportTransform.h"
 
 #include <algorithm>

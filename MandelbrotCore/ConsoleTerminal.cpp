@@ -7,6 +7,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <ostream>
 
 namespace Mandelbrot::detail
@@ -169,7 +170,7 @@ namespace Mandelbrot::detail
             for (size_t i = 2u; i < limit; ++i)
             {
                 const unsigned char b = static_cast<unsigned char>(m_buffer[i]);
-                if (b >= 0x40u && b <= 0x7Eu)
+                if (b < 0x20u || b > 0x7Eu || (b >= 0x40u && b <= 0x7Eu))
                 {
                     return false;
                 }
@@ -234,14 +235,26 @@ namespace Mandelbrot::detail
                 constexpr size_t kMaxCsiBytes = 16u;
                 const size_t limit = std::min(m_buffer.size(), kMaxCsiBytes);
                 size_t finalIdx = std::string::npos;
+                size_t abortIdx = std::string::npos;
                 for (size_t i = 2u; i < limit; ++i)
                 {
                     const unsigned char b = static_cast<unsigned char>(m_buffer[i]);
+                    if (b < 0x20u || b > 0x7Eu)
+                    {
+                        abortIdx = i;
+                        break;
+                    }
                     if (b >= 0x40u && b <= 0x7Eu)
                     {
                         finalIdx = i;
                         break;
                     }
+                }
+                if (abortIdx != std::string::npos)
+                {
+                    // Drop the malformed CSI prefix but preserve the interrupting byte (e.g. Ctrl+C or next Esc).
+                    m_buffer.erase(0, abortIdx);
+                    continue;
                 }
                 if (finalIdx == std::string::npos)
                 {
@@ -427,13 +440,13 @@ namespace Mandelbrot::detail
 #else
         if (!isatty(STDIN_FILENO)) return ConsoleKeyAction::None;
 
-        auto drainStdin = [&](int timeoutUs) noexcept
+        auto drainStdin = [&](int timeoutUs) noexcept -> bool
         {
             fd_set readSet;
             FD_ZERO(&readSet);
             FD_SET(STDIN_FILENO, &readSet);
             timeval tv{};
-            tv.tv_usec = timeoutUs;
+            tv.tv_usec = std::max(0, timeoutUs);
             if (select(STDIN_FILENO + 1, &readSet, nullptr, nullptr, &tv) > 0)
             {
                 char buf[32]{};
@@ -441,8 +454,10 @@ namespace Mandelbrot::detail
                 if (n > 0)
                 {
                     m_escapeParser.Feed(std::string_view(buf, static_cast<size_t>(n)));
+                    return true;
                 }
             }
+            return false;
         };
 
         drainStdin(0);
@@ -453,8 +468,21 @@ namespace Mandelbrot::detail
         }
         if (m_escapeParser.HasPendingEscape())
         {
-            // Give split multi-byte escape sequences (e.g. \x1b + [A or \x1b + OA) up to 15ms to arrive.
-            drainStdin(15000);
+            // Give split multi-byte escape sequences (including 3-part reads like \x1b, [, A)
+            // up to 15ms total to arrive before flushing a bare Escape as Quit.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(15);
+            while (m_escapeParser.HasPendingEscape())
+            {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= deadline) break;
+                const auto remUs = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now).count();
+                if (!drainStdin(static_cast<int>(remUs))) break;
+                action = m_escapeParser.NextAction(false);
+                if (action != ConsoleKeyAction::None)
+                {
+                    return action;
+                }
+            }
             return m_escapeParser.NextAction(true);
         }
         return ConsoleKeyAction::None;

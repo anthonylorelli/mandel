@@ -53,38 +53,6 @@ namespace Mandelbrot
             }
         }
 
-        struct ScopedComInit
-        {
-            HRESULT status{ CoInitializeEx(nullptr, COINIT_MULTITHREADED) };
-            DWORD ownerThread{ GetCurrentThreadId() };
-
-            ScopedComInit()
-            {
-                if (FAILED(status) && status != RPC_E_CHANGED_MODE)
-                {
-                    CheckWic(status, "COM initialization failed");
-                }
-            }
-
-            ~ScopedComInit() noexcept
-            {
-                if (SUCCEEDED(status) && GetCurrentThreadId() == ownerThread)
-                {
-                    CoUninitialize();
-                }
-            }
-        };
-
-        std::wstring ExceptionMessageToWide(const std::exception& error)
-        {
-            const std::string_view message(error.what());
-            if (message.empty())
-            {
-                return L"Unexpected image export error.";
-            }
-            return detail::Utf8ToWide(message);
-        }
-
         // Streams horizontal BGRA scanline strips sequentially into a lossless PNG via WIC,
         // keeping memory bounded to a single band even at 16K UHD (15360 x 8640).
         class StreamingPngWriter
@@ -94,6 +62,10 @@ namespace Mandelbrot
                 : m_width(width)
                 , m_height(height)
             {
+                if (!m_comInit.Ok())
+                {
+                    CheckWic(m_comInit.status, "COM initialization failed");
+                }
                 if (path.empty() || width < 1 || height < 1 ||
                     width > MaxStillImageDimension || height > MaxStillImageDimension)
                 {
@@ -201,7 +173,7 @@ namespace Mandelbrot
 
         private:
             // Declaration order enforces COM teardown after releasing WIC interfaces.
-            ScopedComInit m_comInit;
+            detail::ScopedComInit m_comInit;
             ComPtr<IWICImagingFactory> m_factory;
             ComPtr<IWICStream> m_stream;
             ComPtr<IWICBitmapEncoder> m_encoder;
@@ -692,7 +664,7 @@ namespace Mandelbrot
         catch (const std::exception& error)
         {
             std::lock_guard lock(m_mutex);
-            m_error = ExceptionMessageToWide(error);
+            m_error = detail::ExceptionMessageToWide(error, L"Unexpected image export error.");
         }
         catch (...)
         {

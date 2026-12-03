@@ -1,19 +1,77 @@
 #pragma once
+#include "ViewStateJson.h"
+
+#include <exception>
+#include <string>
+#include <string_view>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objbase.h>
 
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
-#include <string>
 #include <system_error>
+#endif
 
 namespace Mandelbrot::detail
 {
+    // Converts std::exception::what() to a wide string, trying strict UTF-8 first and
+    // falling back to Windows CP_ACP so localized OS std::system_error messages stay intact.
+    inline std::wstring ExceptionMessageToWide(const std::exception& error, const wchar_t* fallback)
+    {
+        const std::string_view message(error.what());
+        if (message.empty())
+        {
+            return fallback ? std::wstring(fallback) : std::wstring();
+        }
+#ifdef _WIN32
+        const int utf8Len = MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, message.data(), static_cast<int>(message.size()), nullptr, 0);
+        if (utf8Len > 0)
+        {
+            std::wstring out(static_cast<size_t>(utf8Len), L'\0');
+            MultiByteToWideChar(
+                CP_UTF8, MB_ERR_INVALID_CHARS, message.data(), static_cast<int>(message.size()), out.data(), utf8Len);
+            return out;
+        }
+        const int acpLen = MultiByteToWideChar(
+            CP_ACP, 0, message.data(), static_cast<int>(message.size()), nullptr, 0);
+        if (acpLen > 0)
+        {
+            std::wstring out(static_cast<size_t>(acpLen), L'\0');
+            MultiByteToWideChar(
+                CP_ACP, 0, message.data(), static_cast<int>(message.size()), out.data(), acpLen);
+            return out;
+        }
+#endif
+        return Utf8ToWide(message);
+    }
+
+#ifdef _WIN32
+    struct ScopedComInit
+    {
+        HRESULT status{ CoInitializeEx(nullptr, COINIT_MULTITHREADED) };
+        DWORD ownerThread{ GetCurrentThreadId() };
+
+        bool Ok() const noexcept
+        {
+            return SUCCEEDED(status) || status == RPC_E_CHANGED_MODE;
+        }
+
+        ~ScopedComInit() noexcept
+        {
+            if (SUCCEEDED(status) && GetCurrentThreadId() == ownerThread)
+            {
+                CoUninitialize();
+            }
+        }
+    };
+
     inline std::wstring ToExtendedWin32Path(const std::wstring& path)
     {
         if (path.empty() || path.rfind(L"\\\\?\\", 0) == 0 || path.rfind(L"\\\\.\\", 0) == 0)
@@ -110,5 +168,5 @@ namespace Mandelbrot::detail
         std::wstring m_destWin32;
         std::wstring m_stagingWin32;
     };
-}
 #endif
+}

@@ -14,6 +14,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include "ExportPathUtils.h"
 #include "MovieWriter.h"
 #include "VideoBitstream.h"
 
@@ -25,25 +26,6 @@
 namespace Mandelbrot::detail
 {
     void CheckMf(HRESULT hr, const char* context = "Movie video encoding failed");
-
-    struct ScopedComInit
-    {
-        HRESULT status{ CoInitializeEx(nullptr, COINIT_MULTITHREADED) };
-        DWORD ownerThread{ GetCurrentThreadId() };
-
-        bool Ok() const noexcept
-        {
-            return SUCCEEDED(status) || status == RPC_E_CHANGED_MODE;
-        }
-
-        ~ScopedComInit() noexcept
-        {
-            if (SUCCEEDED(status) && GetCurrentThreadId() == ownerThread)
-            {
-                CoUninitialize();
-            }
-        }
-    };
 
     // Ensures the calling thread has an initialized COM apartment without churning
     // CoInitializeEx/CoUninitialize on every encoded frame when already initialized.

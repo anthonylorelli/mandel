@@ -1043,6 +1043,15 @@ TEST_CASE(ConsoleAscii, M13_EscapeParserAndSessionResetView)
         ASSERT_TRUE(parser.HasPendingEscape());
         ASSERT_TRUE(parser.NextAction(true) == ConsoleKeyAction::Quit);
         ASSERT_FALSE(parser.HasBufferedBytes());
+
+        // Malformed CSI interrupted by Ctrl+C (\x03) or a new CSI arrow must preserve the interrupting sequence.
+        parser.Feed("\x1b[1\x03");
+        ASSERT_FALSE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::Quit);
+        parser.Feed("\x1b[\x1b[A");
+        ASSERT_FALSE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanUp);
+        ASSERT_FALSE(parser.HasBufferedBytes());
     }
 
     // 2. ResetView clears toggled auto-target and restores initial direction; NextFractal syncs iterations.
