@@ -345,4 +345,53 @@ namespace Mandelbrot
         }
         return pixels;
     }
+
+    // HiDPI coordinate and presentation helpers converting between WinUI DIPs and physical bitmap pixels.
+    inline double SanitizeRasterizationScale(double rawScale) noexcept
+    {
+        return (std::isfinite(rawScale) && rawScale >= 0.25 && rawScale <= 16.0) ? rawScale : 1.0;
+    }
+
+    inline int DipToPhysicalPixels(double dipSize, double rasterScale, int minPixels = 64) noexcept
+    {
+        const int floorPixels = std::max(1, minPixels);
+        if (!std::isfinite(dipSize) || dipSize <= 0.0) return floorPixels;
+        const double scale = SanitizeRasterizationScale(rasterScale);
+        const long rounded = std::lround(dipSize * scale);
+        return std::max(floorPixels, static_cast<int>(std::clamp(rounded, 1L, 65536L)));
+    }
+
+    inline double DipDeltaToPhysical(double dipDelta, double rasterScale) noexcept
+    {
+        return std::isfinite(dipDelta) ? (dipDelta * SanitizeRasterizationScale(rasterScale)) : 0.0;
+    }
+
+    inline double DipCanvasToPhysicalCanvas(double dipCoord, double rasterScale) noexcept
+    {
+        return std::isfinite(dipCoord) ? (dipCoord * SanitizeRasterizationScale(rasterScale)) : 0.0;
+    }
+
+    inline double DipCanvasToPhysicalPixelCenter(double dipCoord, double rasterScale) noexcept
+    {
+        return DipCanvasToPhysicalCanvas(dipCoord, rasterScale) - 0.5;
+    }
+
+    inline double PhysicalToDip(double physicalCoord, double rasterScale) noexcept
+    {
+        return std::isfinite(physicalCoord) ? (physicalCoord / SanitizeRasterizationScale(rasterScale)) : 0.0;
+    }
+
+    // Converts a physical-pixel FrameTransform into DIP translation offsets for an Image element
+    // sized to (frame.width / rasterScale) x (frame.height / rasterScale) DIPs.
+    inline FrameTransform FrameToDipViewport(
+        const MandelbrotConfig& frame,
+        const MandelbrotConfig& view,
+        double rasterScale)
+    {
+        const double scale = SanitizeRasterizationScale(rasterScale);
+        auto t = FrameToViewport(frame, view);
+        t.x /= scale;
+        t.y /= scale;
+        return t;
+    }
 }
