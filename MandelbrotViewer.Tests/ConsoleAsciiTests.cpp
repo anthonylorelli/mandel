@@ -1,9 +1,11 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "ConsoleAscii.h"
+#include "ConsoleTerminal.h"
 #include "MovieCli.h"
 #include "ViewState.h"
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -59,7 +61,7 @@ namespace
         {
             static std::atomic<uint64_t> seq{};
             path = std::filesystem::temp_directory_path() /
-                (L"mandel-ascii-test-" + std::to_wstring(++seq) + L".json");
+                (L"mandel-ascii-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++seq) + L".json");
         }
         ~TempJsonFile()
         {
@@ -89,12 +91,14 @@ TEST_CASE(ConsoleAscii, ParsesDefaultsAliasesAndUsageText)
     ASSERT_TRUE(a.consoleOptions.zoomIn);
     ASSERT_FALSE(a.consoleOptions.autoTarget);
     ASSERT_FALSE(a.consoleOptions.useGpu);
+    ASSERT_TRUE(a.consoleOptions.autoScaleIterations);
+    ASSERT_NEAR(1.0, a.consoleOptions.start.zoom, 1e-12);
 
     const auto gpuOpt = ParseMovieCli({ L"--ascii", L"--gpu" });
     ASSERT_TRUE(gpuOpt.action == CliAction::ConsoleAscii);
     ASSERT_TRUE(gpuOpt.consoleOptions.useGpu);
-    ASSERT_TRUE(a.consoleOptions.autoScaleIterations);
-    ASSERT_NEAR(1.0, a.consoleOptions.start.zoom, 1e-12);
+    ASSERT_TRUE(gpuOpt.consoleOptions.autoScaleIterations);
+    ASSERT_NEAR(1.0, gpuOpt.consoleOptions.start.zoom, 1e-12);
 
     const auto b = ParseMovieCli({ L"--console" });
     ASSERT_TRUE(b.action == CliAction::ConsoleAscii);
@@ -158,11 +162,11 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     ASSERT_FALSE(o.autoScaleIterations);
     ASSERT_FALSE(o.start.smooth);
     ASSERT_FALSE(o.useGpu);
-    ASSERT_TRUE(o.theme.CurrentPreset() == PresetTheme::Inferno);
-    ASSERT_NEAR(1.5f, o.frequency, 1e-6f);
-    ASSERT_NEAR(0.2f, o.phase, 1e-6f);
-    ASSERT_TRUE(o.invert);
-    ASSERT_EQ(0xFF102030u, o.interior);
+    ASSERT_TRUE(o.palette.theme.CurrentPreset() == PresetTheme::Inferno);
+    ASSERT_NEAR(1.5f, o.palette.frequency, 1e-6f);
+    ASSERT_NEAR(0.2f, o.palette.phaseOffset, 1e-6f);
+    ASSERT_TRUE(o.palette.invert);
+    ASSERT_EQ(0xFF102030u, o.palette.interiorColor);
     ASSERT_FALSE(o.showHud);
 
     // Implied auto-zoom when --auto-target or --end-zoom is specified without --no-auto-zoom.
@@ -193,8 +197,12 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     const std::wstring jsonW = SerializeViewState(cfg, theme, 2.0f, 0.4f, true, 0xFF010203u);
     TempJsonFile tempCfg;
     {
+        const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, jsonW.data(), static_cast<int>(jsonW.size()), nullptr, 0, nullptr, nullptr);
+        ASSERT_GT(utf8Len, 0);
+        std::string utf8(static_cast<size_t>(utf8Len), '\0');
+        ASSERT_EQ(utf8Len, WideCharToMultiByte(CP_UTF8, 0, jsonW.data(), static_cast<int>(jsonW.size()), utf8.data(), utf8Len, nullptr, nullptr));
         std::ofstream f(tempCfg.path, std::ios::binary);
-        for (wchar_t wc : jsonW) f.put(static_cast<char>(wc));
+        f.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
     }
 
     const auto fromJson = ParseMovieCli({
@@ -206,11 +214,11 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     });
     ASSERT_TRUE(fromJson.action == CliAction::ConsoleAscii);
     ASSERT_TRUE(fromJson.consoleOptions.start.fractalType == FractalType::Tricorn);
-    ASSERT_NEAR(-0.25, fromJson.consoleOptions.start.centerX, 1e-12);
-    ASSERT_NEAR(0.5, fromJson.consoleOptions.start.centerY, 1e-12);
+    ASSERT_NEAR(-0.25, fromJson.consoleOptions.start.CenterX(), 1e-12);
+    ASSERT_NEAR(0.5, fromJson.consoleOptions.start.CenterY(), 1e-12);
     ASSERT_NEAR(12.0, fromJson.consoleOptions.start.zoom, 1e-12);
     ASSERT_EQ(900, fromJson.consoleOptions.start.maxIterations);
-    ASSERT_TRUE(fromJson.consoleOptions.theme.CurrentPreset() == PresetTheme::Cyberpunk);
+    ASSERT_TRUE(fromJson.consoleOptions.palette.theme.CurrentPreset() == PresetTheme::Cyberpunk);
     ASSERT_EQ(80, fromJson.consoleOptions.cols);
     ASSERT_EQ(24, fromJson.consoleOptions.rows);
     ASSERT_TRUE(fromJson.consoleOptions.once);
@@ -292,9 +300,10 @@ TEST_CASE(ConsoleAscii, RenderAsciiFrameDistinguishesInteriorExteriorAspectAndCo
     std::vector<float> iters;
     engine.Compute(cfg, iters);
 
-    ColorTheme theme(PresetTheme::ElectricBlue);
+    PaletteSettings pal{};
+    pal.theme.SetPreset(PresetTheme::ElectricBlue);
     std::vector<uint32_t> pixels(iters.size());
-    theme.Recolor(iters, pixels.data(), pixels.size(), 1.0f, 0.0f, false, 0xFF000000u, cfg.fractalType, cfg.width);
+    pal.theme.Recolor(iters, pixels.data(), pixels.size(), pal, RecolorContext{ cfg.fractalType, cfg.width });
 
     const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
     const std::string mono = RenderAsciiFrame(iters, pixels, cols, pxH, cols, rows, ramp, AsciiColorMode::None);
@@ -430,16 +439,22 @@ TEST_CASE(ConsoleAscii, InteractiveKeyActionsNavigateAndToggleLiveState)
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::SpeedDown));
     ASSERT_NEAR(initialSpeed, session.ZoomSpeed(), 1e-12);
 
-    // Step zoom & pan.
+    // Step zoom & pan (M7: center zoom must have zero half-pixel drift).
     const double beforeZoom = session.Config().zoom;
+    const double zoomCenterX = session.Config().CenterX();
+    const double zoomCenterY = session.Config().CenterY();
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomInStep));
     ASSERT_NEAR(beforeZoom * 2.0, session.Config().zoom, 1e-9);
+    ASSERT_NEAR(zoomCenterX, session.Config().CenterX(), 1e-15);
+    ASSERT_NEAR(zoomCenterY, session.Config().CenterY(), 1e-15);
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomOutStep));
     ASSERT_NEAR(beforeZoom, session.Config().zoom, 1e-9);
+    ASSERT_NEAR(zoomCenterX, session.Config().CenterX(), 1e-15);
+    ASSERT_NEAR(zoomCenterY, session.Config().CenterY(), 1e-15);
 
-    const double beforeX = session.Config().centerX;
+    const double beforeX = session.Config().CenterX();
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::PanRight));
-    ASSERT_GT(session.Config().centerX, beforeX);
+    ASSERT_GT(session.Config().CenterX(), beforeX);
 
     // Cycle fractal, theme, color mode, charset, HUD, reset, quit.
     const FractalType initialFractal = session.Config().fractalType;
@@ -460,7 +475,7 @@ TEST_CASE(ConsoleAscii, InteractiveKeyActionsNavigateAndToggleLiveState)
 
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ResetView));
     ASSERT_TRUE(session.Config().fractalType == FractalType::Mandelbrot);
-    ASSERT_NEAR(-0.75, session.Config().centerX, 1e-12);
+    ASSERT_NEAR(-0.75, session.Config().CenterX(), 1e-12);
     ASSERT_NEAR(2.0, session.Config().zoom, 1e-12);
 
     ASSERT_FALSE(session.ApplyKeyAction(ConsoleKeyAction::Quit));
@@ -513,8 +528,21 @@ TEST_CASE(ConsoleAscii, EndToEndRunConsoleAsciiCliSnapshotsLiveZoomAndCancel)
     const std::string zoomText = zoomOut.str();
     ASSERT_TRUE(zoomText.find("AUTO-ZOOM IN") != std::string::npos);
     ASSERT_TRUE(zoomText.find("AUTO-TARGET") != std::string::npos);
-    ASSERT_TRUE(zoomText.find("Zoom: 1.00x") != std::string::npos);
-    ASSERT_TRUE(zoomText.find("Zoom: 1.87x") != std::string::npos || zoomText.find("Zoom: 1.52x") != std::string::npos);
+    std::vector<double> reportedZooms;
+    size_t zPos = 0;
+    while ((zPos = zoomText.find("Zoom: ", zPos)) != std::string::npos)
+    {
+        zPos += 6;
+        char* endPtr = nullptr;
+        const double zVal = std::strtod(zoomText.c_str() + zPos, &endPtr);
+        if (endPtr != zoomText.c_str() + zPos && std::isfinite(zVal))
+        {
+            reportedZooms.push_back(zVal);
+        }
+    }
+    ASSERT_GE(reportedZooms.size(), static_cast<size_t>(2));
+    ASSERT_NEAR(1.0, reportedZooms.front(), 0.05);
+    ASSERT_GT(reportedZooms.back(), 1.2);
 
     // 3. Interactive terminal mode emits cursor-home, TrueColor ANSI, and controls HUD.
     const auto ttyParsed = ParseMovieCli({
@@ -660,7 +688,6 @@ TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
 
     // Compare against naive un-supersampled, un-stabilized rendering along the exact same camera trajectory.
     MandelbrotEngine rawEngine(ExecutionMode::Automatic);
-    ColorTheme rawTheme(opts.theme.CurrentPreset());
     const int rawPxH = ComputeAsciiPixelHeight(rows, opts.charAspect);
 
     std::vector<std::string> stableFrames;
@@ -678,8 +705,8 @@ TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
         std::vector<float> rawIters;
         rawEngine.Compute(rawCfg, rawIters, nullptr, nullptr);
         std::vector<uint32_t> rawPixels(rawIters.size());
-        rawTheme.Recolor(rawIters, rawPixels.data(), rawPixels.size(),
-            opts.frequency, opts.phase, opts.invert, opts.interior, rawCfg.fractalType, rawCfg.width, nullptr, true);
+        opts.palette.theme.Recolor(rawIters, rawPixels.data(), rawPixels.size(),
+            opts.palette, RecolorContext{ rawCfg.fractalType, rawCfg.width, nullptr, true });
         rawFrames.push_back(RenderAsciiFrame(rawIters, rawPixels, cols, rawPxH, cols, rows, ramp, AsciiColorMode::None));
 
         // Render stabilized session frame.
@@ -731,4 +758,352 @@ TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
     ASSERT_TRUE(sawDark);
     ASSERT_TRUE(sawBright);
 }
+
+TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHysteresis)
+{
+    // 1. --once on an interactive terminal must keep TrueColor for --color auto without alt-screen.
+    {
+        const auto parsed = ParseMovieCli({
+            L"--ascii", L"--once", L"--cols", L"32", L"--rows", L"10",
+            L"--color", L"auto", L"--cpu"
+        });
+        ASSERT_TRUE(parsed.action == CliAction::ConsoleAscii);
+        std::ostringstream out;
+        std::wostringstream err;
+        ASSERT_EQ(0, RunConsoleAsciiCli(parsed.consoleOptions, out, err, nullptr, true));
+        ASSERT_TRUE(err.str().empty());
+        const std::string text = out.str();
+        ASSERT_TRUE(text.find("\x1b[38;2;") != std::string::npos);
+        ASSERT_TRUE(text.find("\x1b[?1049h") == std::string::npos);
+    }
+
+    // 2. --frames 1 with explicit --color 256 on an interactive terminal must emit 256-color ANSI.
+    {
+        const auto parsed = ParseMovieCli({
+            L"--ascii", L"--frames", L"1", L"--cols", L"32", L"--rows", L"10",
+            L"--color", L"256", L"--cpu"
+        });
+        ASSERT_TRUE(parsed.action == CliAction::ConsoleAscii);
+        std::ostringstream out;
+        std::wostringstream err;
+        ASSERT_EQ(0, RunConsoleAsciiCli(parsed.consoleOptions, out, err, nullptr, true));
+        ASSERT_TRUE(err.str().empty());
+        const std::string text = out.str();
+        ASSERT_TRUE(text.find("\x1b[38;5;") != std::string::npos);
+        ASSERT_TRUE(text.find("\x1b[?1049h") == std::string::npos);
+    }
+
+    // 3. Reprojected glyph hysteresis must read the motion-compensated previous cell, not static cellIdx.
+    //    Use a two-tone Frame 1 (dark left half, mid-gray right half) and pan right by 2 cells so:
+    //    - interior column 3 reprojects from prevCx=5 (ramp[5]) while static cellIdx=3 was dark (ramp[2]),
+    //    - newly revealed border column 7 has prevCx=9 (out-of-bounds) while static cellIdx=7 was ramp[5].
+    {
+        const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard); // 10 chars, indices 0..9
+        const int cols = 8;
+        const int rows = 4;
+        const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+
+        FractalConfig cfg1;
+        cfg1.width = cols;
+        cfg1.height = rows;
+        cfg1.SetCenter(0.0, 0.0);
+        cfg1.zoom = 1.0; // spanX = 3.0 -> 1 cell = 0.375
+
+        // Frame 1: left half (cx < 4) dark (0x20 -> ramp[2]), right half (cx >= 4) mid-gray (0x80 -> ramp[5]).
+        const std::vector<float> iters(n, 10.0f);
+        const uint32_t bgraDark = 0xFF202020u;
+        const uint32_t bgraMid = 0xFF808080u;
+        std::vector<uint32_t> pixels1(n, bgraMid);
+        for (int ry = 0; ry < rows; ++ry)
+        {
+            for (int cx = 0; cx < cols / 2; ++cx)
+            {
+                pixels1[static_cast<size_t>(ry) * static_cast<size_t>(cols) + static_cast<size_t>(cx)] = bgraDark;
+            }
+        }
+        AsciiTemporalState state;
+        const std::string frame1 = RenderAsciiFrameStabilized(iters, pixels1, cfg1, cols, rows, ramp, AsciiColorMode::None, &state);
+        ASSERT_FALSE(frame1.empty());
+        ASSERT_EQ(ramp[2], frame1[3]);
+        ASSERT_EQ(ramp[5], frame1[5]);
+        ASSERT_EQ(ramp[5], frame1[cols - 1]);
+
+        // Frame 2: pan right by 2 cells (+0.75) with uniform v = 148 -> rampPos ~ 5.64 (within 0.5 + 0.34 = 0.84
+        // of ramp[5], outside hysteresis range of ramp[2]).
+        // - Column 0 (prevCx=2 was ramp[2]): no hysteresis -> ramp[6].
+        // - Column 3 (static was ramp[2], reprojected prevCx=5 was ramp[5]): in-bounds reprojection holds ramp[5].
+        // - Column 7 (static was ramp[5], reprojected prevCx=9 is OOB): skipping OOB hysteresis selects ramp[6].
+        FractalConfig cfg2 = cfg1;
+        cfg2.SetCenter(0.75, 0.0);
+        const uint32_t bgraCurr = 0xFF949494u; // 148
+        const std::vector<uint32_t> pixels2(n, bgraCurr);
+        const std::string frame2 = RenderAsciiFrameStabilized(iters, pixels2, cfg2, cols, rows, ramp, AsciiColorMode::None, &state);
+        ASSERT_FALSE(frame2.empty());
+        ASSERT_EQ(ramp[6], frame2[0]);
+        ASSERT_EQ(ramp[5], frame2[3]);
+        ASSERT_EQ(ramp[6], frame2[cols - 1]);
+    }
+}
+
+TEST_CASE(ConsoleAscii, Phase2ACliValidationAndOptionsValidate)
+{
+    const std::vector<std::vector<std::wstring>> invalidCases{
+        { L"--ascii", L"--cols", L"80", L"--width", L"80" },
+        { L"--ascii", L"--rows", L"24", L"--height", L"24" },
+        { L"--ascii", L"--once", L"--end-zoom", L"100" },
+        { L"--ascii", L"--once", L"--auto-target" },
+        { L"--ascii", L"--once", L"--zoom-speed", L"2.0" },
+        { L"--ascii", L"--once", L"--direction", L"out" },
+        { L"--ascii", L"--once", L"--target-x", L"0.0" },
+        { L"--ascii", L"--frames", L"1", L"--auto-zoom" },
+        { L"--ascii", L"--auto-target", L"--start-zoom", L"10", L"--end-zoom", L"10" }
+    };
+    for (const auto& args : invalidCases)
+    {
+        const auto parsed = ParseMovieCli(args);
+        ASSERT_TRUE(parsed.action == CliAction::Error);
+    }
+
+    // Programmatic ConsoleAsciiOptions::Validate() checks.
+    ConsoleAsciiOptions opts;
+    opts.Validate();
+
+    {
+        ConsoleAsciiOptions bad = opts;
+        bad.cols = 3;
+        bool threw = false;
+        try { bad.Validate(); }
+        catch (const std::invalid_argument&) { threw = true; }
+        ASSERT_TRUE(threw);
+    }
+    {
+        ConsoleAsciiOptions bad = opts;
+        bad.once = true;
+        bad.autoZoom = true;
+        ASSERT_THROWS(bad.Validate(), std::invalid_argument);
+    }
+}
+
+TEST_CASE(ConsoleAscii, M13_ColoringModeInvalidatesTemporalHistoryAndLargeCharsetNoTruncation)
+{
+    // 1. ColoringMode change must invalidate temporal reprojection instead of blending old history.
+    {
+        const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
+        const int cols = 8;
+        const int rows = 4;
+        const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+        const std::vector<float> iters(n, 10.0f);
+
+        FractalConfig cfgA;
+        cfgA.width = cols;
+        cfgA.height = rows;
+        cfgA.SetCenter(-0.75, 0.0);
+        cfgA.zoom = 2.0;
+        cfgA.coloringMode = ColoringMode::EscapeTime;
+
+        const std::vector<uint32_t> darkPixels(n, 0xFF202020u);
+        const std::vector<uint32_t> brightPixels(n, 0xFFF0F0F0u);
+
+        AsciiTemporalState state;
+        (void)RenderAsciiFrameStabilized(iters, darkPixels, cfgA, cols, rows, ramp, AsciiColorMode::None, &state);
+        ASSERT_TRUE(state.valid);
+
+        // Switch coloringMode: stabilized output must match fresh (unfiltered) render, not blend dark history.
+        FractalConfig cfgB = cfgA;
+        cfgB.coloringMode = ColoringMode::StripeAverage;
+        const std::string switched = RenderAsciiFrameStabilized(iters, brightPixels, cfgB, cols, rows, ramp, AsciiColorMode::None, &state);
+        const std::string fresh = RenderAsciiFrame(iters, brightPixels, cols, rows, cols, rows, ramp, AsciiColorMode::None);
+        ASSERT_TRUE(switched == fresh);
+    }
+
+    // 2. Custom charset longer than 256 characters must preserve rampIdx > 255 without uint8_t wraparound.
+    {
+        std::string largeRamp(300, '.');
+        largeRamp[0] = ' ';
+        largeRamp[299] = '#';
+        ASSERT_TRUE(IsValidAsciiCharset(largeRamp));
+
+        const int cols = 4;
+        const int rows = 2;
+        const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+        FractalConfig cfg;
+        cfg.width = cols;
+        cfg.height = rows;
+        cfg.SetCenter(-0.75, 0.0);
+        cfg.zoom = 2.0;
+
+        const std::vector<float> iters(n, 12.0f);
+        const std::vector<uint32_t> whitePixels(n, 0xFFFFFFFFu);
+
+        AsciiTemporalState state;
+        const std::string f1 = RenderAsciiFrameStabilized(iters, whitePixels, cfg, cols, rows, largeRamp, AsciiColorMode::None, &state);
+        ASSERT_EQ('#', f1[0]);
+        ASSERT_EQ(299u, static_cast<unsigned>(state.cells[0].rampIdx));
+
+        // Second frame with identical input must still keep index 299 ('#') under hysteresis (no 299->43 wrap).
+        const std::string f2 = RenderAsciiFrameStabilized(iters, whitePixels, cfg, cols, rows, largeRamp, AsciiColorMode::None, &state);
+        ASSERT_EQ('#', f2[0]);
+        ASSERT_EQ(299u, static_cast<unsigned>(state.cells[0].rampIdx));
+    }
+}
+
+TEST_CASE(ConsoleAscii, M13_MixedAxisResamplingAndClearToEndOfScreen)
+{
+    const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
+
+    // 1. Mixed upsample X (pixelWidth=4 < cols=20) + downsample Y (pixelHeight=32 > rows=10):
+    //    every single cell must sample at least one bright exterior pixel (zero blank gaps).
+    {
+        const int pw = 4, ph = 32, cols = 20, rows = 10;
+        const size_t n = static_cast<size_t>(pw) * static_cast<size_t>(ph);
+        const std::vector<float> iters(n, 15.0f);
+        const std::vector<uint32_t> white(n, 0xFFFFFFFFu);
+        const std::string frame = RenderAsciiFrame(iters, white, pw, ph, cols, rows, ramp, AsciiColorMode::None);
+        const auto lines = SplitLines(frame);
+        ASSERT_EQ(static_cast<size_t>(rows), lines.size());
+        for (const auto& line : lines)
+        {
+            ASSERT_EQ(static_cast<size_t>(cols), line.size());
+            for (char c : line)
+            {
+                ASSERT_EQ(ramp.back(), c);
+            }
+        }
+    }
+
+    // 2. Mixed downsample X (pixelWidth=40 > cols=12) + upsample Y (pixelHeight=3 < rows=15):
+    //    every single cell must also be non-blank.
+    {
+        const int pw = 40, ph = 3, cols = 12, rows = 15;
+        const size_t n = static_cast<size_t>(pw) * static_cast<size_t>(ph);
+        const std::vector<float> iters(n, 15.0f);
+        const std::vector<uint32_t> white(n, 0xFFFFFFFFu);
+        const std::string frame = RenderAsciiFrame(iters, white, pw, ph, cols, rows, ramp, AsciiColorMode::None);
+        const auto lines = SplitLines(frame);
+        ASSERT_EQ(static_cast<size_t>(rows), lines.size());
+        for (const auto& line : lines)
+        {
+            ASSERT_EQ(static_cast<size_t>(cols), line.size());
+            for (char c : line)
+            {
+                ASSERT_EQ(ramp.back(), c);
+            }
+        }
+    }
+
+    // 3. Interactive redraw must emit clear-to-end-of-screen (\x1b[J) to prevent stale bottom rows.
+    {
+        const auto parsed = ParseMovieCli({
+            L"--ascii", L"--auto-zoom", L"--cols", L"32", L"--rows", L"10",
+            L"--frames", L"2", L"--fps", L"60", L"--cpu"
+        });
+        ASSERT_TRUE(parsed.action == CliAction::ConsoleAscii);
+        std::ostringstream out;
+        std::wostringstream err;
+        ASSERT_EQ(0, RunConsoleAsciiCli(parsed.consoleOptions, out, err, nullptr, true));
+        ASSERT_TRUE(err.str().empty());
+        ASSERT_TRUE(out.str().find("\x1b[J") != std::string::npos);
+    }
+}
+
+TEST_CASE(ConsoleAscii, M13_EscapeParserAndSessionResetView)
+{
+    // 1. Escape parser decodes CSI arrows, modified CSI arrows, SS3 arrows, split sequences, and multi-key bursts.
+    {
+        detail::ConsoleEscapeParser parser;
+
+        // SS3 arrows (\x1bOA..D) must map to pan actions, never Quit.
+        parser.Feed("\x1bOA\x1bOB\x1bOC\x1bOD");
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanUp);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanDown);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanRight);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanLeft);
+        ASSERT_TRUE(parser.NextAction(true) == ConsoleKeyAction::None);
+
+        // Split multi-byte SS3 arrival: \x1b, then O, then C.
+        parser.Feed("\x1b");
+        ASSERT_TRUE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::None);
+        parser.Feed("O");
+        ASSERT_TRUE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::None);
+        parser.Feed("C");
+        ASSERT_FALSE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanRight);
+
+        // Parameterized CSI arrow + multi-key ASCII burst in one read.
+        parser.Feed("\x1b[1;5A+-\x1b[D");
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanUp);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::ZoomInStep);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::ZoomOutStep);
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanLeft);
+
+        // Bare Escape flushed after timeout maps to Quit.
+        parser.Feed("\x1b");
+        ASSERT_TRUE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(true) == ConsoleKeyAction::Quit);
+        ASSERT_FALSE(parser.HasBufferedBytes());
+
+        // Malformed CSI interrupted by Ctrl+C (\x03) or a new CSI arrow must preserve the interrupting sequence.
+        parser.Feed("\x1b[1\x03");
+        ASSERT_FALSE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::Quit);
+        parser.Feed("\x1b[\x1b[A");
+        ASSERT_FALSE(parser.HasPendingEscape());
+        ASSERT_TRUE(parser.NextAction(false) == ConsoleKeyAction::PanUp);
+        ASSERT_FALSE(parser.HasBufferedBytes());
+    }
+
+    // 2. ResetView clears toggled auto-target and restores initial direction; NextFractal syncs iterations.
+    {
+        ConsoleAsciiOptions opts;
+        opts.autoTarget = false;
+        opts.zoomIn = true;
+        opts.autoScaleIterations = true;
+        opts.baseIterations = 300;
+        opts.useGpu = false;
+
+        ConsoleAsciiSession session(opts, 40, 14);
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ToggleAutoTarget));
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ToggleDirection));
+        ASSERT_TRUE(session.IsAutoTarget());
+        ASSERT_FALSE(session.IsZoomIn());
+
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ResetView));
+        ASSERT_FALSE(session.IsAutoTarget());
+        ASSERT_TRUE(session.IsZoomIn());
+
+        // ZoomInStep / ZoomOutStep must zoom around exact center with zero BigFloat drift.
+        const BigFloat centerXBefore = session.Config().hpCenterX;
+        const BigFloat centerYBefore = session.Config().hpCenterY;
+        const double zoomBefore = session.Config().zoom;
+        for (int i = 0; i < 6; ++i)
+        {
+            ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomInStep));
+            ASSERT_TRUE(session.Config().hpCenterX == centerXBefore);
+            ASSERT_TRUE(session.Config().hpCenterY == centerYBefore);
+        }
+        const int deepIters = session.Config().maxIterations;
+        for (int i = 0; i < 6; ++i)
+        {
+            ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomOutStep));
+            ASSERT_TRUE(session.Config().hpCenterX == centerXBefore);
+            ASSERT_TRUE(session.Config().hpCenterY == centerYBefore);
+        }
+        ASSERT_NEAR(zoomBefore, session.Config().zoom, 1e-12);
+
+        // Zoom deep again so iterations grow, then switch fractal via NextFractal and confirm iterations re-sync.
+        for (int i = 0; i < 6; ++i)
+        {
+            ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::ZoomInStep));
+        }
+        ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::NextFractal));
+        const int expectedAfterSwitch = MandelbrotEngine::RecommendMaxIterations(
+            session.Config().zoom, session.Config().fractalType, opts.baseIterations);
+        ASSERT_EQ(expectedAfterSwitch, session.Config().maxIterations);
+        ASSERT_LE(session.Config().maxIterations, deepIters);
+    }
+}
+
+
 

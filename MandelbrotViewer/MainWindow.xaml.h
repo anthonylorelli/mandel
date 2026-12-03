@@ -1,19 +1,22 @@
 #pragma once
 
 #include "MainWindow.g.h"
-#include "MandelbrotEngine.h"
-#include "ColorTheme.h"
-#include "ViewState.h"
 #include "BackgroundRenderer.h"
+#include "ExportDialogController.h"
 #include "FramePresentation.h"
-#include "JuliaTour.h"
-#include "ImageExport.h"
-#include "MovieExport.h"
+#include "JuliaCompanionController.h"
+#include "MandelbrotEngine.h"
+#include "PaletteEditorController.h"
+#include "ViewState.h"
+#include "ViewportInteractionHelper.h"
+#include "ZoomAnimationController.h"
+
 #include <winrt/Windows.UI.ViewManagement.h>
-#include <atomic>
-#include <chrono>
+
+#include <functional>
 #include <memory>
-#include <thread>
+#include <string>
+#include <vector>
 
 namespace winrt::MandelbrotViewer::implementation
 {
@@ -22,7 +25,7 @@ namespace winrt::MandelbrotViewer::implementation
         MainWindow();
         ~MainWindow();
 
-        // Optional Mandelbrot Julia companion.
+        // Optional Mandelbrot Julia companion
         void OnJuliaViewToggled(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnJuliaUseCenterClick(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnJuliaCloseClick(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -110,19 +113,51 @@ namespace winrt::MandelbrotViewer::implementation
         winrt::Windows::Foundation::IAsyncAction OnExportImageClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnCopyCoordsClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
-    private:
-        struct ScopedEventSuppress
-        {
-            int& depth;
-            explicit ScopedEventSuppress(int& d) noexcept : depth(d) { ++depth; }
-            ~ScopedEventSuppress() noexcept { --depth; }
-            ScopedEventSuppress(const ScopedEventSuppress&) = delete;
-            ScopedEventSuppress& operator=(const ScopedEventSuppress&) = delete;
-        };
+        // Internal coordinator API used by controllers
+        auto GetWeak() noexcept { return get_weak(); }
+        auto GetStrong() noexcept { return get_strong(); }
 
+        bool IsClosed() const noexcept { return m_isClosed; }
         bool IsSuppressingEvents() const noexcept { return m_suppressEventDepth > 0; }
-        static winrt::hstring FormatFloat(double val, int precision = 2);
-        static winrt::hstring FormatZoom(double zoom);
+        int& SuppressEventDepth() noexcept { return m_suppressEventDepth; }
+        double RasterizationScale() const noexcept { return m_rasterScale; }
+        int CurrentPixelWidth() const noexcept { return m_currentPixelWidth; }
+        int CurrentPixelHeight() const noexcept { return m_currentPixelHeight; }
+        bool IsSidebarVisible() const noexcept { return m_isSidebarVisible; }
+        bool AutoScaleIterations() const noexcept { return m_autoScaleIterations; }
+        int BaseIterations() const noexcept { return m_baseIterations; }
+        bool IsHighContrast() const;
+        HWND RequireWindowHandle();
+
+        Mandelbrot::MandelbrotConfig& Config() noexcept { return m_config; }
+        const Mandelbrot::MandelbrotConfig& Config() const noexcept { return m_config; }
+        const Mandelbrot::MandelbrotConfig& DisplayedConfig() const noexcept { return m_displayedConfig; }
+        const std::vector<float>& Iterations() const noexcept { return m_iterations; }
+        const std::vector<Mandelbrot::SubpixelSamples>& SubpixelSamples() const noexcept { return m_subpixelSamples; }
+        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& MainBitmap() const noexcept { return m_bitmap; }
+        bool HasCurrentFrame() const noexcept { return m_hasCurrentFrame; }
+        bool HasPresentation() const noexcept { return m_hasPresentation; }
+        double LastFractalTimeMs() const noexcept { return m_lastFractalTimeMs; }
+        double LastColorTimeMs() const noexcept { return m_lastColorTimeMs; }
+        Mandelbrot::BackgroundRenderer* MainRenderer() noexcept { return m_renderer.get(); }
+
+        PaletteEditorController& Palette() noexcept { return *m_paletteController; }
+        ZoomAnimationController& Zoom() noexcept { return *m_zoomController; }
+        JuliaCompanionController& Julia() noexcept { return *m_juliaController; }
+        ExportDialogController& Export() noexcept { return *m_exportController; }
+
+        Mandelbrot::MandelbrotConfig PresentationCamera() const;
+        void ApplyPresentationTransform();
+        void CommitStagedMainFrame(
+            const Mandelbrot::RenderResult& result,
+            std::vector<float>& iterations,
+            std::vector<Mandelbrot::SubpixelSamples>& samples,
+            std::vector<uint32_t>& pixels);
+        void RenderFractal(bool continueAnimation = false);
+        void CancelMainRender();
+        void ResetMainDrag();
+        void UpdateHud(double fractalTimeMs, double colorTimeMs);
+        void SyncMaxIterationsUi(int value, int sliderThreshold = 0);
         void UpdatePlayStopVisual(
             winrt::Microsoft::UI::Xaml::Controls::FontIcon const& icon,
             winrt::Microsoft::UI::Xaml::UIElement const& button,
@@ -131,163 +166,68 @@ namespace winrt::MandelbrotViewer::implementation
             wchar_t const* stopTooltip,
             wchar_t const* startAutoName = nullptr,
             wchar_t const* stopAutoName = nullptr) const;
-        bool QuerySystemDarkTheme() const;
-        bool IsEffectiveDarkTheme() const;
-        void ApplyAppTheme(Mandelbrot::AppTheme theme);
-        void SyncWindowThemeVisuals();
-        std::unique_ptr<Mandelbrot::BackgroundRenderer> CreateBackgroundRenderer(void (MainWindow::*onCompleted)());
-        void SyncMaxIterationsUi(int value, int sliderThreshold = 0);
-        void ApplyBookmark(const Mandelbrot::BookmarkLocation& bookmark, bool selectComboIndex = false, int comboIndex = 0);
         void CopyTextToClipboard(
             std::wstring const& text,
             winrt::Microsoft::UI::Xaml::Controls::TextBlock const& statusTarget,
             wchar_t const* successMessage);
+        std::unique_ptr<Mandelbrot::BackgroundRenderer> CreateBackgroundRenderer(
+            std::function<void(MainWindow&)> onCompleted);
 
-        bool IsBlockingExportActive() const noexcept { return m_movieExporter != nullptr || m_imageExporter != nullptr; }
-        bool IsExportDialogOpen() const noexcept { return m_movieSetup || m_imageExporting; }
-        void UpdateExportButtonsEnabled();
+    private:
+        winrt::Microsoft::UI::Xaml::Media::Brush ResolveThemeBrush(wchar_t const* resourceKey) const;
+        bool QuerySystemDarkTheme() const;
+        bool IsEffectiveDarkTheme() const;
+        void ApplyAppTheme(Mandelbrot::AppTheme theme);
+        void SyncWindowThemeVisuals();
+        double QueryRasterizationScale();
+        void OnRasterizationScaleChanged();
+        void UpdateMainViewportMetrics();
+        void UploadOrRecolorMainFrame(const Mandelbrot::RenderResult& result);
 
-        void UpdateMovieProgress();
-        void UpdateImageProgress();
-        void HandleImageCancelClick();
-        std::unique_ptr<Mandelbrot::MovieExporter> m_movieExporter;
-        winrt::Microsoft::UI::Xaml::DispatcherTimer m_movieProgressTimer{nullptr};
-        bool m_movieSetup{};
-        int m_movieFps{30};
-        std::unique_ptr<Mandelbrot::ImageExporter> m_imageExporter;
-        winrt::Microsoft::UI::Xaml::DispatcherTimer m_imageProgressTimer{nullptr};
-        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_imagePreviewBitmap{nullptr};
-        int m_imageExportWidth{0};
-        int m_imageExportHeight{0};
-        bool m_imageExportJulia{false};
-        bool m_imageCancelRequested{false};
         void InitializeControls();
         void PopulateBookmarks();
-        void RenderFractal(bool continueAnimation = false);
+        void ApplyBookmark(const Mandelbrot::BookmarkLocation& bookmark, bool selectComboIndex = false, int comboIndex = 0);
         void OnRenderCompleted();
-        void OnZoomRendering();
-        Mandelbrot::MandelbrotConfig PresentationCamera() const;
-        void ApplyPresentationTransform();
-        void UploadPixelsToBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
-            const std::vector<uint32_t>& pixels);
-        std::shared_ptr<const Mandelbrot::RenderColorRequest> GetLiveColorRequest();
-        void StartShaderWarmup();
-        void StopShaderWarmup(bool join = true);
-        void RecolorBuffer(bool includeJulia = true);
-        void RecolorBitmap(winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& bitmap,
-            const Mandelbrot::MandelbrotConfig& config, const std::vector<float>& iterations,
-            const std::vector<Mandelbrot::SubpixelSamples>& samples);
-        void SelectJuliaParameter(const Mandelbrot::BigFloat& x, const Mandelbrot::BigFloat& y);
-        void RenderJulia(bool continueTravel = false);
-        void StartJuliaTravel();
-        void StopJuliaTravel(bool renderFinalFrame = true);
-        void AdvanceJuliaTravel();
-        void UpdateJuliaTravelControls();
-        void UpdateJuliaLayout();
-        void UpdateJuliaParameterReadout(const Mandelbrot::MandelbrotConfig& config);
-        void RefreshJuliaSettings();
-        void OnJuliaRenderCompleted();
-        void UpdateJuliaMarker();
-        void ApplyJuliaZoom(double factor, double x, double y);
-        winrt::Windows::Foundation::IAsyncAction ExportViewport(bool julia);
-        void UpdateHud(double fractalTimeMs, double colorTimeMs);
-        void UpdateGradientPreview();
-        void PopulateStopSelector();
-        void UpdateStopControlsFromSelected();
         void ApplyZoom(double factor, double centerPivotX, double centerPivotY);
-        void SyncTargetInputsFromCenter();
-        void UpdateTargetTextBoxes();
-        void PickAndApplyRandomTarget();
-        void StartZoomAnimation();
-        void StopZoomAnimation(bool renderFinalFrame = true);
-        void SetZoomDirection(bool zoomIn);
         void SetSidebarVisible(bool visible);
         void SetFullScreen(bool fullScreen);
         bool IsFullScreen();
 
-        std::unique_ptr<Mandelbrot::BackgroundRenderer> m_renderer;
-        std::unique_ptr<Mandelbrot::BackgroundRenderer> m_juliaRenderer;
-        Mandelbrot::MandelbrotConfig m_juliaConfig;
-        Mandelbrot::MandelbrotConfig m_juliaDisplayedConfig;
-        std::vector<float> m_juliaIterations;
-        std::vector<Mandelbrot::SubpixelSamples> m_juliaSamples;
-        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_juliaBitmap{ nullptr };
-        bool m_juliaVisible{ false };
-        bool m_juliaInitialized{ false };
-        bool m_juliaSized{ false };
-        bool m_juliaHasFrame{ false };
-        bool m_juliaDragging{ false };
-        Mandelbrot::JuliaTour m_juliaTour;
-        winrt::Microsoft::UI::Xaml::DispatcherTimer m_juliaTravelTimer{ nullptr };
-        bool m_juliaTraveling{ false };
-        bool m_juliaTravelWaiting{ false };
-        double m_juliaTravelSpeed{ 1.0 };
-        std::chrono::steady_clock::time_point m_juliaTravelLastAdvance{};
-        uint32_t m_juliaDragPointerId{};
-        winrt::Windows::Foundation::Point m_juliaDragStart{};
-        Mandelbrot::BigFloat m_juliaDragCenterX;
-        Mandelbrot::BigFloat m_juliaDragCenterY;
-        Mandelbrot::ColorTheme m_theme;
-        Mandelbrot::MandelbrotConfig m_config;
-        struct StagedZoomFrame
-        {
-            bool hasFrame{ false };
-            Mandelbrot::RenderResult result{};
-            std::vector<float> iterations;
-            std::vector<Mandelbrot::SubpixelSamples> samples;
-            std::vector<uint32_t> pixels;
-        };
+        // Cohesive subsystem controllers (initialized in MainWindow constructor body to avoid C4355)
+        std::unique_ptr<PaletteEditorController> m_paletteController;
+        std::unique_ptr<ZoomAnimationController> m_zoomController;
+        std::unique_ptr<JuliaCompanionController> m_juliaController;
+        std::unique_ptr<ExportDialogController> m_exportController;
 
+        // Main viewport render & presentation state
+        std::unique_ptr<Mandelbrot::BackgroundRenderer> m_renderer;
+        Mandelbrot::MandelbrotConfig m_config;
+        Mandelbrot::MandelbrotConfig m_displayedConfig;
+        Mandelbrot::MandelbrotConfig m_presentedCamera;
         std::vector<float> m_iterations;
         std::vector<Mandelbrot::SubpixelSamples> m_subpixelSamples;
         std::vector<uint32_t> m_displayedPixels;
-        Mandelbrot::MandelbrotConfig m_displayedConfig;
-        Mandelbrot::MandelbrotConfig m_presentedCamera;
-        StagedZoomFrame m_stagedFrame;
+        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_bitmap{ nullptr };
+        ViewportDragState m_mainDrag{};
+
         bool m_hasCurrentFrame{ false };
         bool m_hasPresentation{ false };
         bool m_centerPointInitialized{ false };
-        int m_imageElementWidth{ 0 };
-        int m_imageElementHeight{ 0 };
-
-        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_bitmap{ nullptr };
-        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_previewBitmap{ nullptr };
-        winrt::Microsoft::UI::Xaml::DispatcherTimer m_animateTimer{ nullptr };
-        winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering_revoker m_renderingRevoker{};
-
-        Mandelbrot::ZoomMotionPacer m_zoomPacer{};
-        uint64_t m_paletteVersion{ 1 };
-        std::shared_ptr<const Mandelbrot::RenderColorRequest> m_cachedLiveColorRequest;
-        uint64_t m_cachedLiveColorVersion{ 0 };
-
-        bool m_isZoomAnimating{ false };
-        bool m_zoomInDirection{ true };
-        bool m_autoPickInterestingTarget{ false };
-        bool m_hasActiveRandomTarget{ false };
-        double m_zoomSpeed{ 1.0 };
-        double m_retargetPanProgress{ 1.0 };
-        int m_framesSinceRetarget{ 0 };
+        double m_viewportDipWidth{ 0.0 };
+        double m_viewportDipHeight{ 0.0 };
+        double m_imageElementDipWidth{ 0.0 };
+        double m_imageElementDipHeight{ 0.0 };
+        double m_rasterScale{ 1.0 };
+        int m_currentPixelWidth{ 800 };
+        int m_currentPixelHeight{ 600 };
         double m_lastFractalTimeMs{ 0.0 };
         double m_lastColorTimeMs{ 0.0 };
-        Mandelbrot::BigFloat m_zoomTargetX{ -0.75 };
-        Mandelbrot::BigFloat m_zoomTargetY{ 0.0 };
-        std::chrono::steady_clock::time_point m_lastZoomFrameTime{};
-        std::chrono::steady_clock::time_point m_lastHudUpdateTime{};
 
-        bool m_shaderWarmupStarted{ false };
-        std::atomic<bool> m_shaderWarmupCancel{ false };
-        std::thread m_shaderWarmupThread;
-
-        bool m_isDragging{ false };
-        bool m_dragHasMoved{ false };
-        uint32_t m_dragPointerId{ 0 };
-        winrt::Windows::Foundation::Point m_dragStartPoint{ 0, 0 };
-        Mandelbrot::BigFloat m_dragStartHpCenterX{ -0.75 };
-        Mandelbrot::BigFloat m_dragStartHpCenterY{ 0.0 };
-
+        // Iteration settings
         bool m_autoScaleIterations{ true };
         int m_baseIterations{ 500 };
 
+        // Window chrome, theme, DPI & lifecycle state
         bool m_isSidebarVisible{ true };
         bool m_sidebarVisibleBeforeFullScreen{ true };
         HWND m_hwnd{ nullptr };
@@ -296,19 +236,9 @@ namespace winrt::MandelbrotViewer::implementation
         winrt::Windows::UI::ViewManagement::UISettings::ColorValuesChanged_revoker m_colorValuesChangedRevoker{};
         winrt::Windows::UI::ViewManagement::AccessibilitySettings m_accessibilitySettings{ nullptr };
         winrt::Windows::UI::ViewManagement::AccessibilitySettings::HighContrastChanged_revoker m_highContrastChangedRevoker{};
+        winrt::Microsoft::UI::Xaml::XamlRoot::Changed_revoker m_xamlRootChangedRevoker{};
         int m_suppressEventDepth{ 0 };
         bool m_isClosed{ false };
-        bool m_imageExporting{ false };
-        winrt::hstring m_targetXText;
-        winrt::hstring m_targetYText;
-        float m_frequency{ 1.0f };
-        float m_phaseOffset{ 0.0f };
-        bool m_invertColors{ false };
-        uint32_t m_interiorColor{ 0xFF000000 };
-        bool m_histogramEqualize{ false };
-        Mandelbrot::DirectionalLightingParams m_lighting{};
-        int m_currentPixelWidth{ 800 };
-        int m_currentPixelHeight{ 600 };
     };
 }
 

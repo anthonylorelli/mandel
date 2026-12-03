@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Core">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B01}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Solvers">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B02}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Gpu">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B03}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Shaders">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B04}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Movie">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B05}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Cli">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B06}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Ascii">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B07}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="HighPrecision.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="FractalCatalog.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="FractalConfig.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="FractalFormulas.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="ViewportNavigation.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="ViewportTransform.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="ColorTheme.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="PaletteSettings.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="ViewState.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="ViewStateJson.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="BackgroundRenderer.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="FramePresentation.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="PixelSampling.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="JuliaView.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="JuliaTour.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="AutoExplore.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="ExportPathUtils.h"><Filter>Core</Filter></ClInclude>
+
+    <ClInclude Include="RenderPass.h"><Filter>Solvers</Filter></ClInclude>
+    <ClInclude Include="JuliaSolver.h"><Filter>Solvers</Filter></ClInclude>
+    <ClInclude Include="DeepReferenceCache.h"><Filter>Solvers</Filter></ClInclude>
+    <ClInclude Include="DeepZoomSolver.h"><Filter>Solvers</Filter></ClInclude>
+    <ClInclude Include="MandelbrotSimd.h"><Filter>Solvers</Filter></ClInclude>
+    <ClInclude Include="MandelbrotEngine.h"><Filter>Solvers</Filter></ClInclude>
+    <ClInclude Include="MandelbrotBla.h"><Filter>Solvers</Filter></ClInclude>
+
+    <ClInclude Include="GpuSolverTypes.h"><Filter>Gpu</Filter></ClInclude>
+    <ClInclude Include="GpuMandelbrotBla.h"><Filter>Gpu</Filter></ClInclude>
+    <ClInclude Include="GpuFractalSolver.h"><Filter>Gpu</Filter></ClInclude>
+    <ClInclude Include="GpuFractalSolverImpl.h"><Filter>Gpu</Filter></ClInclude>
+
+    <ClInclude Include="MoviePlan.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="VideoBitstream.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="Mp4Muxer.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="MovieWriter.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="MfEncoderSession.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="BandRenderer.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="MovieFrameRenderer.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="ImageExport.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="MovieExport.h"><Filter>Movie</Filter></ClInclude>
+    <ClInclude Include="MovieZoomPyramid.h"><Filter>Movie</Filter></ClInclude>
+
+    <ClInclude Include="MovieCli.h"><Filter>Cli</Filter></ClInclude>
+
+    <ClInclude Include="ConsoleAscii.h"><Filter>Ascii</Filter></ClInclude>
+    <ClInclude Include="ConsoleTerminal.h"><Filter>Ascii</Filter></ClInclude>
+    <ClInclude Include="AsciiRasterizer.h"><Filter>Ascii</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="FractalCatalog.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="ViewportNavigation.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="AutoExplore.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="ColorTheme.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="ViewStateJson.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="BackgroundRenderer.cpp"><Filter>Core</Filter></ClCompile>
+
+    <ClCompile Include="JuliaSolver.cpp"><Filter>Solvers</Filter></ClCompile>
+    <ClCompile Include="DeepReferenceCache.cpp"><Filter>Solvers</Filter></ClCompile>
+    <ClCompile Include="DeepZoomSolver.cpp"><Filter>Solvers</Filter></ClCompile>
+    <ClCompile Include="MandelbrotEngine.cpp"><Filter>Solvers</Filter></ClCompile>
+
+    <ClCompile Include="GpuMandelbrotBla.cpp"><Filter>Gpu</Filter></ClCompile>
+    <ClCompile Include="GpuComputeContext.cpp"><Filter>Gpu</Filter></ClCompile>
+    <ClCompile Include="GpuSolverPrep.cpp"><Filter>Gpu</Filter></ClCompile>
+    <ClCompile Include="GpuFractalSolver.cpp"><Filter>Gpu</Filter></ClCompile>
+    <ClCompile Include="GpuMoviePipeline.cpp"><Filter>Gpu</Filter></ClCompile>
+
+    <ClCompile Include="VideoBitstream.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="Mp4Muxer.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MoviePlan.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MfEncoderSession.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MovieWriter.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MovieFrameRenderer.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="ImageExport.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MovieExport.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MovieZoomPyramid.cpp"><Filter>Movie</Filter></ClCompile>
+    <ClCompile Include="MovieZoomResampler.cpp"><Filter>Movie</Filter></ClCompile>
+
+    <ClCompile Include="MovieCliParser.cpp"><Filter>Cli</Filter></ClCompile>
+    <ClCompile Include="MovieCli.cpp"><Filter>Cli</Filter></ClCompile>
+
+    <ClCompile Include="ConsoleAscii.cpp"><Filter>Ascii</Filter></ClCompile>
+    <ClCompile Include="ConsoleTerminal.cpp"><Filter>Ascii</Filter></ClCompile>
+    <ClCompile Include="AsciiRasterizer.cpp"><Filter>Ascii</Filter></ClCompile>
+    <ClCompile Include="ConsoleAsciiSession.cpp"><Filter>Ascii</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\PhaseCurve.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\OrbitColor.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\Srgb.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\WorkgroupCompact.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\PerturbCommon.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\MoviePostCommon.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\ShallowCommon.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\PerturbLdsCommon.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\PerturbLdsBlaCommon.hlsli"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\PerturbDeepExpCommon.hlsli"><Filter>Shaders</Filter></None>
+  </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="Shaders\ShallowPrimary.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\ShallowSubpixels.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsPrimary.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsSubpixels.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsBlaPrimary.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsBlaSubpixels.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsBlaStage0.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsBlaResume.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsBlaSubStage0.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\LdsBlaSubResume.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\DeepExpPrimary.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\DeepExpSubpixels.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\DeepExpStage0.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\DeepExpResume.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\DeepExpSubStage0.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\DeepExpSubResume.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\PostDetectBoundaries.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\PostBuildIndirect.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\PostBuildActiveIndirect.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\PostResolveAndBlend.hlsl"><Filter>Shaders</Filter></FxCompile>
+    <FxCompile Include="Shaders\PostShutterMotionBlur.hlsl"><Filter>Shaders</Filter></FxCompile>
+  </ItemGroup>
+</Project>

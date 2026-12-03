@@ -49,9 +49,9 @@ TEST_CASE(FramePresentation, TransformMatchesComplexCoordinateMapping)
         {
             double cx, cy, expectedX, expectedY;
             MandelbrotEngine::ScreenToComplex(px, py, frame.width, frame.height,
-                frame.centerX, frame.centerY, frame.zoom, cx, cy);
+                frame.CenterX(), frame.CenterY(), frame.zoom, cx, cy);
             MandelbrotEngine::ComplexToScreen(cx, cy, view.width, view.height,
-                view.centerX, view.centerY, view.zoom, expectedX, expectedY);
+                view.CenterX(), view.CenterY(), view.zoom, expectedX, expectedY);
             ASSERT_NEAR(expectedX + 0.5, t.scale * (px + 0.5) + t.x, 1e-9);
             ASSERT_NEAR(expectedY + 0.5, t.scale * (py + 0.5) + t.y, 1e-9);
         }
@@ -69,7 +69,7 @@ TEST_CASE(FramePresentation, DeepZoomTranslationDoesNotCancelCenterDifferences)
         auto view = frame;
         const double step = 3.0 / zoom / frame.width;
         view.SetCenter(frame.hpCenterX + BigFloat(step * 20), frame.hpCenterY + BigFloat(step * 30));
-        ASSERT_EQ(frame.centerX, view.centerX); // Both centers collapse to the same double.
+        ASSERT_EQ(frame.CenterX(), view.CenterX()); // Both centers collapse to the same double.
         const auto t = FrameToViewport(frame, view);
         ASSERT_NEAR(1.0, t.scale, 1e-12);
         ASSERT_NEAR(-20.0, t.x, 1e-9);
@@ -258,8 +258,8 @@ TEST_CASE(FramePresentation, LimitCameraToFrameHandlesNonPositiveStartMarginsWit
     strictlyOutside.SetCenter(-0.75 - 0.1, 0.125);
     ASSERT_FALSE(FrameCoversViewport(frame, strictlyOutside));
     const auto snapped = LimitCameraToFrame(frame, strictlyOutside, strictlyOutside);
-    ASSERT_TRUE(std::isfinite(snapped.centerX));
-    ASSERT_NEAR(frame.centerX, snapped.centerX, 1e-12);
+    ASSERT_TRUE(std::isfinite(snapped.CenterX()));
+    ASSERT_NEAR(frame.CenterX(), snapped.CenterX(), 1e-12);
 
     // When `from` is already at/slightly past MaxPresentationScale (still covered by frame),
     // the scale margin `MaxPresentationScale - a.scale` is <= 0.
@@ -317,9 +317,9 @@ TEST_CASE(FramePresentation, SnapshotViewportRejectsInvalidInputsAndCopiesIdenti
     ASSERT_TRUE(copied == source);
 }
 
-TEST_CASE(FramePresentation, ResolveHpCenterZeroGuardsAndJuliaLimitChecks)
+TEST_CASE(FramePresentation, HpCenterZeroGuardsAndJuliaLimitChecks)
 {
-    // FrameToViewport and InterpolateCamera must respect directly modified centerX/Y via ResolveHpCenter.
+    // FrameToViewport and InterpolateCamera use the single-source hpCenterX/Y coordinate fields directly.
     MandelbrotConfig frame;
     frame.width = 100;
     frame.height = 100;
@@ -327,12 +327,12 @@ TEST_CASE(FramePresentation, ResolveHpCenterZeroGuardsAndJuliaLimitChecks)
     frame.SetCenter(-0.5, 0.25);
 
     MandelbrotConfig moved = frame;
-    moved.centerX = -0.25; // Deliberately update double center without calling SetCenter.
+    moved.hpCenterX = BigFloat(-0.25);
     const auto transform = FrameToViewport(frame, moved);
     ASSERT_NEAR((-0.5 - (-0.25)) * (1.0 / 3.0) * 100.0, transform.x, 1e-9);
 
     const auto mid = InterpolateCamera(frame, moved, 0.5);
-    ASSERT_NEAR(-0.375, mid.centerX, 1e-9);
+    ASSERT_NEAR(-0.375, mid.CenterX(), 1e-9);
 
     // Zero-dimension / non-positive zoom inputs do not divide by zero or produce NaN.
     MandelbrotConfig zeroCfg = frame;
@@ -343,6 +343,13 @@ TEST_CASE(FramePresentation, ResolveHpCenterZeroGuardsAndJuliaLimitChecks)
 
     const auto viewZero = FrameViewport(frame, 0, 100);
     ASSERT_TRUE(std::isfinite(viewZero.zoom));
+
+    MandelbrotConfig zeroHeight = frame;
+    zeroHeight.height = 0;
+    const auto tZeroH = FrameToViewport(zeroHeight, frame);
+    ASSERT_NEAR(1.0, tZeroH.scale, 1e-12);
+    ASSERT_NEAR(0.0, tZeroH.x, 1e-12);
+    ASSERT_NEAR(0.0, tZeroH.y, 1e-12);
 
     MandelbrotConfig zeroZoom = frame;
     zeroZoom.zoom = 0.0;
@@ -525,4 +532,138 @@ TEST_CASE(FramePresentation, ZoomMotionPacerSmoothsSpeedAndAbsorbsRenderSpikesWi
     }
 }
 
+TEST_CASE(FramePresentation, GuardBandAtMinZoomRendersExactUnclippedCoordinates)
+{
+    MandelbrotEngine engine;
+    for (bool julia : { false, true })
+    {
+        MandelbrotConfig view;
+        view.width = 40;
+        view.height = 30;
+        view.zoom = MandelbrotEngine::MinZoom;
+        view.maxIterations = 120;
+        view.smooth = true;
+        view.renderStride = 1;
+        view.edgeRefine = false;
+        view.SetCenter(-0.5, 0.1);
+        view.juliaSet = julia;
+        if (julia)
+        {
+            view.juliaX = BigFloat(-0.7);
+            view.juliaY = BigFloat(0.27015);
+        }
 
+        // Guard-band animation frame extends beyond viewport so frame.zoom < MinZoom.
+        MandelbrotConfig frame = AnimationRenderConfig(view);
+        frame.renderStride = 1;
+        frame.edgeRefine = false;
+        ASSERT_LT(frame.zoom, MandelbrotEngine::MinZoom);
+        ASSERT_GT(frame.width, view.width);
+        ASSERT_GT(frame.height, view.height);
+
+        // Render both and verify the central viewport crop of `frame` matches `view` pixel-for-pixel
+        // without MinZoom clamping scale distortion.
+        std::vector<float> viewIters, frameIters;
+        engine.Compute(view, viewIters);
+        engine.Compute(frame, frameIters);
+
+        const int padX = (frame.width - view.width) / 2;
+        const int padY = (frame.height - view.height) / 2;
+        ASSERT_EQ(view.width + 2 * padX, frame.width);
+        ASSERT_EQ(view.height + 2 * padY, frame.height);
+
+        for (int y = 0; y < view.height; ++y)
+        {
+            for (int x = 0; x < view.width; ++x)
+            {
+                const float vView = viewIters[static_cast<size_t>(y) * view.width + x];
+                const float vFrame = frameIters[static_cast<size_t>(y + padY) * frame.width + (x + padX)];
+                ASSERT_NEAR(vView, vFrame, 1e-3f);
+            }
+        }
+    }
+}
+
+TEST_CASE(FramePresentation, HiDpiScalingAndDipTransformPreserveCursorLock)
+{
+    // SanitizeRasterizationScale falls back to 1.0 on non-finite or out-of-range scales.
+    ASSERT_NEAR(1.0, SanitizeRasterizationScale(0.0), 1e-12);
+    ASSERT_NEAR(1.0, SanitizeRasterizationScale(-1.5), 1e-12);
+    ASSERT_NEAR(1.0, SanitizeRasterizationScale(std::numeric_limits<double>::quiet_NaN()), 1e-12);
+    ASSERT_NEAR(1.0, SanitizeRasterizationScale(std::numeric_limits<double>::infinity()), 1e-12);
+    ASSERT_NEAR(1.5, SanitizeRasterizationScale(1.5), 1e-12);
+
+    // DipToPhysicalPixels rounds to nearest physical pixel and enforces floor/ceiling bounds safely.
+    ASSERT_EQ(1200, DipToPhysicalPixels(800.0, 1.5));
+    ASSERT_EQ(1201, DipToPhysicalPixels(800.4, 1.5));
+    ASSERT_EQ(1600, DipToPhysicalPixels(800.0, 2.0));
+    ASSERT_EQ(64, DipToPhysicalPixels(10.0, 1.5, 64));
+    ASSERT_EQ(64, DipToPhysicalPixels(-100.0, 1.5, 64));
+    ASSERT_EQ(64, DipToPhysicalPixels(std::numeric_limits<double>::quiet_NaN(), 1.5, 64));
+    ASSERT_EQ(65536, DipToPhysicalPixels(1e20, 2.0));
+    ASSERT_EQ(65536, DipToPhysicalPixels(std::numeric_limits<double>::max(), 2.0));
+
+    for (double scale : { 1.0, 1.25, 1.5, 1.75, 2.0 })
+    {
+        const double dipW = 800.0;
+        const double dipH = 600.0;
+        MandelbrotConfig view;
+        view.width = DipToPhysicalPixels(dipW, scale);
+        view.height = DipToPhysicalPixels(dipH, scale);
+        view.zoom = 12.5;
+        view.SetCenter(-0.745, 0.1125);
+
+        // Guard-band animation frame transformed to DIP coordinates places pixel centers at exact DIPs.
+        const auto frame = AnimationRenderConfig(view);
+        auto movedView = view;
+        movedView.zoom *= 1.08;
+        movedView.SetCenter(-0.742, 0.114);
+
+        const auto tDip = FrameToDipViewport(frame, movedView, scale);
+        const double imageDipW = PhysicalToDip(frame.width, scale);
+        const double imageDipH = PhysicalToDip(frame.height, scale);
+        ASSERT_NEAR(frame.width / scale, imageDipW, 1e-12);
+        ASSERT_NEAR(frame.height / scale, imageDipH, 1e-12);
+
+        for (int px : { 10, frame.width / 2, frame.width - 10 })
+        {
+            for (int py : { 10, frame.height / 2, frame.height - 10 })
+            {
+                double cx = 0.0, cy = 0.0, viewPx = 0.0, viewPy = 0.0;
+                MandelbrotEngine::ScreenToComplex(px, py, frame.width, frame.height,
+                    frame.CenterX(), frame.CenterY(), frame.zoom, cx, cy);
+                MandelbrotEngine::ComplexToScreen(cx, cy, movedView.width, movedView.height,
+                    movedView.CenterX(), movedView.CenterY(), movedView.zoom, viewPx, viewPy);
+
+                // Local DIP coordinate inside Image(Width=imageDipW, Height=imageDipH)
+                const double localDipX = ((px + 0.5) / frame.width) * imageDipW;
+                const double localDipY = ((py + 0.5) / frame.height) * imageDipH;
+                const double screenDipX = tDip.scale * localDipX + tDip.x;
+                const double screenDipY = tDip.scale * localDipY + tDip.y;
+
+                ASSERT_NEAR(PhysicalToDip(viewPx + 0.5, scale), screenDipX, 1e-9);
+                ASSERT_NEAR(PhysicalToDip(viewPy + 0.5, scale), screenDipY, 1e-9);
+            }
+        }
+
+        // Cursor zoom pivot lock: zooming at DIP point (237.5, 411.25) keeps the same complex point under the cursor.
+        const double cursorDipX = 237.5;
+        const double cursorDipY = 411.25;
+        const double pivotPx = DipCanvasToPhysicalPixelCenter(cursorDipX, scale);
+        const double pivotPy = DipCanvasToPhysicalPixelCenter(cursorDipY, scale);
+
+        double beforeCx = 0.0, beforeCy = 0.0;
+        MandelbrotEngine::ScreenToComplex(pivotPx, pivotPy, view.width, view.height,
+            view.CenterX(), view.CenterY(), view.zoom, beforeCx, beforeCy);
+
+        auto zoomed = view;
+        MandelbrotEngine::ZoomViewport(zoomed, 1.25, pivotPx, pivotPy);
+
+        double afterCx = 0.0, afterCy = 0.0;
+        MandelbrotEngine::ScreenToComplex(pivotPx, pivotPy, zoomed.width, zoomed.height,
+            zoomed.CenterX(), zoomed.CenterY(), zoomed.zoom, afterCx, afterCy);
+
+        ASSERT_NEAR(beforeCx, afterCx, 1e-12);
+        ASSERT_NEAR(beforeCy, afterCy, 1e-12);
+    }
+}

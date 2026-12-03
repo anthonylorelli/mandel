@@ -326,7 +326,7 @@ TEST_CASE(BackgroundRenderer, PixelValuesMatchSynchronousEngineForEveryFractal)
 TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
 {
     Notifications notifications;
-    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu);
+    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
 
     std::vector<float> displayed;
     std::vector<SubpixelSamples> displayedSamples;
@@ -343,6 +343,7 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     auto res1 = renderer.TakeCompleted(displayed, {}, &displayedSamples);
     ASSERT_TRUE(res1.has_value());
     ASSERT_FALSE(res1->error != nullptr);
+    ASSERT_TRUE(renderer.IsGpuAvailable());
     const size_t total1 = static_cast<size_t>(animCfg.width) * static_cast<size_t>(animCfg.height);
     ASSERT_EQ(total1, displayed.size());
     for (float v : displayed)
@@ -376,14 +377,14 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
 TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAndCpuFallback)
 {
     Notifications notifications;
-    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu);
+    BackgroundRenderer renderer([&] { notifications.Ready(); }, {}, ExecutionMode::Gpu, true);
 
     auto colorReq = std::make_shared<RenderColorRequest>();
-    colorReq->theme.SetPreset(PresetTheme::Inferno);
-    colorReq->frequency = 1.25f;
-    colorReq->phaseOffset = 0.15f;
-    colorReq->invert = false;
-    colorReq->interiorColor = 0xFF000000;
+    colorReq->palette.theme.SetPreset(PresetTheme::Inferno);
+    colorReq->palette.frequency = 1.25f;
+    colorReq->palette.phaseOffset = 0.15f;
+    colorReq->palette.invert = false;
+    colorReq->palette.interiorColor = 0xFF000000;
     colorReq->fastLiveSubpixels = true;
     colorReq->paletteVersion = 42;
 
@@ -409,6 +410,7 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     auto gpuRes = renderer.TakeCompleted(displayedIters, {}, &displayedSamples, &displayedPixels);
     ASSERT_TRUE(gpuRes.has_value());
     ASSERT_FALSE(gpuRes->error != nullptr);
+    ASSERT_TRUE(renderer.IsGpuAvailable());
     ASSERT_TRUE(gpuRes->hasColoredPixels);
     ASSERT_EQ(uint64_t{ 42 }, gpuRes->paletteVersion);
     const size_t gpuCount = static_cast<size_t>(gpuCfg.width) * gpuCfg.height;
@@ -451,15 +453,14 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
 
     // Verify worker CPU pre-coloring matches direct ColorTheme::Recolor bit-for-bit
     std::vector<uint32_t> expectedPixels(cpuCount);
-    colorReq->theme.Recolor(
+    colorReq->palette.theme.Recolor(
         displayedIters, expectedPixels.data(), cpuCount,
-        colorReq->frequency, colorReq->phaseOffset, colorReq->invert, colorReq->interiorColor,
-        cpuFallbackCfg.fractalType, cpuFallbackCfg.width, &displayedSamples,
-        true, &colorReq->lighting, colorReq->histogramEqualize);
+        colorReq->palette,
+        RecolorContext{ cpuFallbackCfg.fractalType, cpuFallbackCfg.width, &displayedSamples, true });
     ASSERT_TRUE(expectedPixels == displayedPixels);
 
     // 3. IsGpuAvailable reflects the worker's GPU state and ActiveRenderElapsedMs tracks in-flight work
-    ASSERT_EQ(MandelbrotEngine(ExecutionMode::Gpu).IsGpuAvailable(), renderer.IsGpuAvailable());
+    ASSERT_EQ(MandelbrotEngine(ExecutionMode::Gpu, true).IsGpuAvailable(), renderer.IsGpuAvailable());
     ASSERT_EQ(0.0, renderer.ActiveRenderElapsedMs());
     renderer.Stop();
 
@@ -473,7 +474,11 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     trackCfg.height = 8;
     tracked.Submit(trackCfg);
     ASSERT_TRUE(controlled.WaitStarted());
-    std::this_thread::sleep_for(5ms);
+    const auto elapsedDeadline = std::chrono::steady_clock::now() + 250ms;
+    while (tracked.ActiveRenderElapsedMs() <= 0.0 && std::chrono::steady_clock::now() < elapsedDeadline)
+    {
+        std::this_thread::sleep_for(1ms);
+    }
     ASSERT_GT(tracked.ActiveRenderElapsedMs(), 0.0);
     controlled.Release();
     ASSERT_TRUE(n2.Wait(1));

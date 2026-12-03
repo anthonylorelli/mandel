@@ -115,8 +115,8 @@
       <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <OpenMPSupport>true</OpenMPSupport>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(IntermediateOutputPath);$(IntermediateOutputPath)Generated Files;$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;_WINDOWS;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\MandelbrotCore;$(IntermediateOutputPath);$(IntermediateOutputPath)Generated Files;$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;_WINDOWS;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -137,6 +137,9 @@
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <ClCompile>
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
     </ClCompile>
     <Link>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
@@ -179,43 +182,11 @@
     <ClInclude Include="MainWindow.xaml.h">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClInclude>
-    <ClInclude Include="ColorTheme.h" />
-    <ClInclude Include="HighPrecision.h" />
-    <ClInclude Include="FractalCatalog.h" />
-    <ClInclude Include="FractalConfig.h" />
-    <ClInclude Include="FractalFormulas.h" />
-    <ClInclude Include="ViewportNavigation.h" />
-    <ClInclude Include="RenderPass.h" />
-    <ClInclude Include="AutoExplore.h" />
-    <ClInclude Include="JuliaSolver.h" />
-    <ClInclude Include="DeepReferenceCache.h" />
-    <ClInclude Include="DeepZoomSolver.h" />
-    <ClInclude Include="GpuSolverTypes.h" />
-    <ClInclude Include="GpuMandelbrotBla.h" />
-    <ClInclude Include="GpuFractalShaders.h" />
-    <ClInclude Include="GpuFractalSolver.h" />
-    <ClInclude Include="GpuFractalSolverImpl.h" />
-    <ClInclude Include="MandelbrotSimd.h" />
-    <ClInclude Include="MandelbrotEngine.h" />
-    <ClInclude Include="MandelbrotBla.h" />
-    <ClInclude Include="ViewState.h" />
-    <ClInclude Include="FrameTiming.h" />
-    <ClInclude Include="BackgroundRenderer.h" />
-    <ClInclude Include="FramePresentation.h" />
-    <ClInclude Include="PixelSampling.h" />
-    <ClInclude Include="JuliaView.h" />
-    <ClInclude Include="JuliaTour.h" />
-    <ClInclude Include="MoviePlan.h" />
-    <ClInclude Include="VideoBitstream.h" />
-    <ClInclude Include="Mp4Muxer.h" />
-    <ClInclude Include="MovieWriter.h" />
-    <ClInclude Include="MovieFrameRenderer.h" />
-    <ClInclude Include="ImageExport.h" />
-    <ClInclude Include="MovieExport.h" />
-    <ClInclude Include="ConsoleAscii.h" />
-    <ClInclude Include="ViewStateJson.h" />
-    <ClInclude Include="MovieCli.h" />
-    <ClInclude Include="MovieZoomPyramid.h" />
+    <ClInclude Include="ViewportInteractionHelper.h" />
+    <ClInclude Include="PaletteEditorController.h" />
+    <ClInclude Include="ZoomAnimationController.h" />
+    <ClInclude Include="JuliaCompanionController.h" />
+    <ClInclude Include="ExportDialogController.h" />
     <ClInclude Include="resource.h" />
   </ItemGroup>
   <ItemGroup>
@@ -234,10 +205,11 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="MainWindow.Navigation.cpp" />
-    <ClCompile Include="MainWindow.Palette.cpp" />
-    <ClCompile Include="MainWindow.Export.cpp" />
-    <ClCompile Include="MainWindow.Julia.cpp" />
-    <ClCompile Include="MainWindow.Movie.cpp" />
+    <ClCompile Include="ViewportInteractionHelper.cpp" />
+    <ClCompile Include="PaletteEditorController.cpp" />
+    <ClCompile Include="ZoomAnimationController.cpp" />
+    <ClCompile Include="JuliaCompanionController.cpp" />
+    <ClCompile Include="ExportDialogController.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.g.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.Impl.g.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlLibMetadataProvider.g.cpp" />
@@ -306,6 +278,22 @@
       </PackagingOutputs>
     </ItemGroup>
     <Message Importance="high" Text="Bundling VC++ redist DLLs from '$(_ResolvedVcRedistDir)\$(Platform)': @(_VcRedistCandidate->'%(Filename)%(Extension)')" />
+  </Target>
+  <Target Name="_IncludeCliLauncherInMsix"
+          AfterTargets="GetPackagingOutputs"
+          Condition="'$(BuildMsix)' == 'true'">
+    <PropertyGroup>
+      <_CliLauncherPath>$(MSBuildThisFileDirectory)..\$(Platform)\$(Configuration)\MandelbrotViewer.com</_CliLauncherPath>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_CliLauncherPath)')">
+      <PackagingOutputs Include="$(_CliLauncherPath)">
+        <OutputGroup>ContentFilesProjectOutputGroup</OutputGroup>
+        <ProjectName>$(ProjectName)</ProjectName>
+        <TargetPath>MandelbrotViewer.com</TargetPath>
+      </PackagingOutputs>
+    </ItemGroup>
+    <Message Importance="high" Condition="Exists('$(_CliLauncherPath)')" Text="Bundling CLI console launcher into MSIX: $(_CliLauncherPath)" />
+    <Warning Condition="!Exists('$(_CliLauncherPath)')" Text="CLI console launcher '$(_CliLauncherPath)' not found; build MandelbrotViewer.Cli before packaging MSIX." />
   </Target>
   <Target Name="_SyncLegacyProjectOutDir" AfterTargets="Build" Condition="'$(BuildMsix)' != 'true' and '$(OutDir)' != '$(ProjectDir)$(Platform)\$(Configuration)\'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)$(Platform)\$(Configuration)\" SkipUnchangedFiles="true" />

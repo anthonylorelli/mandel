@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "MandelbrotEngine.h"
-#include "ColorTheme.h"
+#include "PaletteSettings.h"
 #include "FramePresentation.h"
 
 using namespace Mandelbrot;
@@ -97,19 +97,19 @@ TEST_CASE(SubpixelSampling, RepeatedFramesUseIdenticalMasksAndExactSamples)
 
 TEST_CASE(SubpixelSampling, InteriorCoverageIsAveragedAfterColoringInLinearLight)
 {
-    ColorTheme theme;
-    theme.SetStops({ {0.0f,255,255,255}, {1.0f,255,255,255} });
+    PaletteSettings pal{};
+    pal.theme.SetStops({ {0.0f,255,255,255}, {1.0f,255,255,255} });
     std::vector<float> centers{ -1.0f };
     std::vector<SubpixelSamples> samples{ {0, 1.0f, {-1.0f,-1.0f,-1.0f,1000.0f}} };
     uint32_t color;
-    theme.Recolor(centers, &color, 1, 1.0f, 0.0f, false, 0xFF000000, FractalType::Mandelbrot, 1, &samples);
+    pal.theme.Recolor(centers, &color, 1, pal, RecolorContext{ FractalType::Mandelbrot, 1, &samples });
     // One quarter white coverage encodes to sRGB 137, rather than a dark gamma-space average.
     ASSERT_EQ(0xFF898989u, color);
     samples[0].weight = 0.5f;
-    theme.Recolor(centers, &color, 1, 1.0f, 0.0f, false, 0xFF000000, FractalType::Mandelbrot, 1, &samples);
+    pal.theme.Recolor(centers, &color, 1, pal, RecolorContext{ FractalType::Mandelbrot, 1, &samples });
     ASSERT_EQ(0xFF636363u, color);
     samples[0].pixelIndex = 1; // A stale/out-of-range sparse entry cannot overwrite another pixel.
-    theme.Recolor(centers, &color, 1, 1.0f, 0.0f, false, 0xFF000000, FractalType::Mandelbrot, 1, &samples);
+    pal.theme.Recolor(centers, &color, 1, pal, RecolorContext{ FractalType::Mandelbrot, 1, &samples });
     ASSERT_EQ(0xFF000000u, color);
 }
 
@@ -117,17 +117,28 @@ TEST_CASE(SubpixelSampling, NewtonBasinsAndLivePaletteSettingsAreColoredIndepend
 {
     ColorTheme theme(PresetTheme::Inferno);
     std::vector<float> centers{ -1.0f };
-    std::vector<SubpixelSamples> samples{ {0, 1.0f, {-1.0f,0.0f,1000000.0f,2000000.0f}} };
+    std::vector<SubpixelSamples> samples{ {0, 1.0f, {
+        -1.0f,
+        EncodeNewtonIteration(0, 0.0f),
+        EncodeNewtonIteration(1, 0.0f),
+        EncodeNewtonIteration(2, 0.0f)
+    }} };
     auto decode = [](double s) { s /= 255.0; return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4); };
     for (float phase : { 0.0f, 0.25f })
         for (bool invert : { false, true })
         {
+            PaletteSettings pal{};
+            pal.theme = theme;
+            pal.frequency = 2.0f;
+            pal.phaseOffset = phase;
+            pal.invert = invert;
+            pal.interiorColor = 0xFF102030;
             uint32_t actual;
-            theme.Recolor(centers, &actual, 1, 2.0f, phase, invert, 0xFF102030, FractalType::Newton, 1, &samples);
+            theme.Recolor(centers, &actual, 1, pal, RecolorContext{ FractalType::Newton, 1, &samples });
             uint32_t individual[4];
             for (int s = 0; s < 4; ++s)
                 theme.Recolor(std::vector<float>{samples[0].iterations[s]}, &individual[s], 1,
-                    2.0f, phase, invert, 0xFF102030, FractalType::Newton, 1);
+                    pal, RecolorContext{ FractalType::Newton, 1 });
             for (int c = 0; c < 3; ++c)
             {
                 double linear = 0.0;
@@ -147,9 +158,9 @@ TEST_CASE(SubpixelSampling, FourSamplesReduceCameraAlignedSubpixelColorVariation
         view.width = 256; view.height = 192; view.zoom = zoom; view.maxIterations = 2000; view.renderStride = 2;
         view.SetCenter(-0.7436438870371587, 0.1318259042053119);
         auto next = view;
-        next.SetCenter(view.centerX + 0.25 * 3.0 / zoom / view.width, view.centerY);
+        next.SetCenter(view.CenterX() + 0.25 * 3.0 / zoom / view.width, view.CenterY());
         MandelbrotEngine engine;
-        ColorTheme theme;
+        PaletteSettings pal{};
         std::vector<uint32_t> oldBase, oldRefined;
         for (int f = 0; f < 2; ++f)
         {
@@ -158,8 +169,8 @@ TEST_CASE(SubpixelSampling, FourSamplesReduceCameraAlignedSubpixelColorVariation
             std::vector<SubpixelSamples> samples;
             engine.Compute(config, centers, nullptr, &samples);
             std::vector<uint32_t> base(centers.size()), refined(centers.size());
-            theme.Recolor(centers, base.data(), base.size(), 1.0f, 0.0f, false, 0xFF000000, config.fractalType, config.width);
-            theme.Recolor(centers, refined.data(), refined.size(), 1.0f, 0.0f, false, 0xFF000000, config.fractalType, config.width, &samples);
+            pal.theme.Recolor(centers, base.data(), base.size(), pal, RecolorContext{ config.fractalType, config.width });
+            pal.theme.Recolor(centers, refined.data(), refined.size(), pal, RecolorContext{ config.fractalType, config.width, &samples });
             if (f == 0) { oldBase = std::move(base); oldRefined = std::move(refined); continue; }
             const auto alignedBase = SnapshotViewport(reinterpret_cast<const uint8_t*>(oldBase.data()), view, next);
             const auto alignedRefined = SnapshotViewport(reinterpret_cast<const uint8_t*>(oldRefined.data()), view, next);

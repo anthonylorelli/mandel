@@ -67,6 +67,7 @@
   <PropertyGroup>
     <OutDir>$(ProjectDir)$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
+    <GeneratedShaderDir>$([System.IO.Path]::Combine('$(ProjectDir)', '$(IntDir)', 'Shaders'))</GeneratedShaderDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(UseCompilerCache)' == 'true'">
     <TrackFileAccess>false</TrackFileAccess>
@@ -80,9 +81,22 @@
       <WarningLevel>Level4</WarningLevel>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <OpenMPSupport>true</OpenMPSupport>
-      <AdditionalIncludeDirectories>$(ProjectDir)..\MandelbrotViewer;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(GeneratedShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <FxCompile>
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+      <HeaderFileOutput>$(GeneratedShaderDir)\%(Filename).h</HeaderFileOutput>
+      <VariableName>g_%(Filename)</VariableName>
+      <ObjectFileOutput></ObjectFileOutput>
+      <DisableOptimizations>false</DisableOptimizations>
+      <EnableDebuggingInformation>false</EnableDebuggingInformation>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <AdditionalIncludeDirectories>$(ProjectDir)Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/O3 %(AdditionalOptions)</AdditionalOptions>
+    </FxCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
@@ -104,78 +118,121 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\MandelbrotViewer\HighPrecision.h" />
-    <ClInclude Include="..\MandelbrotViewer\FractalCatalog.h" />
-    <ClInclude Include="..\MandelbrotViewer\FractalConfig.h" />
-    <ClInclude Include="..\MandelbrotViewer\FractalFormulas.h" />
-    <ClInclude Include="..\MandelbrotViewer\ViewportNavigation.h" />
-    <ClInclude Include="..\MandelbrotViewer\RenderPass.h" />
-    <ClInclude Include="..\MandelbrotViewer\AutoExplore.h" />
-    <ClInclude Include="..\MandelbrotViewer\JuliaSolver.h" />
-    <ClInclude Include="..\MandelbrotViewer\DeepReferenceCache.h" />
-    <ClInclude Include="..\MandelbrotViewer\DeepZoomSolver.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuSolverTypes.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuMandelbrotBla.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalShaders.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalSolver.h" />
-    <ClInclude Include="..\MandelbrotViewer\GpuFractalSolverImpl.h" />
-    <ClInclude Include="..\MandelbrotViewer\MandelbrotSimd.h" />
-    <ClInclude Include="..\MandelbrotViewer\MandelbrotEngine.h" />
-    <ClInclude Include="..\MandelbrotViewer\MandelbrotBla.h" />
-    <ClInclude Include="..\MandelbrotViewer\ColorTheme.h" />
-    <ClInclude Include="..\MandelbrotViewer\ViewState.h" />
-    <ClInclude Include="..\MandelbrotViewer\FrameTiming.h" />
-    <ClInclude Include="..\MandelbrotViewer\BackgroundRenderer.h" />
-    <ClInclude Include="..\MandelbrotViewer\FramePresentation.h" />
-    <ClInclude Include="..\MandelbrotViewer\PixelSampling.h" />
-    <ClInclude Include="..\MandelbrotViewer\JuliaView.h" />
-    <ClInclude Include="..\MandelbrotViewer\JuliaTour.h" />
-    <ClInclude Include="..\MandelbrotViewer\MoviePlan.h" />
-    <ClInclude Include="..\MandelbrotViewer\VideoBitstream.h" />
-    <ClInclude Include="..\MandelbrotViewer\Mp4Muxer.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieWriter.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieFrameRenderer.h" />
-    <ClInclude Include="..\MandelbrotViewer\ImageExport.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieExport.h" />
-    <ClInclude Include="..\MandelbrotViewer\ConsoleAscii.h" />
-    <ClInclude Include="..\MandelbrotViewer\ViewStateJson.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieCli.h" />
-    <ClInclude Include="..\MandelbrotViewer\MovieZoomPyramid.h" />
+    <ClInclude Include="HighPrecision.h" />
+    <ClInclude Include="FractalCatalog.h" />
+    <ClInclude Include="FractalConfig.h" />
+    <ClInclude Include="FractalFormulas.h" />
+    <ClInclude Include="ViewportNavigation.h" />
+    <ClInclude Include="ViewportTransform.h" />
+    <ClInclude Include="RenderPass.h" />
+    <ClInclude Include="AutoExplore.h" />
+    <ClInclude Include="JuliaSolver.h" />
+    <ClInclude Include="DeepReferenceCache.h" />
+    <ClInclude Include="DeepZoomSolver.h" />
+    <ClInclude Include="GpuSolverTypes.h" />
+    <ClInclude Include="GpuMandelbrotBla.h" />
+    <ClInclude Include="GpuFractalSolver.h" />
+    <ClInclude Include="GpuFractalSolverImpl.h" />
+    <ClInclude Include="MandelbrotSimd.h" />
+    <ClInclude Include="MandelbrotEngine.h" />
+    <ClInclude Include="MandelbrotBla.h" />
+    <ClInclude Include="ColorTheme.h" />
+    <ClInclude Include="PaletteSettings.h" />
+    <ClInclude Include="ViewState.h" />
+    <ClInclude Include="BackgroundRenderer.h" />
+    <ClInclude Include="FramePresentation.h" />
+    <ClInclude Include="PixelSampling.h" />
+    <ClInclude Include="JuliaView.h" />
+    <ClInclude Include="JuliaTour.h" />
+    <ClInclude Include="MoviePlan.h" />
+    <ClInclude Include="VideoBitstream.h" />
+    <ClInclude Include="Mp4Muxer.h" />
+    <ClInclude Include="MovieWriter.h" />
+    <ClInclude Include="MfEncoderSession.h" />
+    <ClInclude Include="BandRenderer.h" />
+    <ClInclude Include="MovieFrameRenderer.h" />
+    <ClInclude Include="ExportPathUtils.h" />
+    <ClInclude Include="ImageExport.h" />
+    <ClInclude Include="MovieExport.h" />
+    <ClInclude Include="ConsoleAscii.h" />
+    <ClInclude Include="ConsoleTerminal.h" />
+    <ClInclude Include="AsciiRasterizer.h" />
+    <ClInclude Include="ViewStateJson.h" />
+    <ClInclude Include="MovieCli.h" />
+    <ClInclude Include="MovieZoomPyramid.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\MandelbrotViewer\VideoBitstream.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\Mp4Muxer.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MoviePlan.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieWriter.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieFrameRenderer.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ImageExport.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieExport.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ConsoleAscii.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ViewStateJson.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieCliParser.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieCli.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieZoomPyramid.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MovieZoomResampler.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\BackgroundRenderer.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\FractalCatalog.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ViewportNavigation.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\AutoExplore.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\JuliaSolver.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\DeepReferenceCache.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\DeepZoomSolver.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuMandelbrotBla.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuShallowShader.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuPerturbLdsShaders.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuDeepExpShader.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuMovieShaders.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuComputeContext.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuSolverPrep.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuFractalSolver.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\GpuMoviePipeline.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\MandelbrotEngine.cpp" />
-    <ClCompile Include="..\MandelbrotViewer\ColorTheme.cpp" />
+    <ClCompile Include="VideoBitstream.cpp" />
+    <ClCompile Include="Mp4Muxer.cpp" />
+    <ClCompile Include="MoviePlan.cpp" />
+    <ClCompile Include="MfEncoderSession.cpp" />
+    <ClCompile Include="MovieWriter.cpp" />
+    <ClCompile Include="MovieFrameRenderer.cpp" />
+    <ClCompile Include="ImageExport.cpp" />
+    <ClCompile Include="MovieExport.cpp" />
+    <ClCompile Include="ConsoleAscii.cpp" />
+    <ClCompile Include="ConsoleTerminal.cpp" />
+    <ClCompile Include="AsciiRasterizer.cpp" />
+    <ClCompile Include="ConsoleAsciiSession.cpp" />
+    <ClCompile Include="ViewStateJson.cpp" />
+    <ClCompile Include="MovieCliParser.cpp" />
+    <ClCompile Include="MovieCli.cpp" />
+    <ClCompile Include="MovieZoomPyramid.cpp" />
+    <ClCompile Include="MovieZoomResampler.cpp" />
+    <ClCompile Include="BackgroundRenderer.cpp" />
+    <ClCompile Include="FractalCatalog.cpp" />
+    <ClCompile Include="ViewportNavigation.cpp" />
+    <ClCompile Include="AutoExplore.cpp" />
+    <ClCompile Include="JuliaSolver.cpp" />
+    <ClCompile Include="DeepReferenceCache.cpp" />
+    <ClCompile Include="DeepZoomSolver.cpp" />
+    <ClCompile Include="GpuMandelbrotBla.cpp" />
+    <ClCompile Include="GpuComputeContext.cpp" />
+    <ClCompile Include="GpuSolverPrep.cpp" />
+    <ClCompile Include="GpuFractalSolver.cpp" />
+    <ClCompile Include="GpuMoviePipeline.cpp" />
+    <ClCompile Include="MandelbrotEngine.cpp" />
+    <ClCompile Include="ColorTheme.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\PhaseCurve.hlsli" />
+    <None Include="Shaders\OrbitColor.hlsli" />
+    <None Include="Shaders\Srgb.hlsli" />
+    <None Include="Shaders\WorkgroupCompact.hlsli" />
+    <None Include="Shaders\PerturbCommon.hlsli" />
+    <None Include="Shaders\MoviePostCommon.hlsli" />
+    <None Include="Shaders\ShallowCommon.hlsli" />
+    <None Include="Shaders\PerturbLdsCommon.hlsli" />
+    <None Include="Shaders\PerturbLdsBlaCommon.hlsli" />
+    <None Include="Shaders\PerturbDeepExpCommon.hlsli" />
+  </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="Shaders\ShallowPrimary.hlsl" />
+    <FxCompile Include="Shaders\ShallowSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsPrimary.hlsl" />
+    <FxCompile Include="Shaders\LdsSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaPrimary.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaStage0.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaResume.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubStage0.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubResume.hlsl" />
+    <FxCompile Include="Shaders\DeepExpPrimary.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubpixels.hlsl" />
+    <FxCompile Include="Shaders\DeepExpStage0.hlsl" />
+    <FxCompile Include="Shaders\DeepExpResume.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubStage0.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubResume.hlsl" />
+    <FxCompile Include="Shaders\PostDetectBoundaries.hlsl" />
+    <FxCompile Include="Shaders\PostBuildIndirect.hlsl" />
+    <FxCompile Include="Shaders\PostBuildActiveIndirect.hlsl" />
+    <FxCompile Include="Shaders\PostResolveAndBlend.hlsl" />
+    <FxCompile Include="Shaders\PostShutterMotionBlur.hlsl" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <Target Name="EnsureShaderHeaderDir" BeforeTargets="FxCompile">
+    <MakeDir Directories="$(GeneratedShaderDir)" />
+  </Target>
 </Project>

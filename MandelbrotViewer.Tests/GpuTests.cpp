@@ -3,11 +3,13 @@
 #include "ColorTheme.h"
 #include "FramePresentation.h"
 #include "GpuFractalSolver.h"
+#include "GpuSolverTypes.h"
 #include "MandelbrotEngine.h"
 #include "MovieExport.h"
 #include "MoviePlan.h"
 #include "MovieZoomPyramid.h"
 #include <cstdlib>
+#include <limits>
 #include <thread>
 
 using namespace Mandelbrot;
@@ -77,10 +79,10 @@ namespace
         ASSERT_EQ(total, gpuIters.size());
         AssertValidSubpixels(gpuSubs, total);
 
-        ColorTheme theme;
+        PaletteSettings pal{};
         std::vector<uint32_t> cpuPixels(total), gpuPixels(total);
-        theme.Recolor(cpuIters, cpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, cfg.fractalType, cfg.width, &cpuSubs, false);
-        theme.Recolor(gpuIters, gpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, cfg.fractalType, cfg.width, &gpuSubs, false);
+        pal.theme.Recolor(cpuIters, cpuPixels.data(), total, pal, RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, false });
+        pal.theme.Recolor(gpuIters, gpuPixels.data(), total, pal, RecolorContext{ cfg.fractalType, cfg.width, &gpuSubs, false });
 
         const double err = FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height);
         ASSERT_LT(err, maxFilteredError);
@@ -355,11 +357,11 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         plan.seconds = 1;
         plan.motionSmoothing = smoothMotion;
         plan.useGpu = true;
-        plan.theme = ColorTheme(PresetTheme::Inferno);
-        plan.frequency = 2.3f;
-        plan.phase = 0.37f;
-        plan.invert = true;
-        plan.interior = 0xFF123456;
+        plan.palette.theme = ColorTheme(PresetTheme::Inferno);
+        plan.palette.frequency = 2.3f;
+        plan.palette.phaseOffset = 0.37f;
+        plan.palette.invert = true;
+        plan.palette.interiorColor = 0xFF123456;
         plan.start.SetCenter(
             BigFloat("-0.743643887037158704752191506114774"),
             BigFloat("0.131825904205311970493132056385139"));
@@ -380,9 +382,9 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         newtonPlan.seconds = 1;
         newtonPlan.motionSmoothing = true;
         newtonPlan.useGpu = true;
-        newtonPlan.theme = ColorTheme(PresetTheme::Psychedelic);
-        newtonPlan.frequency = 1.7f;
-        newtonPlan.phase = 0.21f;
+        newtonPlan.palette.theme = ColorTheme(PresetTheme::Psychedelic);
+        newtonPlan.palette.frequency = 1.7f;
+        newtonPlan.palette.phaseOffset = 0.21f;
         newtonPlan.start.fractalType = FractalType::Newton;
         newtonPlan.start.SetCenter(0.0, 0.0);
         newtonPlan.targetX = BigFloat(0.0);
@@ -404,7 +406,7 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         shipPlan.seconds = 1;
         shipPlan.motionSmoothing = true;
         shipPlan.useGpu = true;
-        shipPlan.theme = ColorTheme(PresetTheme::Viridis);
+        shipPlan.palette.theme = ColorTheme(PresetTheme::Viridis);
         shipPlan.start.fractalType = FractalType::BurningShip;
         shipPlan.start.SetCenter(loc.centerX, loc.centerY);
         shipPlan.targetX = shipPlan.start.hpCenterX;
@@ -424,7 +426,7 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         deepPlan.seconds = 1;
         deepPlan.motionSmoothing = true;
         deepPlan.useGpu = true;
-        deepPlan.theme = ColorTheme(PresetTheme::Cyberpunk);
+        deepPlan.palette.theme = ColorTheme(PresetTheme::Cyberpunk);
         deepPlan.start.SetCenter(
             BigFloat("-1.74975914513036651613063305841522638950626266680180909383610018508190914266589615"),
             BigFloat("0.00000000368513794929231850000185950626266680180909383610018508190914266589615"));
@@ -453,7 +455,7 @@ TEST_CASE(Gpu, FusedMoviePostProcessCoversThemesNewtonDeepExpAndNoSmoothing)
         stripPlan.seconds = 1;
         stripPlan.motionSmoothing = true;
         stripPlan.useGpu = true;
-        stripPlan.theme = ColorTheme(PresetTheme::Inferno);
+        stripPlan.palette.theme = ColorTheme(PresetTheme::Inferno);
         stripPlan.start.SetCenter(-0.75, 0.1);
         stripPlan.targetX = BigFloat(-0.75);
         stripPlan.targetY = BigFloat(0.1);
@@ -583,10 +585,10 @@ TEST_CASE(Gpu, InteractiveStrideAndMultiPassTryComputeMatchCpu)
         ASSERT_EQ(total, gpuIters.size());
         AssertValidSubpixels(gpuSubs, total);
 
-        ColorTheme theme;
+        PaletteSettings pal{};
         std::vector<uint32_t> cpuPixels(total), gpuPixels(total);
-        theme.Recolor(cpuIters, cpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, animCfg.fractalType, animCfg.width, &cpuSubs, false);
-        theme.Recolor(gpuIters, gpuPixels.data(), total, 1.0f, 0.0f, false, 0xFF000000, animCfg.fractalType, animCfg.width, &gpuSubs, false);
+        pal.theme.Recolor(cpuIters, cpuPixels.data(), total, pal, RecolorContext{ animCfg.fractalType, animCfg.width, &cpuSubs, false });
+        pal.theme.Recolor(gpuIters, gpuPixels.data(), total, pal, RecolorContext{ animCfg.fractalType, animCfg.width, &gpuSubs, false });
         ASSERT_LT(FilteredPixelError(cpuPixels, gpuPixels, animCfg.width, animCfg.height), maxErr);
     };
 
@@ -1036,13 +1038,13 @@ TEST_CASE(Gpu, SinglePassSkipRectMatchesFullKeyframeAndMultiBand)
         BigFloat(0.0),
         1.5e17,
         4500);
-    // 4. kGpuDeepExpThreshold-straddling zoom (5e29): 4-strip Left/Right strips would inflate above 1e30,
+    // 4. kGpuDeepExpThreshold-straddling zoom (5e21): 4-strip Left/Right strips would inflate above 1e22,
     //    whereas single-pass skipRect stays at full keyframe zoom in PerturbLdsBla.
     verifyScene(
         FractalType::Mandelbrot,
         BigFloat("-0.743643887037158704752191506114774"),
         BigFloat("0.131825904205311970493132056385139"),
-        5e29,
+        5e21,
         4500);
     // 5. PerturbDeepExp multi-pass (zoom = 1.5e46, maxIter > 2048)
     verifyScene(
@@ -1113,7 +1115,7 @@ TEST_CASE(Gpu, SinglePassSkipRectMatchesFullKeyframeAndMultiBand)
             ASSERT_TRUE(gpu.BeginGpuMovieFrame(p.width, p.height, false));
             ASSERT_TRUE(gpu.RenderGpuMovieBand(
                 p.start, 0, p.height, 0,
-                p.theme, p.frequency, p.phase, p.invert, p.interior,
+                p.palette.theme, p.palette.frequency, p.palette.phaseOffset, p.palette.invert, p.palette.interiorColor,
                 out.data(), &cancel, false, skip));
             ASSERT_TRUE(gpu.FinishGpuMovieFrame(p.width, p.height, out.data(), nullptr));
             return out;
@@ -1161,7 +1163,7 @@ TEST_CASE(Gpu, KeyframeSubpixelBudgetPreservesResampledQuality)
         p.height = 96;
         p.fps = 30;
         p.seconds = 4;
-        p.frequency = frequency;
+        p.palette.frequency = frequency;
         p.motionSmoothing = false;
         p.useGpu = true;
         p.start.width = p.width;
@@ -1357,10 +1359,10 @@ TEST_CASE(Gpu, BenchmarkKeyframeOptimizationsDeepZoom)
         18000);
 
     runBench(
-        "Boundary_5e29_DeepExpStraddle",
+        "Boundary_5e21_DeepExpStraddle",
         BigFloat("-0.743643887037158704752191506114774"),
         BigFloat("0.131825904205311970493132056385139"),
-        5e29,
+        5e21,
         12000);
 
     runBench(
@@ -1511,7 +1513,7 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         cpuPlan.useGpu = false;
 
         MoviePlan unlitPlan = gpuPlan;
-        unlitPlan.lighting.enabled = false;
+        unlitPlan.palette.lighting.enabled = false;
 
         const auto gpuWhole = RenderMovieFrame(gpuPlan, frame, cancel, {}, gpuPlan.height, &gpu);
         const auto gpuBanded = RenderMovieFrame(gpuPlan, frame, cancel, {}, 7, &gpu);
@@ -1544,7 +1546,7 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.seconds = 1;
         p.motionSmoothing = true;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::Inferno);
+        p.palette.theme = ColorTheme(PresetTheme::Inferno);
         p.start.SetCenter(
             BigFloat("-0.743643887037158704752191506114774"),
             BigFloat("0.131825904205311970493132056385139"));
@@ -1553,10 +1555,10 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.start.zoom = 50.0;
         p.endZoom = 5e5;
         p.start.maxIterations = 600;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 135.0f;
-        p.lighting.elevationDeg = 40.0f;
-        p.lighting.strength = 1.4f;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 135.0f;
+        p.palette.lighting.elevationDeg = 40.0f;
+        p.palette.lighting.strength = 1.4f;
         verifyLitMovie(p, 12.0);
     }
 
@@ -1569,7 +1571,7 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.seconds = 1;
         p.motionSmoothing = false;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::TwilightOcean);
+        p.palette.theme = ColorTheme(PresetTheme::TwilightOcean);
         p.start.fractalType = FractalType::Newton;
         p.start.SetCenter(0.0, 0.0);
         p.targetX = BigFloat(0.0);
@@ -1577,10 +1579,10 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.start.zoom = 1.0;
         p.endZoom = 6.0;
         p.start.maxIterations = 256;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 225.0f;
-        p.lighting.elevationDeg = 35.0f;
-        p.lighting.strength = 1.2f;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 225.0f;
+        p.palette.lighting.elevationDeg = 35.0f;
+        p.palette.lighting.strength = 1.2f;
         verifyLitMovie(p, 8.0);
     }
 
@@ -1601,10 +1603,10 @@ TEST_CASE(Gpu, DirectionalLightingMatchesCpuAcrossBandsNewtonAndSkipRect)
         p.targetX = p.start.hpCenterX;
         p.targetY = p.start.hpCenterY;
         p.endZoom = 32.0;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 135.0f;
-        p.lighting.elevationDeg = 45.0f;
-        p.lighting.strength = 1.3f;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 135.0f;
+        p.palette.lighting.elevationDeg = 45.0f;
+        p.palette.lighting.strength = 1.3f;
 
         const auto pyramid = PlanZoomKeyframes(p);
         ASSERT_TRUE(pyramid.enabled);
@@ -1656,18 +1658,18 @@ TEST_CASE(Gpu, PaletteFlowMatchesCpuAndStaticPhase)
     p.seconds = 2;
     p.motionSmoothing = false;
     p.useGpu = true;
-    p.theme = ColorTheme(PresetTheme::Psychedelic);
+    p.palette.theme = ColorTheme(PresetTheme::Psychedelic);
     p.start.SetCenter(-0.75, 0.12);
     p.targetX = p.start.hpCenterX;
     p.targetY = p.start.hpCenterY;
     p.start.zoom = 2.5;
     p.endZoom = 2.5;
     p.start.maxIterations = 256;
-    p.phase = 0.15f;
+    p.palette.phaseOffset = 0.15f;
     p.cycleSpeed = 0.5f;
 
     MoviePlan staticAt12 = p;
-    staticAt12.phase = p.PhaseAt(12.0);
+    staticAt12.palette.phaseOffset = p.PhaseAt(12.0);
     staticAt12.cycleSpeed = 0.0f;
 
     MoviePlan cpuPlan = p;
@@ -1698,7 +1700,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         MoviePlan cpuPlan = plan;
         cpuPlan.useGpu = false;
         MoviePlan stdPlan = gpuPlan;
-        stdPlan.histogramEqualize = false;
+        stdPlan.palette.histogramEqualize = false;
 
         // Histogram equalization disables the pre-colored keyframe zoom pyramid.
         ASSERT_FALSE(PlanZoomKeyframes(gpuPlan).enabled);
@@ -1734,7 +1736,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.seconds = 4;
         p.motionSmoothing = false;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::Inferno);
+        p.palette.theme = ColorTheme(PresetTheme::Inferno);
         p.start.SetCenter(
             BigFloat("-0.743643887037158704752191506114774"),
             BigFloat("0.131825904205311970493132056385139"));
@@ -1743,11 +1745,11 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.start.zoom = 50.0;
         p.endZoom = 5e5;
         p.start.maxIterations = 600;
-        p.histogramEqualize = true;
-        p.lighting.enabled = true;
-        p.lighting.azimuthDeg = 135.0f;
-        p.lighting.elevationDeg = 40.0f;
-        p.lighting.strength = 1.2f;
+        p.palette.histogramEqualize = true;
+        p.palette.lighting.enabled = true;
+        p.palette.lighting.azimuthDeg = 135.0f;
+        p.palette.lighting.elevationDeg = 40.0f;
+        p.palette.lighting.strength = 1.2f;
         verifyHistMovie(p, 10.0);
     }
 
@@ -1760,7 +1762,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.seconds = 4;
         p.motionSmoothing = false;
         p.useGpu = true;
-        p.theme = ColorTheme(PresetTheme::TwilightOcean);
+        p.palette.theme = ColorTheme(PresetTheme::TwilightOcean);
         p.start.fractalType = FractalType::Newton;
         p.start.SetCenter(0.0, 0.0);
         p.targetX = BigFloat(0.0);
@@ -1768,7 +1770,7 @@ TEST_CASE(Gpu, HistogramEqualizationMatchesCpuAndHasNoBandSeams)
         p.start.zoom = 1.0;
         p.endZoom = 16.0;
         p.start.maxIterations = 256;
-        p.histogramEqualize = true;
+        p.palette.histogramEqualize = true;
         verifyHistMovie(p, 8.0);
     }
 }
@@ -1801,7 +1803,7 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
             gpuPlan.seconds = 1;
             gpuPlan.motionSmoothing = false;
             gpuPlan.useGpu = true;
-            gpuPlan.theme = ColorTheme(PresetTheme::Inferno);
+            gpuPlan.palette.theme = ColorTheme(PresetTheme::Inferno);
             gpuPlan.start = cfg;
             gpuPlan.targetX = cfg.hpCenterX;
             gpuPlan.targetY = cfg.hpCenterY;
@@ -1817,7 +1819,7 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
         }
     };
 
-    // 1. Shallow Mandelbrot (GpuShallowShader)
+    // 1. Shallow Mandelbrot (ShallowCommon.hlsli)
     {
         FractalConfig cfg;
         cfg.width = 96;
@@ -1828,7 +1830,7 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
         verifyParity(cfg);
     }
 
-    // 2. Shallow Julia (GpuShallowShader)
+    // 2. Shallow Julia (ShallowCommon.hlsli)
     {
         FractalConfig cfg;
         cfg.width = 96;
@@ -1906,11 +1908,18 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
 
         const size_t total = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
         std::vector<uint32_t> cpuPixels(total);
+        PaletteSettings cpuPal{};
+        cpuPal.theme = theme;
+        cpuPal.frequency = 1.1f;
+        cpuPal.phaseOffset = 0.2f;
+        cpuPal.invert = false;
+        cpuPal.interiorColor = 0xFF000000;
+        cpuPal.lighting = lighting ? withLight : noLight;
+        cpuPal.histogramEqualize = histogram;
         theme.Recolor(
             cpuIters, cpuPixels.data(), total,
-            1.1f, 0.2f, false, 0xFF000000,
-            cfg.fractalType, cfg.width, &cpuSubs,
-            false, lighting ? &withLight : &noLight, histogram);
+            cpuPal,
+            RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, true });
 
         std::vector<uint32_t> gpuPixels;
         std::vector<float> gpuIters;
@@ -1980,6 +1989,421 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
         ASSERT_EQ(priorityBefore, GetThreadPriority(GetCurrentThread()));
     }
 }
+
+TEST_CASE(Gpu, AbortedMovieFrameDoesNotBlockInteractiveGpuRendering)
+{
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    if (!gpu.IsGpuAvailable()) return;
+
+    FractalConfig cfg;
+    cfg.width = 64;
+    cfg.height = 48;
+    cfg.SetCenter(-0.75, 0.0);
+    cfg.zoom = 1.5;
+    cfg.maxIterations = 128;
+
+    ColorTheme theme(PresetTheme::ElectricBlue);
+    std::vector<uint32_t> pixels;
+    std::vector<float> iters;
+    double elapsedMs = 0.0;
+
+    // 1. ScopedGpuMovieFrame exiting without Finish() (simulating mid-frame cancel/failure)
+    //    must clear movieFullFrameAccum so interactive GPU rendering succeeds immediately.
+    {
+        ScopedGpuMovieFrame guard(gpu, cfg.width, cfg.height, false, true);
+        ASSERT_TRUE(static_cast<bool>(guard));
+    }
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
+        pixels, &iters, nullptr, elapsedMs));
+    ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
+
+    // 2. FinishGpuMovieFrame called with null destination while full-frame accumulation is active
+    //    must return false AND still clear accumulation state.
+    ASSERT_TRUE(gpu.BeginGpuMovieFrame(cfg.width, cfg.height, false, true));
+    ASSERT_FALSE(gpu.FinishGpuMovieFrame(cfg.width, cfg.height, nullptr, nullptr));
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
+        pixels, &iters, nullptr, elapsedMs));
+    ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
+
+    // 3. Switching execution mode away from Gpu while a ScopedGpuMovieFrame is active and calling
+    //    Finish() must still abort movieFullFrameAccum so re-enabling Gpu renders cleanly.
+    {
+        ScopedGpuMovieFrame guard(gpu, cfg.width, cfg.height, false, true);
+        ASSERT_TRUE(static_cast<bool>(guard));
+        gpu.SetExecutionMode(ExecutionMode::Automatic);
+        ASSERT_FALSE(guard.Finish(cfg.width, cfg.height, pixels.data(), nullptr));
+    }
+    gpu.SetExecutionMode(ExecutionMode::Gpu);
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u, nullptr, false, false,
+        pixels, &iters, nullptr, elapsedMs));
+    ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), pixels.size());
+}
+
+TEST_CASE(Gpu, NewtonBitPackedBasinPrecisionAndLightingParityAcrossAllRoots)
+{
+    MandelbrotEngine cpu(ExecutionMode::Automatic);
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    FractalConfig cfg;
+    cfg.fractalType = FractalType::Newton;
+    cfg.width = 96;
+    cfg.height = 72;
+    cfg.SetCenter(0.0, 0.0);
+    cfg.zoom = 1.5;
+    cfg.maxIterations = 100;
+    cfg.smooth = true;
+
+    std::vector<float> cpuIters, gpuIters;
+    std::vector<SubpixelSamples> cpuSubs;
+    cpu.Compute(cfg, cpuIters, nullptr, &cpuSubs);
+
+    ColorTheme theme(PresetTheme::Inferno);
+    DirectionalLightingParams light{};
+    light.enabled = true;
+    light.azimuthDeg = 135.0f;
+    light.elevationDeg = 45.0f;
+    light.strength = 1.25f;
+
+    const size_t total = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
+    std::vector<uint32_t> cpuPixels(total);
+    PaletteSettings newtonPal{};
+    newtonPal.theme = theme;
+    newtonPal.lighting = light;
+    theme.Recolor(
+        cpuIters, cpuPixels.data(), total,
+        newtonPal,
+        RecolorContext{ FractalType::Newton, cfg.width, &cpuSubs, true });
+
+    std::vector<uint32_t> gpuPixels;
+    double elapsedMs = 0.0;
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u,
+        &light, false, false,
+        gpuPixels, &gpuIters, nullptr, elapsedMs));
+    ASSERT_EQ(total, gpuIters.size());
+
+    // All 3 roots must appear and retain smooth fractional steps with symmetric precision on GPU & CPU.
+    int rootCounts[3]{ 0, 0, 0 };
+    int fractionalCounts[3]{ 0, 0, 0 };
+    for (float v : gpuIters)
+    {
+        if (v < 0.0f) continue;
+        int root = -1;
+        float steps = 0.0f;
+        DecodeNewtonIteration(v, root, steps);
+        ASSERT_GE(root, 0);
+        ASSERT_LE(root, 2);
+        ++rootCounts[root];
+        if (std::abs(steps - std::round(steps)) > 1e-3f)
+        {
+            ++fractionalCounts[root];
+        }
+    }
+    ASSERT_GT(rootCounts[0], 50);
+    ASSERT_GT(rootCounts[1], 50);
+    ASSERT_GT(rootCounts[2], 50);
+    ASSERT_GT(fractionalCounts[0], 20);
+    ASSERT_GT(fractionalCounts[1], 20);
+    ASSERT_GT(fractionalCounts[2], 20);
+
+    // 3D directional lighting on Root 0/1/2 must closely match CPU without Root 2 terracing artifacts.
+    ASSERT_LT(FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height), 5.0);
+}
+
+TEST_CASE(Gpu, InteractiveFilterPaletteAndClampedLightingSafety)
+{
+    MandelbrotEngine cpu(ExecutionMode::Automatic);
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    FractalConfig cfg;
+    cfg.fractalType = FractalType::Mandelbrot;
+    cfg.width = 96;
+    cfg.height = 72;
+    cfg.SetCenter(-0.7436438870371587, 0.1318259042053119);
+    cfg.zoom = 250.0;
+    cfg.maxIterations = 400;
+    cfg.smooth = true;
+
+    ColorTheme theme(PresetTheme::Psychedelic);
+    const size_t total = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
+
+    std::vector<float> cpuIters;
+    std::vector<SubpixelSamples> cpuSubs;
+    cpu.Compute(cfg, cpuIters, nullptr, &cpuSubs);
+
+    // High palette frequency makes band-limited deltaU filtering clearly visible;
+    // interactive GPU must match CPU filterPalette=true closely.
+    std::vector<uint32_t> cpuFiltered(total), cpuUnfiltered(total);
+    PaletteSettings highFreqPal{};
+    highFreqPal.theme = theme;
+    highFreqPal.frequency = 12.0f;
+    theme.Recolor(cpuIters, cpuFiltered.data(), total, highFreqPal,
+        RecolorContext{ FractalType::Mandelbrot, cfg.width, &cpuSubs, true });
+    theme.Recolor(cpuIters, cpuUnfiltered.data(), total, highFreqPal,
+        RecolorContext{ FractalType::Mandelbrot, cfg.width, &cpuSubs, false });
+
+    std::vector<uint32_t> gpuPixels;
+    double elapsedMs = 0.0;
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 12.0f, 0.0f, false, 0xFF000000u,
+        nullptr, false, false,
+        gpuPixels, nullptr, nullptr, elapsedMs));
+
+    const double errFiltered = FilteredPixelError(cpuFiltered, gpuPixels, cfg.width, cfg.height);
+    const double errUnfiltered = FilteredPixelError(cpuUnfiltered, gpuPixels, cfg.width, cfg.height);
+    ASSERT_LT(errFiltered, 5.5);
+    ASSERT_LT(errFiltered, errUnfiltered);
+
+    // Extreme lightStrength (> 2.5) must clamp to 2.5, and degenerate zenith elevation (90 deg) must stay opaque/finite.
+    DirectionalLightingParams extremeLight{};
+    extremeLight.enabled = true;
+    extremeLight.azimuthDeg = 135.0f;
+    extremeLight.elevationDeg = 90.0f;
+    extremeLight.strength = 50.0f;
+
+    DirectionalLightingParams clampedLight = extremeLight;
+    clampedLight.strength = 2.5f;
+
+    std::vector<uint32_t> gpuExtreme, gpuClamped;
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u,
+        &extremeLight, false, false,
+        gpuExtreme, nullptr, nullptr, elapsedMs));
+    ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+        cfg, theme, 1.0f, 0.0f, false, 0xFF000000u,
+        &clampedLight, false, false,
+        gpuClamped, nullptr, nullptr, elapsedMs));
+    ASSERT_TRUE(gpuExtreme == gpuClamped);
+    for (uint32_t px : gpuExtreme)
+    {
+        ASSERT_EQ(0xFFu, (px >> 24) & 0xFFu);
+    }
+}
+
+TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
+{
+    MandelbrotEngine cpu(ExecutionMode::Automatic);
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    // 1. Threshold check: resolution-aware NeedsGpuDeepExp activates on zoom >= 1e22 OR step < 1e-26.
+    //    Non-EscapeTime coloring mode rejects GPU whenever NeedsGpuDeepExp is true, while EscapeTime accepts it.
+    ASSERT_FALSE(detail::NeedsGpuDeepExp(9e21, 1000));
+    ASSERT_TRUE(detail::NeedsGpuDeepExp(9e21, 40000));
+    ASSERT_TRUE(detail::NeedsGpuDeepExp(1e22, 64));
+    {
+        FractalConfig cfg;
+        cfg.width = 48;
+        cfg.height = 36;
+        cfg.SetCenter(
+            BigFloat("-0.743643887037158704752191506114774"),
+            BigFloat("0.131825904205311970493132056385139"));
+        cfg.maxIterations = 500;
+
+        cfg.zoom = 1e23;
+        cfg.coloringMode = ColoringMode::OrbitTrapPoint;
+        ASSERT_FALSE(gpu.CanUseGpu(cfg));
+
+        cfg.coloringMode = ColoringMode::EscapeTime;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
+
+        // Resolution-aware step < 1e-26 routing even when zoom < 1e22 (3 / (9e21 * 40000) = 8.33e-27 < 1e-26).
+        cfg.zoom = 9e21;
+        cfg.width = 40000;
+        cfg.coloringMode = ColoringMode::OrbitTrapPoint;
+        ASSERT_FALSE(gpu.CanUseGpu(cfg));
+        cfg.coloringMode = ColoringMode::EscapeTime;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
+
+        cfg.width = 1000;
+        cfg.coloringMode = ColoringMode::OrbitTrapPoint;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
+    }
+
+    // 2. Multi-pass (> 2048 iter) PerturbLdsBla AND PerturbDeepExp with interior + boundary pixels
+    //    must preserve Brent cycle detection across resume stages and match CPU closely.
+    auto verifyMultiPass = [&](const BigFloat& cx, const BigFloat& cy, double zoom, int maxIter)
+    {
+        FractalConfig cfg;
+        cfg.width = 48;
+        cfg.height = 36;
+        cfg.SetCenter(cx, cy);
+        cfg.zoom = zoom;
+        cfg.maxIterations = maxIter;
+        cfg.smooth = true;
+
+        std::vector<float> cpuIters, gpuIters;
+        cpu.Compute(cfg, cpuIters);
+        gpu.Compute(cfg, gpuIters);
+        ASSERT_EQ(cpuIters.size(), gpuIters.size());
+
+        int interiorMatches = 0;
+        int escapedMatches = 0;
+        int totalEscaped = 0;
+        for (size_t i = 0; i < cpuIters.size(); ++i)
+        {
+            ASSERT_TRUE(std::isfinite(gpuIters[i]));
+            if (cpuIters[i] < 0.0f && gpuIters[i] < 0.0f)
+            {
+                ++interiorMatches;
+            }
+            else if (cpuIters[i] >= 0.0f && gpuIters[i] >= 0.0f)
+            {
+                ++totalEscaped;
+                if (std::abs(cpuIters[i] - gpuIters[i]) <= 2.0f)
+                {
+                    ++escapedMatches;
+                }
+            }
+        }
+        ASSERT_GT(interiorMatches + totalEscaped, 0);
+        if (totalEscaped > 0)
+        {
+            ASSERT_GT(static_cast<double>(escapedMatches) / static_cast<double>(totalEscaped), 0.90);
+        }
+    };
+
+    // Period-3 minibrot boundary in PerturbLdsBla multi-pass (zoom = 1e17, maxIter = 4500)
+    verifyMultiPass(
+        BigFloat("-1.99999999655308045362110874015473483139206276235932946992201526"),
+        BigFloat(0.0),
+        1.5e17,
+        4500);
+
+    // Above new 1e22 threshold in PerturbDeepExp multi-pass (zoom = 1e24, maxIter = 4500)
+    verifyMultiPass(
+        BigFloat("-0.743643887037158704752191506114774"),
+        BigFloat("0.131825904205311970493132056385139"),
+        1e24,
+        4500);
+
+    // 3. Extreme-zoom & escaping exterior PerturbDeepExp (zoom = 1e40 and zoom = 1e295 near MaxZoom):
+    //    escaped exterior pixels must remain finite and non-negative (never misclassified as interior).
+    for (double extremeZoom : { 1e40, 1e295 })
+    {
+        FractalConfig cfg;
+        cfg.width = 24;
+        cfg.height = 18;
+        cfg.SetCenter(BigFloat(-2.0), BigFloat(0.5));
+        cfg.zoom = extremeZoom;
+        cfg.maxIterations = 200;
+        cfg.smooth = true;
+
+        std::vector<float> gpuIters;
+        gpu.Compute(cfg, gpuIters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), gpuIters.size());
+        for (float v : gpuIters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_GE(v, 0.0f);
+        }
+    }
+}
+
+TEST_CASE(Gpu, CanSupportConfigMatrixCoversAllBranches)
+{
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    auto baseCfg = []()
+    {
+        FractalConfig c;
+        c.width = 64;
+        c.height = 48;
+        c.SetCenter(-0.5, 0.0);
+        c.zoom = 1.0;
+        c.maxIterations = 256;
+        return c;
+    };
+
+    // 1. Invalid dimensions, iteration counts, and zooms are always rejected.
+    {
+        auto c = baseCfg(); c.width = 0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.height = 0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.maxIterations = -1; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = 0.0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = -2.0; ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = std::numeric_limits<double>::quiet_NaN(); ASSERT_FALSE(gpu.CanUseGpu(c));
+        c = baseCfg(); c.zoom = std::numeric_limits<double>::infinity(); ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+
+    // 2. Shallow zoom (< GpuPerturbationThreshold): all 8 fractals supported; non-finite center rejected.
+    for (FractalType t : { FractalType::Mandelbrot, FractalType::BurningShip, FractalType::Tricorn,
+                           FractalType::Celtic, FractalType::Buffalo, FractalType::CubicMultibrot,
+                           FractalType::Phoenix, FractalType::Newton })
+    {
+        auto c = baseCfg();
+        c.fractalType = t;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+    }
+    {
+        auto c = baseCfg();
+        c.hpCenterX = BigFloat::FromMantExp(1.0, 2000); // CenterX() overflows to +inf
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+
+    // 3. Julia set rules: only shallow Mandelbrot & BurningShip with finite bounded bailout.
+    {
+        auto c = baseCfg();
+        c.juliaSet = true;
+        c.juliaX = BigFloat(-0.75);
+        c.juliaY = BigFloat(0.11);
+        c.fractalType = FractalType::Mandelbrot;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::BurningShip;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::Tricorn;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::Newton;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.fractalType = FractalType::Mandelbrot;
+        c.zoom = 20.0;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.zoom = 1.0;
+        c.juliaX = BigFloat(1e20);
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+
+    // 4. Deep perturbation rules (>= GpuPerturbationThreshold).
+    {
+        auto c = baseCfg();
+        c.zoom = 200.0;
+        for (FractalType supported : { FractalType::Mandelbrot, FractalType::Tricorn,
+                                       FractalType::BurningShip, FractalType::Buffalo })
+        {
+            c.fractalType = supported;
+            ASSERT_TRUE(gpu.CanUseGpu(c));
+        }
+        for (FractalType cpuOnly : { FractalType::Celtic, FractalType::CubicMultibrot,
+                                     FractalType::Phoenix, FractalType::Newton })
+        {
+            c.fractalType = cpuOnly;
+            ASSERT_FALSE(gpu.CanUseGpu(c));
+        }
+
+        // Tricorn rejects extreme zoom > kGpuTricornMaxZoom (1e20).
+        c.fractalType = FractalType::Tricorn;
+        c.zoom = 1e25;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+
+        // Ultra-deep Mandelbrot supports EscapeTime but rejects orbit-trap / stripe coloring modes.
+        c.fractalType = FractalType::Mandelbrot;
+        c.zoom = 1e35;
+        c.coloringMode = ColoringMode::EscapeTime;
+        ASSERT_TRUE(gpu.CanUseGpu(c));
+        c.coloringMode = ColoringMode::StripeAverage;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+        c.coloringMode = ColoringMode::OrbitTrapPoint;
+        ASSERT_FALSE(gpu.CanUseGpu(c));
+    }
+}
+
+
 
 
 
