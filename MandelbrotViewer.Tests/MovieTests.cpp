@@ -11,11 +11,13 @@
 #include <fstream>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <d3d11.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mftransform.h>
 #pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -90,6 +92,7 @@ namespace
 
     bool HasHevcEncoderMft(int width, int height, int fps)
     {
+        if (width <= 0 || height <= 0 || fps <= 0) return false;
         ScopedComMf comMf;
 
         ComPtr<ID3D11Device> d3dDevice;
@@ -104,8 +107,11 @@ namespace
             if (SUCCEEDED(d3dDevice.As(&multithread)) && multithread)
                 multithread->SetMultithreadProtected(TRUE);
             UINT resetToken = 0;
-            if (SUCCEEDED(MFCreateDXGIDeviceManager(&resetToken, &dxgiManager)))
-                dxgiManager->ResetDevice(d3dDevice.Get(), resetToken);
+            if (FAILED(MFCreateDXGIDeviceManager(&resetToken, &dxgiManager)) ||
+                FAILED(dxgiManager->ResetDevice(d3dDevice.Get(), resetToken)))
+            {
+                dxgiManager.Reset();
+            }
         }
 
         MFT_REGISTER_TYPE_INFO outInfo{ MFMediaType_Video, MFVideoFormat_HEVC };
@@ -139,26 +145,37 @@ namespace
                     if (FAILED(activates[i]->ActivateObject(IID_PPV_ARGS(&mft))) || !mft) break;
 
                     bool d3dAttached = false;
-                    ComPtr<IMFAttributes> attrs;
-                    if (SUCCEEDED(mft->GetAttributes(&attrs)) && attrs)
+                    bool streamingStarted = false;
+                    bool unlockFailed = false;
                     {
-                        UINT32 asyncFlag = 0;
-                        attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncFlag);
-                        if (asyncFlag != 0 && FAILED(attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE)))
+                        ComPtr<IMFAttributes> attrs;
+                        if (SUCCEEDED(mft->GetAttributes(&attrs)) && attrs)
                         {
-                            mft.Reset();
-                            activates[i]->ShutdownObject();
-                            continue;
+                            UINT32 asyncFlag = 0;
+                            attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncFlag);
+                            if (asyncFlag != 0 && FAILED(attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE)))
+                            {
+                                unlockFailed = true;
+                            }
+                            else
+                            {
+                                UINT32 d3dAware = 0;
+                                attrs->GetUINT32(MF_SA_D3D11_AWARE, &d3dAware);
+                                if (hw && d3dAware != 0 && dxgiManager &&
+                                    SUCCEEDED(mft->ProcessMessage(
+                                        MFT_MESSAGE_SET_D3D_MANAGER,
+                                        reinterpret_cast<ULONG_PTR>(dxgiManager.Get()))))
+                                {
+                                    d3dAttached = true;
+                                }
+                            }
                         }
-                        UINT32 d3dAware = 0;
-                        attrs->GetUINT32(MF_SA_D3D11_AWARE, &d3dAware);
-                        if (hw && d3dAware != 0 && dxgiManager &&
-                            SUCCEEDED(mft->ProcessMessage(
-                                MFT_MESSAGE_SET_D3D_MANAGER,
-                                reinterpret_cast<ULONG_PTR>(dxgiManager.Get()))))
-                        {
-                            d3dAttached = true;
-                        }
+                    }
+                    if (unlockFailed)
+                    {
+                        mft.Reset();
+                        activates[i]->ShutdownObject();
+                        break;
                     }
 
                     DWORD inId = 0, outId = 0;
@@ -184,6 +201,7 @@ namespace
                         outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_HEVC);
                         outType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
                         outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+                        outType->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, static_cast<UINT32>(std::max(1, fps * 2)));
                         MFSetAttributeSize(outType.Get(), MF_MT_FRAME_SIZE, static_cast<UINT32>(tryW), static_cast<UINT32>(tryH));
                         MFSetAttributeRatio(outType.Get(), MF_MT_FRAME_RATE, static_cast<UINT32>(fps), 1u);
                         MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1u, 1u);
@@ -205,13 +223,31 @@ namespace
                             MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, static_cast<UINT32>(tryW), static_cast<UINT32>(tryH));
                             MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, static_cast<UINT32>(fps), 1u);
                             MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1u, 1u);
-                            if (SUCCEEDED(mft->SetInputType(inId, inType.Get(), 0)))
+                            inType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+                            inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+                            inType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+                            inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+                            bool inOk = SUCCEEDED(mft->SetInputType(inId, inType.Get(), 0));
+                            if (!inOk)
                             {
-                                supported = true;
+                                inType->DeleteItem(MF_MT_VIDEO_NOMINAL_RANGE);
+                                inOk = SUCCEEDED(mft->SetInputType(inId, inType.Get(), 0));
+                            }
+                            if (inOk && SUCCEEDED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)))
+                            {
+                                streamingStarted = true;
+                                if (SUCCEEDED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)))
+                                {
+                                    supported = true;
+                                }
                             }
                         }
                     }
 
+                    if (streamingStarted)
+                    {
+                        mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+                    }
                     if (d3dAttached)
                     {
                         mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
