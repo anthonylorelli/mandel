@@ -46,7 +46,7 @@ namespace winrt::MandelbrotViewer::implementation
         void AdvanceTravel();
         void UpdateMarker();
         void OnViewportSizeChanged(double dipWidth, double dipHeight);
-        void UpdateViewportMetrics(double rasterScale);
+        bool UpdateViewportMetrics(double rasterScale);
         void RefreshSettings();
         void Render(bool continueTravel = false);
         void OnRenderCompleted();

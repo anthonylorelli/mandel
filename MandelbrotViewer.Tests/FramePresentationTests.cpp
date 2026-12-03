@@ -593,11 +593,15 @@ TEST_CASE(FramePresentation, HiDpiScalingAndDipTransformPreserveCursorLock)
     ASSERT_NEAR(1.0, SanitizeRasterizationScale(std::numeric_limits<double>::infinity()), 1e-12);
     ASSERT_NEAR(1.5, SanitizeRasterizationScale(1.5), 1e-12);
 
-    // DipToPhysicalPixels rounds to nearest physical pixel and enforces minimum floor.
+    // DipToPhysicalPixels rounds to nearest physical pixel and enforces floor/ceiling bounds safely.
     ASSERT_EQ(1200, DipToPhysicalPixels(800.0, 1.5));
     ASSERT_EQ(1201, DipToPhysicalPixels(800.4, 1.5));
     ASSERT_EQ(1600, DipToPhysicalPixels(800.0, 2.0));
     ASSERT_EQ(64, DipToPhysicalPixels(10.0, 1.5, 64));
+    ASSERT_EQ(64, DipToPhysicalPixels(-100.0, 1.5, 64));
+    ASSERT_EQ(64, DipToPhysicalPixels(std::numeric_limits<double>::quiet_NaN(), 1.5, 64));
+    ASSERT_EQ(65536, DipToPhysicalPixels(1e20, 2.0));
+    ASSERT_EQ(65536, DipToPhysicalPixels(std::numeric_limits<double>::max(), 2.0));
 
     for (double scale : { 1.0, 1.25, 1.5, 1.75, 2.0 })
     {

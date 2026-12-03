@@ -35,6 +35,7 @@ namespace winrt::MandelbrotViewer::implementation
         }
 
         void UpdateExportButtonsEnabled();
+        void SyncActiveDialogTheme();
 
         winrt::Windows::Foundation::IAsyncAction ExportViewportAsync(bool julia);
         winrt::Windows::Foundation::IAsyncAction ExportMovieAsync();
@@ -52,7 +53,7 @@ namespace winrt::MandelbrotViewer::implementation
 
         ThemedDialog CreateThemedDialog(
             wchar_t const* title,
-            winrt::Microsoft::UI::Xaml::UIElement const& content) const;
+            winrt::Microsoft::UI::Xaml::UIElement const& content);
 
         static std::optional<std::wstring> ShowSaveFileDialog(
             HWND hwnd,
@@ -68,12 +69,13 @@ namespace winrt::MandelbrotViewer::implementation
             wchar_t const* previewPrompt,
             wchar_t const* progressAutoName);
 
-        void EndBlockingExportOverlay();
+        void EndBlockingExportOverlay(bool resumeRendering = true);
 
         bool UploadPreviewPixels(int width, int height, const std::vector<uint32_t>& pixels);
         void HandleImageCancelClick();
 
         MainWindow& m_window;
+        winrt::weak_ref<winrt::Microsoft::UI::Xaml::Controls::ContentDialog> m_activeDialog{};
         std::unique_ptr<Mandelbrot::MovieExporter> m_movieExporter;
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_movieProgressTimer{ nullptr };
         bool m_movieSetup{ false };

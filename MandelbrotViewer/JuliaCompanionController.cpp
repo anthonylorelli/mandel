@@ -83,8 +83,10 @@ namespace winrt::MandelbrotViewer::implementation
         }
         else
         {
-            UpdateViewportMetrics(m_window.RasterizationScale());
-            Render();
+            if (!UpdateViewportMetrics(m_window.RasterizationScale()))
+            {
+                Render();
+            }
         }
         UpdateMarker();
     }
@@ -345,14 +347,14 @@ namespace winrt::MandelbrotViewer::implementation
         UpdateViewportMetrics(m_window.RasterizationScale());
     }
 
-    void JuliaCompanionController::UpdateViewportMetrics(double rasterScale)
+    bool JuliaCompanionController::UpdateViewportMetrics(double rasterScale)
     {
-        if (!m_visible || m_dipWidth <= 0.0 || m_dipHeight <= 0.0) return;
+        if (!m_visible || m_dipWidth <= 0.0 || m_dipHeight <= 0.0) return false;
         const int width = Mandelbrot::DipToPhysicalPixels(m_dipWidth, rasterScale, 64);
         const int height = Mandelbrot::DipToPhysicalPixels(m_dipHeight, rasterScale, 64);
         m_window.JuliaImage().Width(Mandelbrot::PhysicalToDip(width, rasterScale));
         m_window.JuliaImage().Height(Mandelbrot::PhysicalToDip(height, rasterScale));
-        if (m_sized && m_config.width == width && m_config.height == height) return;
+        if (m_sized && m_config.width == width && m_config.height == height) return false;
 
         m_config.width = width;
         m_config.height = height;
@@ -363,6 +365,7 @@ namespace winrt::MandelbrotViewer::implementation
         }
         m_sized = true;
         Render();
+        return true;
     }
 
     void JuliaCompanionController::RefreshSettings()

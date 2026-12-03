@@ -108,7 +108,7 @@ namespace winrt::MandelbrotViewer::implementation
 
         const size_t totalPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
         auto buffer = bitmap.PixelBuffer();
-        if (static_cast<size_t>(buffer.Capacity()) < totalPixels * sizeof(uint32_t)) return false;
+        if (!buffer || static_cast<size_t>(buffer.Capacity()) < totalPixels * sizeof(uint32_t)) return false;
 
         auto byteAccess = buffer.as<::Windows::Storage::Streams::IBufferByteAccess>();
         uint8_t* pRawBytes = nullptr;

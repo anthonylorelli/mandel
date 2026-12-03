@@ -85,6 +85,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     void ExportDialogController::Shutdown()
     {
+        m_activeDialog = {};
         if (m_movieProgressTimer) m_movieProgressTimer.Stop();
         if (m_movieExporter) m_movieExporter->Stop();
         if (m_imageProgressTimer) m_imageProgressTimer.Stop();
@@ -99,9 +100,22 @@ namespace winrt::MandelbrotViewer::implementation
         if (m_window.ExportImageButton()) m_window.ExportImageButton().IsEnabled(enabled);
     }
 
+    void ExportDialogController::SyncActiveDialogTheme()
+    {
+        if (m_window.IsClosed()) return;
+        if (auto dialog = m_activeDialog.get())
+        {
+            auto root = m_window.WindowRoot();
+            dialog.RequestedTheme(
+                m_window.IsHighContrast()
+                    ? ElementTheme::Default
+                    : (root ? root.ActualTheme() : ElementTheme::Default));
+        }
+    }
+
     ExportDialogController::ThemedDialog ExportDialogController::CreateThemedDialog(
         wchar_t const* title,
-        UIElement const& content) const
+        UIElement const& content)
     {
         auto root = m_window.WindowRoot();
         ContentDialog dialog;
@@ -111,21 +125,15 @@ namespace winrt::MandelbrotViewer::implementation
         dialog.Content(content);
         dialog.PrimaryButtonText(L"Choose File...");
         dialog.CloseButtonText(L"Cancel");
+        m_activeDialog = make_weak(dialog);
 
         auto themeRevoker = root.ActualThemeChanged(
             winrt::auto_revoke,
-            [weakDialog = make_weak(dialog), weakRoot = make_weak(root), weakWin = m_window.GetWeak()](auto&&, auto&&)
+            [weakWin = m_window.GetWeak()](auto&&, auto&&)
             {
-                if (auto dlg = weakDialog.get())
+                if (auto win = weakWin.get(); win && !win->IsClosed())
                 {
-                    if (auto win = weakWin.get(); win && win->IsHighContrast())
-                    {
-                        dlg.RequestedTheme(ElementTheme::Default);
-                    }
-                    else if (auto r = weakRoot.get())
-                    {
-                        dlg.RequestedTheme(r.ActualTheme());
-                    }
+                    win->Export().SyncActiveDialogTheme();
                 }
             });
 
@@ -188,7 +196,7 @@ namespace winrt::MandelbrotViewer::implementation
         m_window.MovieCancelButton().Focus(FocusState::Programmatic);
     }
 
-    void ExportDialogController::EndBlockingExportOverlay()
+    void ExportDialogController::EndBlockingExportOverlay(bool resumeRendering)
     {
         m_previewBitmap = nullptr;
         m_window.MoviePreviewImage().Source(nullptr);
@@ -196,8 +204,11 @@ namespace winrt::MandelbrotViewer::implementation
         m_window.ViewportLayout().Visibility(Visibility::Visible);
         m_window.SidebarBorder().Visibility(m_window.IsSidebarVisible() ? Visibility::Visible : Visibility::Collapsed);
         UpdateExportButtonsEnabled();
-        m_window.RenderFractal();
-        if (m_window.Julia().IsVisible()) m_window.Julia().Render();
+        if (resumeRendering)
+        {
+            m_window.RenderFractal();
+            if (m_window.Julia().IsVisible()) m_window.Julia().Render();
+        }
     }
 
     bool ExportDialogController::UploadPreviewPixels(int width, int height, const std::vector<uint32_t>& pixels)
@@ -239,6 +250,7 @@ namespace winrt::MandelbrotViewer::implementation
         UpdateExportButtonsEnabled();
         auto stateGuard = MakeScopeExit([this]()
         {
+            m_activeDialog = {};
             m_imageExporting = false;
             UpdateExportButtonsEnabled();
         });
@@ -522,12 +534,28 @@ namespace winrt::MandelbrotViewer::implementation
                         m_window.CancelMainRender();
                         m_window.Julia().CancelRender();
 
+                        bool overlayStarted = false;
+                        auto rollbackGuard = MakeScopeExit([&]
+                        {
+                            if (m_imageProgressTimer) m_imageProgressTimer.Stop();
+                            if (m_imageExporter)
+                            {
+                                m_imageExporter->Stop();
+                                m_imageExporter.reset();
+                            }
+                            if (overlayStarted && !m_window.IsClosed())
+                            {
+                                EndBlockingExportOverlay(true);
+                            }
+                        });
+
                         m_imageExportWidth = exportWidth;
                         m_imageExportHeight = exportHeight;
                         m_imageExportJulia = julia;
                         m_imageCancelRequested = false;
                         m_imageExporter = std::move(exporter);
 
+                        overlayStarted = true;
                         BeginBlockingExportOverlay(
                             julia ? L"Exporting High-Resolution Julia Image" : L"Exporting High-Resolution Image",
                             L"Progressive image preview",
@@ -549,6 +577,7 @@ namespace winrt::MandelbrotViewer::implementation
                         }
                         m_imageProgressTimer.Start();
                         UpdateImageProgress();
+                        rollbackGuard.active = false;
                     }
                 }
             }
@@ -591,6 +620,7 @@ namespace winrt::MandelbrotViewer::implementation
         UpdateExportButtonsEnabled();
         auto stateGuard = MakeScopeExit([this]()
         {
+            m_activeDialog = {};
             m_movieSetup = false;
             if (!m_window.IsClosed())
             {
@@ -868,9 +898,25 @@ namespace winrt::MandelbrotViewer::implementation
                 {
                     m_window.CancelMainRender();
                     m_window.Julia().CancelRender();
+                    bool overlayStarted = false;
+                    auto rollbackGuard = MakeScopeExit([&]
+                    {
+                        if (m_movieProgressTimer) m_movieProgressTimer.Stop();
+                        if (m_movieExporter)
+                        {
+                            m_movieExporter->Stop();
+                            m_movieExporter.reset();
+                        }
+                        if (overlayStarted && !m_window.IsClosed())
+                        {
+                            EndBlockingExportOverlay(false);
+                        }
+                    });
+
                     m_movieFps = plan.fps;
                     m_movieExporter = std::make_unique<Mandelbrot::MovieExporter>(std::move(plan), *selectedPath);
 
+                    overlayStarted = true;
                     BeginBlockingExportOverlay(
                         L"Exporting Zoom Movie",
                         L"Recent movie frame",
@@ -892,6 +938,7 @@ namespace winrt::MandelbrotViewer::implementation
                     }
                     m_movieProgressTimer.Start();
                     UpdateMovieProgress();
+                    rollbackGuard.active = false;
                 }
             }
         }

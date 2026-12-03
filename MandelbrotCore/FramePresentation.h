@@ -357,8 +357,10 @@ namespace Mandelbrot
         const int floorPixels = std::max(1, minPixels);
         if (!std::isfinite(dipSize) || dipSize <= 0.0) return floorPixels;
         const double scale = SanitizeRasterizationScale(rasterScale);
-        const long rounded = std::lround(dipSize * scale);
-        return std::max(floorPixels, static_cast<int>(std::clamp(rounded, 1L, 65536L)));
+        const double scaled = dipSize * scale;
+        if (!std::isfinite(scaled) || scaled >= 65536.0) return std::max(floorPixels, 65536);
+        const int rounded = static_cast<int>(std::lround(std::max(1.0, scaled)));
+        return std::max(floorPixels, rounded);
     }
 
     inline double DipDeltaToPhysical(double dipDelta, double rasterScale) noexcept

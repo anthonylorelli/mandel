@@ -228,6 +228,7 @@ namespace winrt::MandelbrotViewer::implementation
             JuliaTravelIcon(), JuliaTravelOverlayButton(), m_juliaController && m_juliaController->IsTraveling(),
             L"Start Random Julia Tour", L"Stop Random Julia Tour",
             L"Start random Julia tour", L"Stop random Julia tour");
+        if (m_exportController) m_exportController->SyncActiveDialogTheme();
     }
 
     double MainWindow::QueryRasterizationScale()
@@ -503,8 +504,14 @@ namespace winrt::MandelbrotViewer::implementation
         m_viewportDipWidth = e.NewSize().Width;
         m_viewportDipHeight = e.NewSize().Height;
         ApplyViewportClip(FractalSurface(), e.NewSize().Width, e.NewSize().Height);
-        m_rasterScale = QueryRasterizationScale();
+        const double newScale = QueryRasterizationScale();
+        const bool scaleChanged = std::abs(newScale - m_rasterScale) > 1e-4;
+        m_rasterScale = newScale;
         UpdateMainViewportMetrics();
+        if (scaleChanged && m_juliaController)
+        {
+            m_juliaController->UpdateViewportMetrics(m_rasterScale);
+        }
     }
 
     void MainWindow::UpdateMainViewportMetrics()
@@ -861,7 +868,17 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::OnJuliaTravelClick(IInspectable const&, RoutedEventArgs const&) { m_juliaController->OnTravelClick(); }
     void MainWindow::OnJuliaTravelSpeedChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_juliaController->OnTravelSpeedChanged(e.NewValue()); }
     void MainWindow::OnViewportLayoutSizeChanged(IInspectable const&, SizeChangedEventArgs const&) { m_juliaController->OnViewportLayoutSizeChanged(); }
-    void MainWindow::OnJuliaViewportSizeChanged(IInspectable const&, SizeChangedEventArgs const& e) { m_juliaController->OnViewportSizeChanged(e.NewSize().Width, e.NewSize().Height); }
+    void MainWindow::OnJuliaViewportSizeChanged(IInspectable const&, SizeChangedEventArgs const& e)
+    {
+        if (m_isClosed) return;
+        const double newScale = QueryRasterizationScale();
+        if (std::abs(newScale - m_rasterScale) > 1e-4)
+        {
+            m_rasterScale = newScale;
+            UpdateMainViewportMetrics();
+        }
+        m_juliaController->OnViewportSizeChanged(e.NewSize().Width, e.NewSize().Height);
+    }
     void MainWindow::OnJuliaPointerPressed(IInspectable const&, Input::PointerRoutedEventArgs const& e) { m_juliaController->OnPointerPressed(e); }
     void MainWindow::OnJuliaPointerMoved(IInspectable const&, Input::PointerRoutedEventArgs const& e) { m_juliaController->OnPointerMoved(e); }
     void MainWindow::OnJuliaPointerReleased(IInspectable const&, Input::PointerRoutedEventArgs const& e) { m_juliaController->OnPointerReleased(e); }

@@ -239,7 +239,9 @@ namespace winrt::MandelbrotViewer::implementation
             // Keep existing stops intact when the user switches directly to "Custom Palette".
             if (m_theme.CurrentPreset() != Mandelbrot::PresetTheme::Custom)
             {
-                m_theme.SetStops(m_theme.Stops());
+                const auto stops = m_theme.Stops();
+                m_theme.SetStops(stops);
+                m_cachedLiveColorRequest.reset();
             }
         }
     }

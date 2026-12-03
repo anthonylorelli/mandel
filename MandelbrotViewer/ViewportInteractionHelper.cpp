@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 using namespace winrt;
@@ -69,11 +70,32 @@ namespace winrt::MandelbrotViewer::implementation
         const Mandelbrot::MandelbrotConfig& frame,
         const Mandelbrot::MandelbrotConfig& view)
     {
-        if (!bitmap)
+        if (!bitmap || frame.width <= 0 || frame.height <= 0)
         {
             throw winrt::hresult_error(E_FAIL, L"Unable to read the viewport image.");
         }
+        const int pixelWidth = bitmap.PixelWidth();
+        const int pixelHeight = bitmap.PixelHeight();
+        if (pixelWidth <= 0 || pixelHeight <= 0 ||
+            pixelWidth != frame.width || pixelHeight != frame.height)
+        {
+            throw winrt::hresult_error(E_FAIL, L"Unable to read the viewport image.");
+        }
+
+        const size_t widthSize = static_cast<size_t>(pixelWidth);
+        const size_t heightSize = static_cast<size_t>(pixelHeight);
+        if (widthSize > (std::numeric_limits<size_t>::max() / sizeof(uint32_t)) / heightSize)
+        {
+            throw winrt::hresult_error(E_FAIL, L"Unable to read the viewport image.");
+        }
+        const size_t requiredBytes = widthSize * heightSize * sizeof(uint32_t);
+
         auto buffer = bitmap.PixelBuffer();
+        if (!buffer || static_cast<size_t>(buffer.Capacity()) < requiredBytes)
+        {
+            throw winrt::hresult_error(E_FAIL, L"Unable to read the viewport image.");
+        }
+
         auto byteAccess = buffer.as<::Windows::Storage::Streams::IBufferByteAccess>();
         uint8_t* pRaw = nullptr;
         winrt::check_hresult(byteAccess->Buffer(&pRaw));
