@@ -182,6 +182,11 @@
     <ClInclude Include="MainWindow.xaml.h">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="ViewportInteractionHelper.h" />
+    <ClInclude Include="PaletteEditorController.h" />
+    <ClInclude Include="ZoomAnimationController.h" />
+    <ClInclude Include="JuliaCompanionController.h" />
+    <ClInclude Include="ExportDialogController.h" />
     <ClInclude Include="resource.h" />
   </ItemGroup>
   <ItemGroup>
@@ -200,10 +205,11 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="MainWindow.Navigation.cpp" />
-    <ClCompile Include="MainWindow.Palette.cpp" />
-    <ClCompile Include="MainWindow.Export.cpp" />
-    <ClCompile Include="MainWindow.Julia.cpp" />
-    <ClCompile Include="MainWindow.Movie.cpp" />
+    <ClCompile Include="ViewportInteractionHelper.cpp" />
+    <ClCompile Include="PaletteEditorController.cpp" />
+    <ClCompile Include="ZoomAnimationController.cpp" />
+    <ClCompile Include="JuliaCompanionController.cpp" />
+    <ClCompile Include="ExportDialogController.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.g.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.Impl.g.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlLibMetadataProvider.g.cpp" />
