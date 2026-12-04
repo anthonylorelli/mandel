@@ -1270,7 +1270,7 @@ namespace winrt::MandelbrotViewer::implementation
 
             Mandelbrot::ViewState parsed{};
             bool loadedIterations = false;
-            bool wasPng = (ext == L".png");
+            bool wasPng = false;
             std::exception_ptr loadError;
 
             {
@@ -1278,7 +1278,7 @@ namespace winrt::MandelbrotViewer::implementation
                 co_await winrt::resume_background();
                 try
                 {
-                    const std::string jsonUtf8 = Mandelbrot::LoadViewStateJsonFromFile(fsPath);
+                    const std::string jsonUtf8 = Mandelbrot::LoadViewStateJsonFromFile(fsPath, &wasPng);
                     Mandelbrot::ApplyViewStateJson(jsonUtf8, parsed, loadedIterations);
                 }
                 catch (...)

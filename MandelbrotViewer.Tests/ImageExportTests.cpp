@@ -961,16 +961,39 @@ TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissin
         ASSERT_THROWS(LoadViewStateJsonFromFile(plainPng.path), std::invalid_argument);
     }
 
-    // 2. Legacy tEXt chunk with matching keyword is read cleanly.
+    // 2. Legacy tEXt chunk (including ISO-8859-1 bytes > 0x7F) is read and converted to UTF-8 cleanly.
     {
         std::string payload(kPngViewStateMetadataKeyword);
         payload.push_back('\0');
-        payload += sampleJson;
+        payload += R"({"note":"caf)";
+        payload.push_back(static_cast<char>(0xE9)); // Latin-1 'e' with acute
+        payload.push_back(static_cast<char>(0xB0)); // Latin-1 degree sign
+        payload += R"(","zoom":42.5})";
         const std::string pngBytes = pngSig + ihdr + makeChunk("tEXt", payload) + iend;
         std::istringstream in(pngBytes, std::ios::binary);
         const auto found = ReadPngMetadataFromStream(in);
         ASSERT_TRUE(found.has_value());
-        ASSERT_TRUE(*found == sampleJson);
+        const std::string expectedUtf8 = std::string(R"({"note":"caf)") + "\xC3\xA9\xC2\xB0" + R"(","zoom":42.5})";
+        ASSERT_TRUE(*found == expectedUtf8);
+    }
+
+    // 2b. Uncompressed UTF-8 iTXt chunk with language tag, translated keyword, and non-ASCII text.
+    {
+        const std::string utf8Json = std::string(R"({"label":"Mandelbrot )") + "\xCF\x80 \xE2\x98\x85" + R"(","zoom":7.5})";
+        std::string payload(kPngViewStateMetadataKeyword);
+        payload.push_back('\0'); // NUL after keyword
+        payload.push_back('\0'); // compression flag = 0 (uncompressed)
+        payload.push_back('\0'); // compression method = 0
+        payload += "en-US";      // language tag
+        payload.push_back('\0');
+        payload += "Config";     // translated keyword
+        payload.push_back('\0');
+        payload += utf8Json;
+        const std::string pngBytes = pngSig + ihdr + makeChunk("iTXt", payload) + iend;
+        std::istringstream in(pngBytes, std::ios::binary);
+        const auto found = ReadPngMetadataFromStream(in);
+        ASSERT_TRUE(found.has_value());
+        ASSERT_TRUE(*found == utf8Json);
     }
 
     // 3. Corrupted CRC-32 on matching iTXt chunk is ignored safely.
@@ -1002,5 +1025,26 @@ TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissin
         ASSERT_FALSE(HasPngSignature(notPng));
         std::istringstream in(notPng, std::ios::binary);
         ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
+    }
+
+    // 6. LoadViewStateJsonFromFile detects PNG vs JSON by file signature regardless of extension.
+    {
+        const std::vector<uint32_t> px(4, 0xFF445566u);
+        TempFile extensionlessPng(L"");
+        WritePngFile(extensionlessPng.path.wstring(), 2, 2, px.data(), sampleJson);
+        bool wasPng = false;
+        const std::string loadedPng = LoadViewStateJsonFromFile(extensionlessPng.path, &wasPng);
+        ASSERT_TRUE(wasPng);
+        ASSERT_TRUE(loadedPng == sampleJson);
+
+        TempFile jsonFile(L".json");
+        {
+            std::ofstream out(jsonFile.path, std::ios::binary);
+            out << sampleJson;
+        }
+        bool wasJsonPng = true;
+        const std::string loadedJson = LoadViewStateJsonFromFile(jsonFile.path, &wasJsonPng);
+        ASSERT_FALSE(wasJsonPng);
+        ASSERT_TRUE(loadedJson == sampleJson);
     }
 }

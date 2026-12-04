@@ -34,8 +34,9 @@ namespace Mandelbrot
         std::string_view keyword = kPngViewStateMetadataKeyword);
 
     // Unified view-state config loader for GUI and CLI (`--config`):
-    // - If `path` starts with the PNG signature, extracts embedded MandelbrotViewerConfig metadata.
-    // - Otherwise reads `path` as UTF-8 JSON (up to kMaxConfigJsonFileBytes).
+    // - If `path` starts with the PNG signature, extracts embedded MandelbrotViewerConfig metadata
+    //   and sets `*outWasPng = true` (when non-null).
+    // - Otherwise reads `path` as UTF-8 JSON (up to kMaxConfigJsonFileBytes) and sets `*outWasPng = false`.
     // Throws std::runtime_error on I/O failures or std::invalid_argument on missing/oversized config.
-    std::string LoadViewStateJsonFromFile(const std::filesystem::path& path);
+    std::string LoadViewStateJsonFromFile(const std::filesystem::path& path, bool* outWasPng = nullptr);
 }

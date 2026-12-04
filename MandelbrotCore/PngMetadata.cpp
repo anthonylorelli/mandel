@@ -380,8 +380,10 @@ namespace Mandelbrot
         return ReadPngMetadataFromStream(file, keyword);
     }
 
-    std::string LoadViewStateJsonFromFile(const std::filesystem::path& path)
+    std::string LoadViewStateJsonFromFile(const std::filesystem::path& path, bool* outWasPng)
     {
+        if (outWasPng) *outWasPng = false;
+
         std::ifstream file(path, std::ios::binary);
         if (!file)
         {
@@ -411,6 +413,7 @@ namespace Mandelbrot
                 throw std::invalid_argument(
                     "PNG file does not contain embedded Mandelbrot Viewer config metadata.");
             }
+            if (outWasPng) *outWasPng = true;
             return *embedded;
         }
 

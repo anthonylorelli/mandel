@@ -671,6 +671,45 @@ TEST_CASE(NavigationHistory, CoalescesWheelZoomBurstsWithinWindow)
     ASSERT_TRUE(hist.Record(zBranch, NavigationCommitKind::CoalescedZoom, 2450));
     ASSERT_EQ(static_cast<size_t>(3), hist.Size());
     ASSERT_NEAR(2.0, hist.GoBack()->zoom, 1e-12);
+
+    // Coalesced zoom burst reversing back to m_entries[m_cursor - 1] pops the redundant tip cleanly.
+    NavigationHistory rev(100, 750);
+    rev.Reset(s0);
+    ASSERT_TRUE(rev.Record(z1, NavigationCommitKind::CoalescedZoom, 1000));
+    ASSERT_EQ(static_cast<size_t>(2), rev.Size());
+    ASSERT_TRUE(rev.Record(s0, NavigationCommitKind::CoalescedZoom, 1200));
+    ASSERT_EQ(static_cast<size_t>(1), rev.Size());
+    ASSERT_FALSE(rev.CanGoBack());
+    // Subsequent zoom within 750 ms starts a fresh entry rather than overwriting s0.
+    ASSERT_TRUE(rev.Record(z2, NavigationCommitKind::CoalescedZoom, 1300));
+    ASSERT_EQ(static_cast<size_t>(2), rev.Size());
+    ASSERT_NEAR(1.0, rev.GoBack()->zoom, 1e-12);
+
+    // Switching fractalType, toggling juliaVisible, or an intervening Discrete commit breaks coalescing.
+    NavigationHistory brk(100, 750);
+    brk.Reset(s0);
+    ASSERT_TRUE(brk.Record(z1, NavigationCommitKind::CoalescedZoom, 1000));
+    NavigationSnapshot diffFractal = z1;
+    diffFractal.fractalType = FractalType::BurningShip;
+    diffFractal.zoom = 2.0;
+    ASSERT_TRUE(brk.Record(diffFractal, NavigationCommitKind::CoalescedZoom, 1100));
+    ASSERT_EQ(static_cast<size_t>(3), brk.Size());
+
+    NavigationSnapshot diffJulia = diffFractal;
+    diffJulia.juliaVisible = true;
+    diffJulia.zoom = 2.5;
+    ASSERT_TRUE(brk.Record(diffJulia, NavigationCommitKind::CoalescedZoom, 1200));
+    ASSERT_EQ(static_cast<size_t>(4), brk.Size());
+
+    NavigationSnapshot discreteStep = diffJulia;
+    discreteStep.zoom = 3.0;
+    ASSERT_TRUE(brk.Record(discreteStep, NavigationCommitKind::Discrete, 1300));
+    ASSERT_EQ(static_cast<size_t>(5), brk.Size());
+
+    NavigationSnapshot afterDiscrete = discreteStep;
+    afterDiscrete.zoom = 4.0;
+    ASSERT_TRUE(brk.Record(afterDiscrete, NavigationCommitKind::CoalescedZoom, 1400));
+    ASSERT_EQ(static_cast<size_t>(6), brk.Size());
 }
 
 TEST_CASE(NavigationHistory, DeepZoomBigFloatEquivalenceAndJuliaState)

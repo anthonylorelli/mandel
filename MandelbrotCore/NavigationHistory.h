@@ -153,6 +153,13 @@ namespace Mandelbrot
 
             if (canCoalesce)
             {
+                if (snapshot.IsEquivalentTo(m_entries[m_cursor - 1]))
+                {
+                    m_entries.pop_back();
+                    --m_cursor;
+                    m_lastWasCoalescedZoom = false;
+                    return true;
+                }
                 m_entries[m_cursor] = snapshot;
                 m_lastCommitMs = timestampMs;
                 return true;
