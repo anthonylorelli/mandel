@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "MandelbrotEngine.h"
+#include "NavigationHistory.h"
 #include "ViewportTransform.h"
 #include <limits>
 
@@ -549,4 +550,172 @@ TEST_CASE(MandelbrotEngine, AutoExplore_PickInterestingTargetSupportsJuliaSet)
     }
 }
 
+TEST_CASE(NavigationHistory, PushBackForwardAndForwardTruncation)
+{
+    NavigationHistory hist;
+    ASSERT_FALSE(hist.CanGoBack());
+    ASSERT_FALSE(hist.CanGoForward());
+    ASSERT_FALSE(hist.GoBack().has_value());
+    ASSERT_FALSE(hist.GoForward().has_value());
 
+    NavigationSnapshot s0{};
+    s0.fractalType = FractalType::Mandelbrot;
+    s0.centerX = BigFloat(-0.75);
+    s0.centerY = BigFloat(0.0);
+    s0.zoom = 1.0;
+
+    hist.Reset(s0);
+    ASSERT_EQ(static_cast<size_t>(1), hist.Size());
+    ASSERT_FALSE(hist.CanGoBack());
+    ASSERT_FALSE(hist.CanGoForward());
+
+    // Equivalent duplicate is ignored.
+    ASSERT_FALSE(hist.Record(s0, NavigationCommitKind::Discrete, 100));
+    ASSERT_EQ(static_cast<size_t>(1), hist.Size());
+
+    NavigationSnapshot s1 = s0;
+    s1.zoom = 4.0;
+    ASSERT_TRUE(hist.Record(s1, NavigationCommitKind::Discrete, 200));
+
+    NavigationSnapshot s2 = s1;
+    s2.fractalType = FractalType::BurningShip;
+    s2.centerX = BigFloat(-1.75);
+    s2.centerY = BigFloat(0.03);
+    s2.zoom = 16.0;
+    ASSERT_TRUE(hist.Record(s2, NavigationCommitKind::Discrete, 300));
+
+    ASSERT_EQ(static_cast<size_t>(3), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(2), hist.BackCount());
+    ASSERT_EQ(static_cast<size_t>(0), hist.ForwardCount());
+
+    auto b1 = hist.GoBack();
+    ASSERT_TRUE(b1.has_value());
+    ASSERT_NEAR(4.0, b1->zoom, 1e-12);
+    ASSERT_TRUE(hist.CanGoBack());
+    ASSERT_TRUE(hist.CanGoForward());
+
+    auto b0 = hist.GoBack();
+    ASSERT_TRUE(b0.has_value());
+    ASSERT_NEAR(1.0, b0->zoom, 1e-12);
+    ASSERT_FALSE(hist.CanGoBack());
+    ASSERT_EQ(static_cast<size_t>(2), hist.ForwardCount());
+
+    auto f1 = hist.GoForward();
+    ASSERT_TRUE(f1.has_value());
+    ASSERT_NEAR(4.0, f1->zoom, 1e-12);
+
+    // Pushing a new destination from the middle clears forward entries.
+    NavigationSnapshot s3 = s1;
+    s3.fractalType = FractalType::Newton;
+    s3.zoom = 2.0;
+    ASSERT_TRUE(hist.Record(s3, NavigationCommitKind::Discrete, 400));
+    ASSERT_FALSE(hist.CanGoForward());
+    ASSERT_EQ(static_cast<size_t>(3), hist.Size());
+    ASSERT_TRUE(hist.Current()->fractalType == FractalType::Newton);
+}
+
+TEST_CASE(NavigationHistory, BoundedCapacityEvictsOldest)
+{
+    NavigationHistory hist(4, 750);
+    NavigationSnapshot base{};
+    base.zoom = 1.0;
+    hist.Reset(base);
+
+    for (int i = 1; i <= 6; ++i)
+    {
+        NavigationSnapshot next = base;
+        next.zoom = static_cast<double>(1 << i);
+        ASSERT_TRUE(hist.Record(next, NavigationCommitKind::Discrete, static_cast<int64_t>(i * 1000)));
+    }
+
+    ASSERT_EQ(static_cast<size_t>(4), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(3), hist.BackCount());
+    ASSERT_NEAR(64.0, hist.Current()->zoom, 1e-12);
+
+    // Stepping back 3 times lands at zoom=8 (entries 1, 2, 4 were evicted).
+    ASSERT_NEAR(32.0, hist.GoBack()->zoom, 1e-12);
+    ASSERT_NEAR(16.0, hist.GoBack()->zoom, 1e-12);
+    ASSERT_NEAR(8.0, hist.GoBack()->zoom, 1e-12);
+    ASSERT_FALSE(hist.CanGoBack());
+}
+
+TEST_CASE(NavigationHistory, CoalescesWheelZoomBurstsWithinWindow)
+{
+    NavigationHistory hist(100, 750);
+    NavigationSnapshot s0{};
+    s0.zoom = 1.0;
+    hist.Reset(s0);
+
+    // Rapid wheel burst within 750 ms collapses into a single entry after s0.
+    NavigationSnapshot z1 = s0; z1.zoom = 1.25;
+    NavigationSnapshot z2 = s0; z2.zoom = 1.5625;
+    NavigationSnapshot z3 = s0; z3.zoom = 2.0;
+    ASSERT_TRUE(hist.Record(z1, NavigationCommitKind::CoalescedZoom, 1000));
+    ASSERT_TRUE(hist.Record(z2, NavigationCommitKind::CoalescedZoom, 1200));
+    ASSERT_TRUE(hist.Record(z3, NavigationCommitKind::CoalescedZoom, 1500));
+    ASSERT_EQ(static_cast<size_t>(2), hist.Size());
+    ASSERT_NEAR(2.0, hist.Current()->zoom, 1e-12);
+
+    // Pausing > 750 ms starts a fresh history entry.
+    NavigationSnapshot z4 = s0; z4.zoom = 2.5;
+    ASSERT_TRUE(hist.Record(z4, NavigationCommitKind::CoalescedZoom, 2400));
+    ASSERT_EQ(static_cast<size_t>(3), hist.Size());
+
+    // Stepping back once lands at 2.0, then once more returns directly to 1.0.
+    ASSERT_NEAR(2.0, hist.GoBack()->zoom, 1e-12);
+    ASSERT_NEAR(1.0, hist.GoBack()->zoom, 1e-12);
+
+    // Stepping forward and zooming immediately after GoForward must NOT overwrite the restored entry.
+    ASSERT_NEAR(2.0, hist.GoForward()->zoom, 1e-12);
+    NavigationSnapshot zBranch = z3; zBranch.zoom = 3.0;
+    ASSERT_TRUE(hist.Record(zBranch, NavigationCommitKind::CoalescedZoom, 2450));
+    ASSERT_EQ(static_cast<size_t>(3), hist.Size());
+    ASSERT_NEAR(2.0, hist.GoBack()->zoom, 1e-12);
+}
+
+TEST_CASE(NavigationHistory, DeepZoomBigFloatEquivalenceAndJuliaState)
+{
+    NavigationHistory hist;
+    NavigationSnapshot deep1{};
+    deep1.fractalType = FractalType::Mandelbrot;
+    deep1.zoom = 1e200;
+    deep1.centerX = BigFloat("-0.743643887037158704752191506114774");
+    deep1.centerY = BigFloat("0.131825904205311970493132056385139");
+    hist.Reset(deep1);
+
+    // Sub-pixel pan at zoom = 1e200 (delta = 1e-202) must be treated as a distinct location.
+    NavigationSnapshot deep2 = deep1;
+    deep2.centerX = deep1.centerX + BigFloat::FromMantExp(1.0, -670); // ~1.9e-202
+    ASSERT_FALSE(deep2.IsEquivalentTo(deep1));
+    ASSERT_TRUE(hist.Record(deep2, NavigationCommitKind::Discrete, 100));
+    ASSERT_EQ(static_cast<size_t>(2), hist.Size());
+
+    // Julia companion toggle and parameter changes are tracked accurately.
+    NavigationSnapshot withJulia = deep2;
+    withJulia.juliaVisible = true;
+    withJulia.juliaX = BigFloat("-0.8");
+    withJulia.juliaY = BigFloat("0.156");
+    withJulia.juliaCenterX = BigFloat("0.1");
+    withJulia.juliaCenterY = BigFloat("-0.2");
+    withJulia.juliaZoom = 3.5;
+    ASSERT_TRUE(hist.Record(withJulia, NavigationCommitKind::Discrete, 200));
+    ASSERT_EQ(static_cast<size_t>(3), hist.Size());
+
+    NavigationSnapshot movedJulia = withJulia;
+    movedJulia.juliaCenterX = BigFloat("0.25");
+    ASSERT_TRUE(hist.Record(movedJulia, NavigationCommitKind::Discrete, 300));
+    ASSERT_EQ(static_cast<size_t>(4), hist.Size());
+
+    auto restored = hist.GoBack();
+    ASSERT_TRUE(restored.has_value());
+    ASSERT_TRUE(restored->juliaVisible);
+    ASSERT_NEAR(-0.8, restored->juliaX.ToDouble(), 1e-12);
+    ASSERT_NEAR(0.156, restored->juliaY.ToDouble(), 1e-12);
+    ASSERT_NEAR(0.1, restored->juliaCenterX.ToDouble(), 1e-12);
+    ASSERT_NEAR(-0.2, restored->juliaCenterY.ToDouble(), 1e-12);
+    ASSERT_NEAR(3.5, restored->juliaZoom, 1e-12);
+
+    auto beforeJulia = hist.GoBack();
+    ASSERT_TRUE(beforeJulia.has_value());
+    ASSERT_FALSE(beforeJulia->juliaVisible);
+}

@@ -3,7 +3,9 @@
 #include "ImageExport.h"
 #include "BandRenderer.h"
 #include "MovieCli.h"
+#include "PngMetadata.h"
 #include "ViewState.h"
+#include "ViewStateJson.h"
 
 #include <atomic>
 #include <cmath>
@@ -791,4 +793,214 @@ TEST_CASE(ImageExport, UnifiedBandRendererStillImageAndPartialResumeParity)
         });
     ASSERT_TRUE(ok);
     ASSERT_TRUE(singleBand == resumed);
+}
+
+TEST_CASE(ImageExport, PngMetadata_EmbedAndReadRoundTripPreservesPixelsAndDeepState)
+{
+    // 1. Direct WritePngFile with embedded metadata preserves exact WIC-decoded pixels & deep state.
+    const int w = 24;
+    const int h = 16;
+    std::vector<uint32_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h));
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            const uint32_t r = static_cast<uint32_t>((x * 11) & 0xFF);
+            const uint32_t g = static_cast<uint32_t>((y * 15) & 0xFF);
+            const uint32_t b = static_cast<uint32_t>(((x + y) * 7) & 0xFF);
+            pixels[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
+                0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    ViewState rich{};
+    rich.config.fractalType = FractalType::Mandelbrot;
+    rich.config.width = w;
+    rich.config.height = h;
+    rich.config.zoom = 1e60;
+    const double pixelSpan = (3.0 / rich.config.zoom) / static_cast<double>(w);
+    rich.config.SetCenter(
+        BigFloat("-0.743643887037158704752191506114774") + BigFloat(pixelSpan * 0.25),
+        BigFloat("0.131825904205311970493132056385139") - BigFloat(pixelSpan * 0.5));
+    rich.config.maxIterations = 4321;
+    rich.config.smooth = false;
+    rich.config.coloringMode = ColoringMode::OrbitTrapRing;
+    rich.palette.theme.SetStops({ { 0.0f, 5, 10, 20 }, { 0.4f, 220, 80, 15 }, { 1.0f, 250, 240, 200 } });
+    rich.palette.frequency = 1.65f;
+    rich.palette.phaseOffset = 0.275f;
+    rich.palette.invert = true;
+    rich.palette.histogramEqualize = true;
+    rich.palette.lighting.enabled = true;
+    rich.palette.lighting.azimuthDeg = 215.0f;
+    rich.palette.lighting.elevationDeg = 32.0f;
+    rich.palette.lighting.strength = 1.45f;
+
+    TempFile directPng(L".png");
+    WritePngFile(directPng.path.wstring(), w, h, pixels.data(), SerializeViewStateUtf8(rich));
+
+    int decW = 0, decH = 0;
+    const auto decoded = DecodePngWic(directPng.path, decW, decH);
+    ASSERT_EQ(w, decW);
+    ASSERT_EQ(h, decH);
+    ASSERT_TRUE(decoded == pixels);
+
+    const auto extracted = ReadPngMetadataFromFile(directPng.path);
+    ASSERT_TRUE(extracted.has_value());
+    const std::string loadedViaUnified = LoadViewStateJsonFromFile(directPng.path);
+    ASSERT_TRUE(loadedViaUnified == *extracted);
+
+    ViewState restored{};
+    bool loadedIters = false;
+    ApplyViewStateJson(loadedViaUnified, restored, loadedIters);
+    ASSERT_TRUE(loadedIters);
+    ASSERT_TRUE(restored.config.fractalType == FractalType::Mandelbrot);
+    ASSERT_FALSE(restored.config.juliaSet);
+    ASSERT_EQ(4321, restored.config.maxIterations);
+    ASSERT_FALSE(restored.config.smooth);
+    ASSERT_TRUE(restored.config.coloringMode == ColoringMode::OrbitTrapRing);
+    ASSERT_NEAR(rich.config.zoom, restored.config.zoom, rich.config.zoom * 1e-12);
+    ASSERT_LT(std::abs((restored.config.hpCenterX - rich.config.hpCenterX).ToDouble()) / pixelSpan, 0.001);
+    ASSERT_LT(std::abs((restored.config.hpCenterY - rich.config.hpCenterY).ToDouble()) / pixelSpan, 0.001);
+    ASSERT_TRUE(restored.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(3), restored.palette.theme.Stops().size());
+    ASSERT_EQ(220, static_cast<int>(restored.palette.theme.Stops()[1].r));
+    ASSERT_NEAR(1.65f, restored.palette.frequency, 1e-5f);
+    ASSERT_NEAR(0.275f, restored.palette.phaseOffset, 1e-5f);
+    ASSERT_TRUE(restored.palette.invert);
+    ASSERT_TRUE(restored.palette.histogramEqualize);
+    ASSERT_TRUE(restored.palette.lighting.enabled);
+    ASSERT_NEAR(215.0f, restored.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_NEAR(32.0f, restored.palette.lighting.elevationDeg, 1e-4f);
+    ASSERT_NEAR(1.45f, restored.palette.lighting.strength, 1e-4f);
+
+    // 2. Streaming ImageExporter embeds Julia ViewState metadata automatically.
+    ImagePlan plan;
+    plan.width = 48;
+    plan.height = 32;
+    plan.view.fractalType = FractalType::BurningShip;
+    plan.view.juliaSet = true;
+    plan.view.juliaX = BigFloat("-0.4251234567890123456789");
+    plan.view.juliaY = BigFloat("0.5129876543210987654321");
+    plan.view.SetCenter(BigFloat("0.125"), BigFloat("-0.25"));
+    plan.view.zoom = 12.5;
+    plan.view.maxIterations = 240;
+    plan.palette.theme.SetPreset(PresetTheme::Inferno);
+    plan.useGpu = false;
+
+    TempFile exporterPng(L".png");
+    {
+        ImageExporter exporter(plan, exporterPng.path.wstring());
+        ASSERT_TRUE(WaitForExporter(exporter));
+        const auto prog = exporter.Progress();
+        ASSERT_TRUE(prog.finished && !prog.canceled && prog.error.empty());
+    }
+
+    int expW = 0, expH = 0;
+    const auto expPixels = DecodePngWic(exporterPng.path, expW, expH);
+    ASSERT_EQ(48, expW);
+    ASSERT_EQ(32, expH);
+    ASSERT_EQ(static_cast<size_t>(48 * 32), expPixels.size());
+
+    ViewState restoredJulia{};
+    bool juliaIters = false;
+    ApplyViewStateJson(LoadViewStateJsonFromFile(exporterPng.path), restoredJulia, juliaIters);
+    ASSERT_TRUE(juliaIters);
+    ASSERT_TRUE(restoredJulia.config.fractalType == FractalType::BurningShip);
+    ASSERT_TRUE(restoredJulia.config.juliaSet);
+    ASSERT_NEAR(0.125, restoredJulia.config.CenterX(), 1e-12);
+    ASSERT_NEAR(-0.25, restoredJulia.config.CenterY(), 1e-12);
+    ASSERT_NEAR(12.5, restoredJulia.config.zoom, 1e-9);
+    ASSERT_LT(std::abs((restoredJulia.config.juliaX - plan.view.juliaX).ToDouble()), 1e-20);
+    ASSERT_LT(std::abs((restoredJulia.config.juliaY - plan.view.juliaY).ToDouble()), 1e-20);
+    ASSERT_EQ(240, restoredJulia.config.maxIterations);
+    ASSERT_TRUE(restoredJulia.palette.theme.CurrentPreset() == PresetTheme::Inferno);
+}
+
+TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissing)
+{
+    // Helper to build a minimal PNG chunk with valid PNG CRC-32.
+    auto makeChunk = [](const char type[4], const std::string& data) -> std::string
+    {
+        auto crc32 = [](const uint8_t* ptr, size_t len) -> uint32_t
+        {
+            uint32_t c = 0xFFFFFFFFu;
+            for (size_t i = 0; i < len; ++i)
+            {
+                c ^= ptr[i];
+                for (int k = 0; k < 8; ++k) c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            }
+            return c ^ 0xFFFFFFFFu;
+        };
+        std::string buf;
+        const uint32_t len = static_cast<uint32_t>(data.size());
+        buf.push_back(static_cast<char>((len >> 24) & 0xFFu));
+        buf.push_back(static_cast<char>((len >> 16) & 0xFFu));
+        buf.push_back(static_cast<char>((len >> 8) & 0xFFu));
+        buf.push_back(static_cast<char>(len & 0xFFu));
+        buf.append(type, 4);
+        buf.append(data);
+        const uint32_t crc = crc32(reinterpret_cast<const uint8_t*>(buf.data() + 4), 4 + data.size());
+        buf.push_back(static_cast<char>((crc >> 24) & 0xFFu));
+        buf.push_back(static_cast<char>((crc >> 16) & 0xFFu));
+        buf.push_back(static_cast<char>((crc >> 8) & 0xFFu));
+        buf.push_back(static_cast<char>(crc & 0xFFu));
+        return buf;
+    };
+
+    const std::string pngSig("\x89PNG\r\n\x1a\n", 8);
+    const std::string ihdr = makeChunk("IHDR", std::string(13, '\0'));
+    const std::string iend = makeChunk("IEND", "");
+    const std::string sampleJson = R"({"zoom":42.5})";
+
+    // 1. Plain PNG without metadata returns nullopt and LoadViewStateJsonFromFile throws.
+    {
+        const std::vector<uint32_t> px(4, 0xFF112233u);
+        TempFile plainPng(L".png");
+        WritePngFile(plainPng.path.wstring(), 2, 2, px.data());
+        ASSERT_FALSE(ReadPngMetadataFromFile(plainPng.path).has_value());
+        ASSERT_THROWS(LoadViewStateJsonFromFile(plainPng.path), std::invalid_argument);
+    }
+
+    // 2. Legacy tEXt chunk with matching keyword is read cleanly.
+    {
+        std::string payload(kPngViewStateMetadataKeyword);
+        payload.push_back('\0');
+        payload += sampleJson;
+        const std::string pngBytes = pngSig + ihdr + makeChunk("tEXt", payload) + iend;
+        std::istringstream in(pngBytes, std::ios::binary);
+        const auto found = ReadPngMetadataFromStream(in);
+        ASSERT_TRUE(found.has_value());
+        ASSERT_TRUE(*found == sampleJson);
+    }
+
+    // 3. Corrupted CRC-32 on matching iTXt chunk is ignored safely.
+    {
+        std::string payload(kPngViewStateMetadataKeyword);
+        payload.append("\0\0\0\0\0", 5);
+        payload += sampleJson;
+        std::string chunk = makeChunk("iTXt", payload);
+        chunk.back() ^= 0x55; // Corrupt CRC byte
+        const std::string pngBytes = pngSig + ihdr + chunk + iend;
+        std::istringstream in(pngBytes, std::ios::binary);
+        ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
+    }
+
+    // 4. Truncated / oversized chunk length is rejected safely without OOM.
+    {
+        std::string badChunk;
+        badChunk.append("\x7F\xFF\xFF\xFF", 4);
+        badChunk.append("iTXt", 4);
+        badChunk.append("short");
+        const std::string pngBytes = pngSig + ihdr + badChunk;
+        std::istringstream in(pngBytes, std::ios::binary);
+        ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
+    }
+
+    // 5. Non-PNG bytes return false for HasPngSignature and nullopt for ReadPngMetadataFromStream.
+    {
+        const std::string notPng = R"({"zoom": 10.0})";
+        ASSERT_FALSE(HasPngSignature(notPng));
+        std::istringstream in(notPng, std::ios::binary);
+        ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
+    }
 }

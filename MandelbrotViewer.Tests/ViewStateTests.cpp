@@ -283,5 +283,44 @@ TEST_CASE(ViewState, SerializeViewStateSanitizesNonFiniteInputsAndRoundTrips)
         std::invalid_argument);
 }
 
+TEST_CASE(ViewState, WideToUtf8AndUtf8ToWideRoundTripUnicodeAndSurrogates)
+{
+    // ASCII + 2-byte (U+00E9 'é') + 3-byte (U+2014 '—', U+00B0 '°') + 4-byte SMP (U+1F300)
+    std::wstring sample = L"Mandelbrot \u00E9 \u2014 45\u00B0 ";
+    if constexpr (sizeof(wchar_t) == 2)
+    {
+        sample.push_back(static_cast<wchar_t>(0xD83Cu));
+        sample.push_back(static_cast<wchar_t>(0xDF00u));
+    }
+    else
+    {
+        sample.push_back(static_cast<wchar_t>(0x1F300u));
+    }
 
+    const std::string utf8 = detail::WideToUtf8(sample);
+    ASSERT_TRUE(utf8.find("Mandelbrot ") == 0);
+    ASSERT_TRUE(detail::Utf8ToWide(utf8) == sample);
 
+    // SerializeViewStateUtf8 matches SerializeViewState and round-trips cleanly.
+    ViewState vs{};
+    vs.config.fractalType = FractalType::Celtic;
+    vs.config.SetCenter(BigFloat("-0.51234567890123456789012345"), BigFloat("0.62345678901234567890123456"));
+    vs.config.zoom = 1e25;
+    vs.config.maxIterations = 1234;
+    vs.palette.theme.SetPreset(PresetTheme::Viridis);
+    vs.palette.histogramEqualize = true;
+
+    const std::string jsonUtf8 = SerializeViewStateUtf8(vs);
+    ASSERT_TRUE(detail::Utf8ToWide(jsonUtf8) == SerializeViewState(vs));
+
+    ViewState restored{};
+    bool loadedIters = false;
+    ApplyViewStateJson(jsonUtf8, restored, loadedIters);
+    ASSERT_TRUE(loadedIters);
+    ASSERT_TRUE(restored.config.fractalType == FractalType::Celtic);
+    ASSERT_EQ(1234, restored.config.maxIterations);
+    ASSERT_TRUE(restored.palette.histogramEqualize);
+    ASSERT_TRUE(restored.palette.theme.CurrentPreset() == PresetTheme::Viridis);
+    ASSERT_LT(std::abs((restored.config.hpCenterX - vs.config.hpCenterX).ToDouble()), 1e-28);
+    ASSERT_LT(std::abs((restored.config.hpCenterY - vs.config.hpCenterY).ToDouble()), 1e-28);
+}

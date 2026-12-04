@@ -29,6 +29,7 @@ namespace winrt::MandelbrotViewer::implementation
         bool IsAnimationRunning() const;
         uint64_t PaletteVersion() const noexcept { return m_paletteVersion; }
         Mandelbrot::PaletteSettings SnapshotSettings() const;
+        void ApplySettings(const Mandelbrot::PaletteSettings& settings, bool recolorNow = false);
         std::shared_ptr<const Mandelbrot::RenderColorRequest> GetLiveColorRequest();
 
         void SyncPhaseSliderFromOffset();

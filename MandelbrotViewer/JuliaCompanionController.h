@@ -3,6 +3,7 @@
 #include "BackgroundRenderer.h"
 #include "JuliaTour.h"
 #include "MandelbrotEngine.h"
+#include "NavigationHistory.h"
 #include "ViewportInteractionHelper.h"
 
 #include <winrt/Microsoft.UI.Xaml.h>
@@ -29,7 +30,17 @@ namespace winrt::MandelbrotViewer::implementation
         bool IsTraveling() const noexcept { return m_traveling; }
         bool HasFrame() const noexcept { return m_hasFrame; }
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& Bitmap() const noexcept { return m_bitmap; }
+        const Mandelbrot::MandelbrotConfig& CurrentConfig() const noexcept { return m_config; }
         const Mandelbrot::MandelbrotConfig& DisplayedConfig() const noexcept { return m_displayedConfig; }
+
+        void RestoreState(
+            bool visible,
+            Mandelbrot::FractalType type,
+            const Mandelbrot::BigFloat& juliaX,
+            const Mandelbrot::BigFloat& juliaY,
+            const Mandelbrot::BigFloat& centerX,
+            const Mandelbrot::BigFloat& centerY,
+            double zoom);
 
         void RecolorIfVisible();
         void OnViewToggled();
@@ -37,7 +48,7 @@ namespace winrt::MandelbrotViewer::implementation
         void OnViewportLayoutSizeChanged();
         void UpdateLayout();
         void OnUseCenterClick();
-        void SelectParameter(const Mandelbrot::BigFloat& x, const Mandelbrot::BigFloat& y);
+        void SelectParameter(const Mandelbrot::BigFloat& x, const Mandelbrot::BigFloat& y, bool recordHistory = true);
         void UpdateTravelControls();
         void OnTravelClick();
         void OnTravelSpeedChanged(double newValue);
@@ -64,7 +75,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     private:
         void UpdateParameterReadout(const Mandelbrot::MandelbrotConfig& config);
-        void ApplyZoom(double factor, double pivotPx, double pivotPy);
+        void ApplyZoom(double factor, double pivotPx, double pivotPy, Mandelbrot::NavigationCommitKind commitKind);
 
         MainWindow& m_window;
         std::unique_ptr<Mandelbrot::BackgroundRenderer> m_renderer;
@@ -76,6 +87,7 @@ namespace winrt::MandelbrotViewer::implementation
         bool m_visible{ false };
         bool m_initialized{ false };
         bool m_sized{ false };
+        bool m_preserveViewOnFirstSize{ false };
         bool m_hasFrame{ false };
         double m_dipWidth{ 0.0 };
         double m_dipHeight{ 0.0 };

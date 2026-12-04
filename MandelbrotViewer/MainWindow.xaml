@@ -8,11 +8,19 @@
     mc:Ignorable="d"
     Title="Mandelbrot Explorer">
 
-    <Grid x:Name="WindowRoot" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyboardAcceleratorPlacementMode="Hidden">
+    <Grid x:Name="WindowRoot" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyboardAcceleratorPlacementMode="Hidden"
+          AllowDrop="True" DragOver="OnWindowDragOver" DragLeave="OnWindowDragLeave" Drop="OnWindowDrop"
+          PointerPressed="OnWindowPointerPressed">
         <!-- Window-wide shortcuts (work regardless of which control has focus) -->
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="F11" Invoked="OnFullScreenAcceleratorInvoked"/>
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnNavigateBackAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="Right" Modifiers="Menu" Invoked="OnNavigateForwardAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="GoBack" Invoked="OnNavigateBackAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="GoForward" Invoked="OnNavigateForwardAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="V" Modifiers="Control,Shift" Invoked="OnPasteConfigAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnImportFileAcceleratorInvoked"/>
         </Grid.KeyboardAccelerators>
 
         <Grid.ColumnDefinitions>
@@ -154,6 +162,20 @@
             <StackPanel Orientation="Horizontal" Spacing="8"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Margin="16">
+                <Button x:Name="NavigateBackButton" Click="OnNavigateBackClick" IsEnabled="False"
+                        AutomationProperties.Name="Navigate back" ToolTipService.ToolTip="Back (Alt+Left)"
+                        Background="{ThemeResource OverlayButtonBackgroundBrush}"
+                        BorderBrush="{ThemeResource OverlayButtonBorderBrush}" BorderThickness="1"
+                        Foreground="{ThemeResource OverlayButtonForegroundBrush}" Padding="10,6" CornerRadius="6">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                </Button>
+                <Button x:Name="NavigateForwardButton" Click="OnNavigateForwardClick" IsEnabled="False"
+                        AutomationProperties.Name="Navigate forward" ToolTipService.ToolTip="Forward (Alt+Right)"
+                        Background="{ThemeResource OverlayButtonBackgroundBrush}"
+                        BorderBrush="{ThemeResource OverlayButtonBorderBrush}" BorderThickness="1"
+                        Foreground="{ThemeResource OverlayButtonForegroundBrush}" Padding="10,6" CornerRadius="6">
+                    <FontIcon Glyph="&#xE72A;" FontSize="14" />
+                </Button>
                 <Button x:Name="OverlayPlayZoomButton" Click="OnOverlayZoomToggleClick" ToolTipService.ToolTip="Start Animated Zoom"
                         Background="{ThemeResource OverlayButtonBackgroundBrush}"
                         BorderBrush="{ThemeResource OverlayButtonBorderBrush}" BorderThickness="1"
@@ -624,11 +646,45 @@
                                 <TextBlock Text="Copy Coordinates &amp; Config"/>
                             </StackPanel>
                         </Button>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="PasteConfigButton" Grid.Column="0" HorizontalAlignment="Stretch" Click="OnPasteConfigClick"
+                                    ToolTipService.ToolTip="Paste Coordinates &amp; Config from Clipboard (Ctrl+Shift+V)">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE77F;" FontSize="13"/>
+                                    <TextBlock Text="Paste Config"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ImportConfigButton" Grid.Column="1" HorizontalAlignment="Stretch" Click="OnImportConfigClick"
+                                    ToolTipService.ToolTip="Open .json config or exported .png (Ctrl+O)">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8E5;" FontSize="13"/>
+                                    <TextBlock Text="Import File..."/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
                     </StackPanel>
 
                 </StackPanel>
             </ScrollViewer>
         </Border>
+        <Grid x:Name="DropTargetOverlay" Grid.ColumnSpan="2" Background="{ThemeResource ModalScrimBackgroundBrush}"
+              Visibility="Collapsed" IsHitTestVisible="False">
+            <Border MaxWidth="460" Margin="24" Padding="28,24" CornerRadius="12"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{ThemeResource ModalCardBackgroundBrush}"
+                    BorderBrush="{ThemeResource HudZoomForegroundBrush}" BorderThickness="2">
+                <StackPanel Spacing="10" HorizontalAlignment="Center">
+                    <FontIcon Glyph="&#xE896;" FontSize="32" Foreground="{ThemeResource HudZoomForegroundBrush}" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Drop PNG or JSON to Load View" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Restores coordinates, zoom, formula, Julia parameters, palette, and lighting from exported PNGs or config JSON."
+                               TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+        </Grid>
         <Grid x:Name="MovieProgressOverlay" Grid.ColumnSpan="2" Background="{ThemeResource ModalScrimBackgroundBrush}" Visibility="Collapsed">
             <Border MaxWidth="640" Margin="24" Padding="24" CornerRadius="12" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                     Background="{ThemeResource ModalCardBackgroundBrush}"
