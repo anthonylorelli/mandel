@@ -29,11 +29,13 @@
     <ClInclude Include="FractalConfig.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="FractalFormulas.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="ViewportNavigation.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="NavigationHistory.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="ViewportTransform.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="ColorTheme.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="PaletteSettings.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="ViewState.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="ViewStateJson.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="PngMetadata.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="BackgroundRenderer.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="FramePresentation.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="PixelSampling.h"><Filter>Core</Filter></ClInclude>
@@ -78,6 +80,7 @@
     <ClCompile Include="AutoExplore.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="ColorTheme.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="ViewStateJson.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="PngMetadata.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="BackgroundRenderer.cpp"><Filter>Core</Filter></ClCompile>
 
     <ClCompile Include="JuliaSolver.cpp"><Filter>Solvers</Filter></ClCompile>

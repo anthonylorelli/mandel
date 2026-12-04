@@ -14,6 +14,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -169,12 +170,14 @@ namespace Mandelbrot
         int bandRows = 0,
         MandelbrotEngine* sharedEngine = nullptr);
 
-    // Writes a contiguous BGRA pixel buffer atomically to a PNG file via a temporary staging file.
+    // Writes a contiguous BGRA pixel buffer atomically to a PNG file via a temporary staging file,
+    // optionally embedding UTF-8 view-state JSON in a standard PNG iTXt chunk.
     void WritePngFile(
         const std::wstring& destination,
         int width,
         int height,
-        const uint32_t* bgraPixels);
+        const uint32_t* bgraPixels,
+        std::string_view metadataJsonUtf8 = {});
 
     // Background worker that renders a high-resolution still image band-by-band directly into
     // a streaming WIC PNG encoder, maintaining bounded RAM even at 16K UHD (15360 x 8640).

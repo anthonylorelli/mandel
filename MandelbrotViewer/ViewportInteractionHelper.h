@@ -87,6 +87,7 @@ namespace winrt::MandelbrotViewer::implementation
     {
         bool wasDragging{ false };
         bool wasClick{ false };
+        bool hasMoved{ false };
         winrt::Windows::Foundation::Point dipPosition{ 0.0f, 0.0f };
     };
 

@@ -1,4 +1,5 @@
 #include "ViewStateJson.h"
+#include "ViewState.h"
 
 #include <algorithm>
 #include <charconv>
@@ -72,6 +73,79 @@ namespace Mandelbrot
                     out.push_back(L'?');
                     ++i;
                 }
+            }
+            return out;
+        }
+
+        std::string WideToUtf8(std::wstring_view wide)
+        {
+            std::string out;
+            out.reserve(wide.size());
+            auto appendCp = [&out](uint32_t cp)
+            {
+                if (cp < 0x80u)
+                {
+                    out.push_back(static_cast<char>(cp));
+                }
+                else if (cp < 0x800u)
+                {
+                    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+                    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+                }
+                else if (cp < 0x10000u)
+                {
+                    out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+                    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+                }
+                else if (cp <= 0x10FFFFu)
+                {
+                    out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+                    out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+                    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+                }
+            };
+
+            size_t i = 0;
+            while (i < wide.size())
+            {
+                uint32_t cp = static_cast<uint32_t>(wide[i++]);
+                if constexpr (sizeof(wchar_t) == 2)
+                {
+                    if (cp >= 0xD800u && cp <= 0xDBFFu)
+                    {
+                        if (i < wide.size())
+                        {
+                            const uint32_t lo = static_cast<uint32_t>(wide[i]);
+                            if (lo >= 0xDC00u && lo <= 0xDFFFu)
+                            {
+                                ++i;
+                                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                            }
+                            else
+                            {
+                                cp = 0xFFFDu;
+                            }
+                        }
+                        else
+                        {
+                            cp = 0xFFFDu;
+                        }
+                    }
+                    else if (cp >= 0xDC00u && cp <= 0xDFFFu)
+                    {
+                        cp = 0xFFFDu;
+                    }
+                }
+                else
+                {
+                    if ((cp >= 0xD800u && cp <= 0xDFFFu) || cp > 0x10FFFFu)
+                    {
+                        cp = 0xFFFDu;
+                    }
+                }
+                appendCp(cp);
             }
             return out;
         }
@@ -555,6 +629,11 @@ namespace Mandelbrot
             }
             return true;
         }
+    }
+
+    std::string SerializeViewStateUtf8(const ViewState& state)
+    {
+        return detail::WideToUtf8(SerializeViewState(state));
     }
 
     void ApplyViewStateJson(const std::string& jsonUtf8, ViewState& outState, bool& outLoadedIterations)

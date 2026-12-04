@@ -2,16 +2,23 @@
 #include "ExportDialogController.h"
 #include "MainWindow.xaml.h"
 #include "FramePresentation.h"
+#include "PngMetadata.h"
 #include "ViewportInteractionHelper.h"
 #include "ViewState.h"
+#include "ViewStateJson.h"
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <winrt/Windows.Storage.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <exception>
+#include <filesystem>
 #include <iomanip>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -76,6 +83,16 @@ namespace winrt::MandelbrotViewer::implementation
             }
             return out.empty() ? std::wstring(L"Fractal") : out;
         }
+
+        std::wstring LowercaseExtension(const std::filesystem::path& path)
+        {
+            std::wstring ext = path.extension().wstring();
+            for (wchar_t& ch : ext)
+            {
+                ch = static_cast<wchar_t>(std::towlower(ch));
+            }
+            return ext;
+        }
     }
 
     ExportDialogController::ExportDialogController(MainWindow& window) noexcept
@@ -98,6 +115,9 @@ namespace winrt::MandelbrotViewer::implementation
         const bool enabled = !IsBlockingExportActive() && !IsExportDialogOpen();
         if (m_window.ExportMovieButton()) m_window.ExportMovieButton().IsEnabled(enabled);
         if (m_window.ExportImageButton()) m_window.ExportImageButton().IsEnabled(enabled);
+        if (m_window.PasteConfigButton()) m_window.PasteConfigButton().IsEnabled(enabled);
+        if (m_window.ImportConfigButton()) m_window.ImportConfigButton().IsEnabled(enabled);
+        m_window.UpdateNavigationHistoryButtons();
     }
 
     void ExportDialogController::SyncActiveDialogTheme()
@@ -160,6 +180,37 @@ namespace winrt::MandelbrotViewer::implementation
         FILEOPENDIALOGOPTIONS options{};
         check_hresult(picker->GetOptions(&options));
         check_hresult(picker->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES | FOS_OVERWRITEPROMPT));
+
+        const HRESULT choice = picker->Show(hwnd);
+        if (choice == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return std::nullopt;
+        check_hresult(choice);
+
+        com_ptr<IShellItem> file;
+        check_hresult(picker->GetResult(file.put()));
+        PWSTR rawPath{};
+        check_hresult(file->GetDisplayName(SIGDN_FILESYSPATH, &rawPath));
+        std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(rawPath, CoTaskMemFree);
+        return std::wstring(path.get());
+    }
+
+    std::optional<std::wstring> ExportDialogController::ShowOpenConfigDialog(
+        HWND hwnd,
+        wchar_t const* dialogTitle)
+    {
+        com_ptr<IFileOpenDialog> picker;
+        check_hresult(CoCreateInstance(
+            CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IFileOpenDialog), picker.put_void()));
+        const COMDLG_FILTERSPEC filters[]{
+            { L"Fractal Config or PNG (*.json;*.png)", L"*.json;*.png" },
+            { L"PNG Image (*.png)", L"*.png" },
+            { L"JSON Config (*.json)", L"*.json" }
+        };
+        check_hresult(picker->SetFileTypes(static_cast<UINT>(std::size(filters)), filters));
+        check_hresult(picker->SetTitle(dialogTitle));
+
+        FILEOPENDIALOGOPTIONS options{};
+        check_hresult(picker->GetOptions(&options));
+        check_hresult(picker->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST));
 
         const HRESULT choice = picker->Show(hwnd);
         if (choice == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return std::nullopt;
@@ -496,6 +547,12 @@ namespace winrt::MandelbrotViewer::implementation
                         std::vector<uint32_t> alignedPixels(pixelCount);
                         std::memcpy(alignedPixels.data(), viewportBytes.data(), viewportBytes.size());
 
+                        Mandelbrot::ViewState snapState{};
+                        snapState.config = view;
+                        snapState.config.maxIterations = frame.maxIterations;
+                        snapState.palette = plan.palette;
+                        const std::string metadataJson = Mandelbrot::SerializeViewStateUtf8(snapState);
+
                         std::exception_ptr writeError;
                         {
                             winrt::apartment_context uiThread;
@@ -505,7 +562,7 @@ namespace winrt::MandelbrotViewer::implementation
                             co_await winrt::resume_background();
                             try
                             {
-                                Mandelbrot::WritePngFile(destPath, snapW, snapH, alignedPixels.data());
+                                Mandelbrot::WritePngFile(destPath, snapW, snapH, alignedPixels.data(), metadataJson);
                             }
                             catch (...)
                             {
@@ -1111,5 +1168,287 @@ namespace winrt::MandelbrotViewer::implementation
             Mandelbrot::SerializeViewState(state),
             m_window.HudTimingText(),
             L"Coordinates copied to clipboard!");
+    }
+
+    void ExportDialogController::ImportConfigFromJsonUtf8(
+        std::string_view jsonUtf8,
+        wchar_t const* successMessage)
+    {
+        Mandelbrot::ViewState parsed{};
+        bool loadedIterations = false;
+        Mandelbrot::ApplyViewStateJson(std::string(jsonUtf8), parsed, loadedIterations);
+        m_window.ApplyImportedViewState(parsed, loadedIterations, successMessage);
+    }
+
+    IAsyncAction ExportDialogController::PasteConfigFromClipboardAsync()
+    {
+        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        {
+            co_return;
+        }
+
+        auto lifetime = m_window.GetStrong();
+        m_configImporting = true;
+        UpdateExportButtonsEnabled();
+        auto stateGuard = MakeScopeExit([this]()
+        {
+            m_configImporting = false;
+            if (!m_window.IsClosed()) UpdateExportButtonsEnabled();
+        });
+
+        try
+        {
+            auto content = winrt::Windows::ApplicationModel::DataTransfer::Clipboard::GetContent();
+            if (!content || !content.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::Text()))
+            {
+                if (!m_window.IsClosed())
+                {
+                    m_window.HudTimingText().Text(L"Clipboard does not contain config JSON text.");
+                }
+                co_return;
+            }
+
+            const hstring clipText = co_await content.GetTextAsync();
+            if (m_window.IsClosed() || IsBlockingExportActive()) co_return;
+
+            const std::string jsonUtf8 = Mandelbrot::detail::WideToUtf8(std::wstring_view(clipText));
+            if (jsonUtf8.empty())
+            {
+                m_window.HudTimingText().Text(L"Clipboard text is empty.");
+                co_return;
+            }
+
+            ImportConfigFromJsonUtf8(jsonUtf8, L"Config imported from clipboard.");
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Paste config failed: " + error.message());
+            }
+        }
+        catch (const std::exception& error)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Paste config failed: " + to_hstring(error.what()));
+            }
+        }
+        catch (...)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Paste config failed due to an unexpected error.");
+            }
+        }
+    }
+
+    IAsyncAction ExportDialogController::ImportConfigFromPathAsync(std::wstring path)
+    {
+        if (path.empty() || m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        {
+            co_return;
+        }
+
+        auto lifetime = m_window.GetStrong();
+        m_configImporting = true;
+        UpdateExportButtonsEnabled();
+        auto stateGuard = MakeScopeExit([this]()
+        {
+            m_configImporting = false;
+            if (!m_window.IsClosed()) UpdateExportButtonsEnabled();
+        });
+
+        try
+        {
+            const std::filesystem::path fsPath(path);
+            const std::wstring ext = LowercaseExtension(fsPath);
+            if (!ext.empty() && ext != L".png" && ext != L".json")
+            {
+                throw std::invalid_argument("Unsupported file type. Choose or drop an exported .png or .json config file.");
+            }
+
+            Mandelbrot::ViewState parsed{};
+            bool loadedIterations = false;
+            bool wasPng = false;
+            std::exception_ptr loadError;
+
+            {
+                winrt::apartment_context uiThread;
+                co_await winrt::resume_background();
+                try
+                {
+                    const std::string jsonUtf8 = Mandelbrot::LoadViewStateJsonFromFile(fsPath, &wasPng);
+                    Mandelbrot::ApplyViewStateJson(jsonUtf8, parsed, loadedIterations);
+                }
+                catch (...)
+                {
+                    loadError = std::current_exception();
+                }
+                co_await uiThread;
+            }
+
+            if (loadError)
+            {
+                std::rethrow_exception(loadError);
+            }
+            if (m_window.IsClosed() || IsBlockingExportActive()) co_return;
+
+            m_window.ApplyImportedViewState(
+                parsed,
+                loadedIterations,
+                wasPng ? L"View restored from PNG metadata." : L"Config imported from JSON file.");
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Import failed: " + error.message());
+            }
+        }
+        catch (const std::exception& error)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Import failed: " + to_hstring(error.what()));
+            }
+        }
+        catch (...)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Import failed due to an unexpected error.");
+            }
+        }
+    }
+
+    IAsyncAction ExportDialogController::ImportConfigFromFileDialogAsync()
+    {
+        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        {
+            co_return;
+        }
+
+        auto lifetime = m_window.GetStrong();
+        std::optional<std::wstring> selectedPath;
+        {
+            m_configImporting = true;
+            UpdateExportButtonsEnabled();
+            auto pickerGuard = MakeScopeExit([this]()
+            {
+                m_configImporting = false;
+                if (!m_window.IsClosed()) UpdateExportButtonsEnabled();
+            });
+
+            try
+            {
+                selectedPath = ShowOpenConfigDialog(
+                    m_window.RequireWindowHandle(),
+                    L"Import Fractal Config or PNG");
+            }
+            catch (const winrt::hresult_error& error)
+            {
+                if (!m_window.IsClosed())
+                {
+                    m_window.HudTimingText().Text(L"Import failed: " + error.message());
+                }
+                co_return;
+            }
+            catch (const std::exception& error)
+            {
+                if (!m_window.IsClosed())
+                {
+                    m_window.HudTimingText().Text(L"Import failed: " + to_hstring(error.what()));
+                }
+                co_return;
+            }
+        }
+
+        if (selectedPath && !m_window.IsClosed())
+        {
+            co_await ImportConfigFromPathAsync(std::move(*selectedPath));
+        }
+    }
+
+    IAsyncAction ExportDialogController::HandleWindowDropAsync(DragEventArgs e)
+    {
+        auto deferral = e.GetDeferral();
+        auto lifetime = m_window.GetStrong();
+        auto finishGuard = MakeScopeExit([this, deferral]()
+        {
+            if (!m_window.IsClosed() && m_window.DropTargetOverlay())
+            {
+                m_window.DropTargetOverlay().Visibility(Visibility::Collapsed);
+            }
+            deferral.Complete();
+        });
+
+        if (m_window.DropTargetOverlay())
+        {
+            m_window.DropTargetOverlay().Visibility(Visibility::Collapsed);
+        }
+        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        {
+            co_return;
+        }
+
+        try
+        {
+            auto dataView = e.DataView();
+            if (dataView && dataView.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
+            {
+                auto items = co_await dataView.GetStorageItemsAsync();
+                if (m_window.IsClosed() || IsBlockingExportActive()) co_return;
+
+                std::wstring droppedPath;
+                if (items)
+                {
+                    for (uint32_t i = 0; i < items.Size(); ++i)
+                    {
+                        if (auto storageFile = items.GetAt(i).try_as<winrt::Windows::Storage::StorageFile>())
+                        {
+                            droppedPath = std::wstring(storageFile.Path());
+                            if (!droppedPath.empty()) break;
+                        }
+                    }
+                }
+                if (droppedPath.empty())
+                {
+                    m_window.HudTimingText().Text(L"Drop an exported .png or .json config file.");
+                    co_return;
+                }
+
+                co_await ImportConfigFromPathAsync(std::move(droppedPath));
+            }
+            else if (dataView && dataView.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::Text()))
+            {
+                const hstring droppedText = co_await dataView.GetTextAsync();
+                if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen()) co_return;
+
+                const std::string jsonUtf8 = Mandelbrot::detail::WideToUtf8(std::wstring_view(droppedText));
+                ImportConfigFromJsonUtf8(jsonUtf8, L"Config imported from dropped text.");
+            }
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Drop import failed: " + error.message());
+            }
+        }
+        catch (const std::exception& error)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Drop import failed: " + to_hstring(error.what()));
+            }
+        }
+        catch (...)
+        {
+            if (!m_window.IsClosed())
+            {
+                m_window.HudTimingText().Text(L"Drop import failed due to an unexpected error.");
+            }
+        }
     }
 }

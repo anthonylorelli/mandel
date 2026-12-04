@@ -14,6 +14,7 @@
 #include "BandRenderer.h"
 #include "ExportPathUtils.h"
 #include "GpuFractalSolver.h"
+#include "PngMetadata.h"
 #include "ViewStateJson.h"
 
 #include <algorithm>
@@ -514,7 +515,8 @@ namespace Mandelbrot
         const std::wstring& destination,
         int width,
         int height,
-        const uint32_t* bgraPixels)
+        const uint32_t* bgraPixels,
+        std::string_view metadataJsonUtf8)
     {
         if (destination.empty() || !bgraPixels || width < 1 || height < 1 ||
             width > MaxStillImageDimension || height > MaxStillImageDimension ||
@@ -537,8 +539,13 @@ namespace Mandelbrot
             }
             writer.Finish();
         }
+        if (!metadataJsonUtf8.empty())
+        {
+            EmbedPngMetadataChunk(staging.StagingPath(), metadataJsonUtf8);
+        }
         staging.Commit("Cannot save PNG image");
 #else
+        (void)metadataJsonUtf8;
         throw std::runtime_error("WIC PNG export is only supported on Windows.");
 #endif
     }
@@ -652,6 +659,11 @@ namespace Mandelbrot
                 m_finalizing.store(true, std::memory_order_relaxed);
                 writer.Finish();
             }
+
+            ViewState metaState{};
+            metaState.config = plan.RenderCamera();
+            metaState.palette = plan.palette;
+            EmbedPngMetadataChunk(staging.StagingPath(), SerializeViewStateUtf8(metaState));
 
             ThrowIfCanceled(m_cancel);
             staging.Commit("Cannot save completed PNG image");

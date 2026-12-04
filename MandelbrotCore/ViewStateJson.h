@@ -8,6 +8,9 @@
 
 namespace Mandelbrot
 {
+    // Serializes view, coordinates, and palette settings to UTF-8 JSON (matching SerializeViewState()).
+    std::string SerializeViewStateUtf8(const ViewState& state);
+
     // Loads view, coordinates, and palette settings from a JSON document produced by SerializeViewState().
     // Throws std::invalid_argument on malformed JSON or invalid values.
     void ApplyViewStateJson(const std::string& jsonUtf8, ViewState& outState, bool& outLoadedIterations);
@@ -15,6 +18,7 @@ namespace Mandelbrot
     namespace detail
     {
         std::wstring Utf8ToWide(std::string_view utf8);
+        std::string WideToUtf8(std::wstring_view wide);
         bool TryWideToAscii(std::wstring_view wide, std::string& ascii);
         std::string WideToAsciiLossy(std::wstring_view wide);
         std::string NormalizeToken(std::string_view raw);

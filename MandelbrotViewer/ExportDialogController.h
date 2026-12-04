@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace winrt::MandelbrotViewer::implementation
@@ -31,7 +32,7 @@ namespace winrt::MandelbrotViewer::implementation
 
         bool IsExportDialogOpen() const noexcept
         {
-            return m_movieSetup || m_imageExporting;
+            return m_movieSetup || m_imageExporting || m_configImporting;
         }
 
         void UpdateExportButtonsEnabled();
@@ -39,6 +40,11 @@ namespace winrt::MandelbrotViewer::implementation
 
         winrt::Windows::Foundation::IAsyncAction ExportViewportAsync(bool julia);
         winrt::Windows::Foundation::IAsyncAction ExportMovieAsync();
+        winrt::Windows::Foundation::IAsyncAction PasteConfigFromClipboardAsync();
+        winrt::Windows::Foundation::IAsyncAction ImportConfigFromFileDialogAsync();
+        winrt::Windows::Foundation::IAsyncAction ImportConfigFromPathAsync(std::wstring path);
+        winrt::Windows::Foundation::IAsyncAction HandleWindowDropAsync(winrt::Microsoft::UI::Xaml::DragEventArgs e);
+        void ImportConfigFromJsonUtf8(std::string_view jsonUtf8, wchar_t const* successMessage);
         void OnCancelOverlayClick();
         void UpdateImageProgress();
         void UpdateMovieProgress();
@@ -61,6 +67,10 @@ namespace winrt::MandelbrotViewer::implementation
             wchar_t const* filterSpec,
             wchar_t const* defaultExt,
             std::wstring const& suggestedName,
+            wchar_t const* dialogTitle);
+
+        static std::optional<std::wstring> ShowOpenConfigDialog(
+            HWND hwnd,
             wchar_t const* dialogTitle);
 
         void BeginBlockingExportOverlay(
@@ -89,5 +99,6 @@ namespace winrt::MandelbrotViewer::implementation
         bool m_imageExportJulia{ false };
         bool m_imageCancelRequested{ false };
         bool m_imageExporting{ false };
+        bool m_configImporting{ false };
     };
 }
