@@ -67,6 +67,16 @@
                     <SolidColorBrush x:Key="ModalCardBackgroundBrush" Color="#FF000000" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <!-- Shared typography for numeric/coordinate text inputs across sidebar and export dialogs -->
+            <FontFamily x:Key="NumericInputFontFamily">Consolas</FontFamily>
+            <x:Double x:Key="NumericInputFontSize">12</x:Double>
+            <DataTemplate x:Key="ExportDialogFieldHeaderTemplate">
+                <TextBlock Text="{Binding}"
+                           FontFamily="{ThemeResource ContentControlThemeFontFamily}"
+                           FontSize="{ThemeResource ControlContentThemeFontSize}"
+                           FontWeight="Normal"
+                           TextWrapping="Wrap" />
+            </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
