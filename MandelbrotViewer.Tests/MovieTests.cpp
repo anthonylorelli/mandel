@@ -11,11 +11,13 @@
 #include <fstream>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <d3d11.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mftransform.h>
 #pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -88,28 +90,181 @@ namespace
         }
     };
 
-    bool HasHevcEncoderMft()
+    bool HasHevcEncoderMft(int width, int height, int fps)
     {
+        if (width <= 0 || height <= 0 || fps <= 0) return false;
         ScopedComMf comMf;
-        MFT_REGISTER_TYPE_INFO outType{ MFMediaType_Video, MFVideoFormat_HEVC };
-        IMFActivate** activates = nullptr;
-        UINT32 count = 0;
-        const HRESULT hr = MFTEnumEx(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-            nullptr,
-            &outType,
-            &activates,
-            &count);
-        if (SUCCEEDED(hr) && activates)
+
+        ComPtr<ID3D11Device> d3dDevice;
+        ComPtr<ID3D11DeviceContext> d3dContext;
+        ComPtr<IMFDXGIDeviceManager> dxgiManager;
+        if (SUCCEEDED(D3D11CreateDevice(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr, 0, D3D11_SDK_VERSION, &d3dDevice, nullptr, &d3dContext)))
         {
+            ComPtr<ID3D10Multithread> multithread;
+            if (SUCCEEDED(d3dDevice.As(&multithread)) && multithread)
+                multithread->SetMultithreadProtected(TRUE);
+            UINT resetToken = 0;
+            if (FAILED(MFCreateDXGIDeviceManager(&resetToken, &dxgiManager)) ||
+                FAILED(dxgiManager->ResetDevice(d3dDevice.Get(), resetToken)))
+            {
+                dxgiManager.Reset();
+            }
+        }
+
+        MFT_REGISTER_TYPE_INFO outInfo{ MFMediaType_Video, MFVideoFormat_HEVC };
+        for (bool hw : { true, false })
+        {
+            const UINT32 flags = hw
+                ? (MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER)
+                : (MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER);
+            IMFActivate** activates = nullptr;
+            UINT32 count = 0;
+            const HRESULT hr = MFTEnumEx(
+                MFT_CATEGORY_VIDEO_ENCODER, flags, nullptr, &outInfo, &activates, &count);
+            if (FAILED(hr) || !activates) continue;
+
+            const int minDim = hw ? 96 : 64;
+            const int evenW = std::max(minDim, (width + 1) & ~1);
+            const int evenH = std::max(minDim, (height + 1) & ~1);
+            const int mbW = (evenW + 15) & ~15;
+            const int mbH = (evenH + 15) & ~15;
+            const std::array<std::pair<int, int>, 2> dimCandidates{{{evenW, evenH}, {mbW, mbH}}};
+            const size_t numDimCandidates = (evenW == mbW && evenH == mbH) ? 1u : 2u;
+
+            bool supported = false;
+            for (UINT32 i = 0; i < count && !supported; ++i)
+            {
+                if (!activates[i]) continue;
+                for (size_t d = 0; d < numDimCandidates && !supported; ++d)
+                {
+                    const auto [tryW, tryH] = dimCandidates[d];
+                    ComPtr<IMFTransform> mft;
+                    if (FAILED(activates[i]->ActivateObject(IID_PPV_ARGS(&mft))) || !mft) break;
+
+                    bool d3dAttached = false;
+                    bool streamingStarted = false;
+                    bool unlockFailed = false;
+                    {
+                        ComPtr<IMFAttributes> attrs;
+                        if (SUCCEEDED(mft->GetAttributes(&attrs)) && attrs)
+                        {
+                            UINT32 asyncFlag = 0;
+                            attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncFlag);
+                            if (asyncFlag != 0 && FAILED(attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE)))
+                            {
+                                unlockFailed = true;
+                            }
+                            else
+                            {
+                                UINT32 d3dAware = 0;
+                                attrs->GetUINT32(MF_SA_D3D11_AWARE, &d3dAware);
+                                if (hw && d3dAware != 0 && dxgiManager &&
+                                    SUCCEEDED(mft->ProcessMessage(
+                                        MFT_MESSAGE_SET_D3D_MANAGER,
+                                        reinterpret_cast<ULONG_PTR>(dxgiManager.Get()))))
+                                {
+                                    d3dAttached = true;
+                                }
+                            }
+                        }
+                    }
+                    if (unlockFailed)
+                    {
+                        mft.Reset();
+                        activates[i]->ShutdownObject();
+                        break;
+                    }
+
+                    DWORD inId = 0, outId = 0;
+                    if (FAILED(mft->GetStreamIDs(1, &inId, 1, &outId))) { inId = 0; outId = 0; }
+
+                    const uint64_t pixelsPerSec = static_cast<uint64_t>(tryW) * tryH * fps;
+                    const UINT32 idealBitrate = static_cast<UINT32>(
+                        std::clamp<uint64_t>(pixelsPerSec * 3 / 5, 6'000'000ULL, 150'000'000ULL));
+                    const std::array<UINT32, 3> bitrates{{
+                        idealBitrate,
+                        std::min<UINT32>(idealBitrate, 100'000'000u),
+                        std::min<UINT32>(idealBitrate, 50'000'000u)}};
+
+                    bool outOk = false;
+                    UINT32 prevBitrate = 0;
+                    for (UINT32 bitrate : bitrates)
+                    {
+                        if (bitrate == prevBitrate) continue;
+                        prevBitrate = bitrate;
+                        ComPtr<IMFMediaType> outType;
+                        if (FAILED(MFCreateMediaType(&outType))) continue;
+                        outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+                        outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_HEVC);
+                        outType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
+                        outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+                        outType->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, static_cast<UINT32>(std::max(1, fps * 2)));
+                        MFSetAttributeSize(outType.Get(), MF_MT_FRAME_SIZE, static_cast<UINT32>(tryW), static_cast<UINT32>(tryH));
+                        MFSetAttributeRatio(outType.Get(), MF_MT_FRAME_RATE, static_cast<UINT32>(fps), 1u);
+                        MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1u, 1u);
+                        if (SUCCEEDED(mft->SetOutputType(outId, outType.Get(), 0)))
+                        {
+                            outOk = true;
+                            break;
+                        }
+                    }
+
+                    if (outOk)
+                    {
+                        ComPtr<IMFMediaType> inType;
+                        if (SUCCEEDED(MFCreateMediaType(&inType)))
+                        {
+                            inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+                            inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+                            inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+                            MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, static_cast<UINT32>(tryW), static_cast<UINT32>(tryH));
+                            MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, static_cast<UINT32>(fps), 1u);
+                            MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1u, 1u);
+                            inType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+                            inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+                            inType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+                            inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+                            bool inOk = SUCCEEDED(mft->SetInputType(inId, inType.Get(), 0));
+                            if (!inOk)
+                            {
+                                inType->DeleteItem(MF_MT_VIDEO_NOMINAL_RANGE);
+                                inOk = SUCCEEDED(mft->SetInputType(inId, inType.Get(), 0));
+                            }
+                            if (inOk && SUCCEEDED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)))
+                            {
+                                streamingStarted = true;
+                                if (SUCCEEDED(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)))
+                                {
+                                    supported = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (streamingStarted)
+                    {
+                        mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+                    }
+                    if (d3dAttached)
+                    {
+                        mft->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+                    }
+                    mft.Reset();
+                    activates[i]->ShutdownObject();
+                }
+            }
+
             for (UINT32 i = 0; i < count; ++i)
             {
                 if (activates[i]) activates[i]->Release();
             }
             CoTaskMemFree(activates);
+            if (supported) return true;
         }
-        return SUCCEEDED(hr) && count > 0;
+        return false;
     }
 
     void DumpBitmap(const wchar_t* name, int width, int height, const std::vector<uint32_t>& pixels)
@@ -408,7 +563,7 @@ TEST_CASE(Movie, PlaybackPreservesFractalGeometryAndColors)
     // ghost shapes, hue/range errors, and displaced fractal geometry still fail.
     ASSERT_LT(error, 5.0);
 
-    if (HasHevcEncoderMft())
+    if (HasHevcEncoderMft(p.width, p.height, p.fps))
     {
         File hevcFile;
         {
@@ -422,7 +577,8 @@ TEST_CASE(Movie, PlaybackPreservesFractalGeometryAndColors)
     }
     else
     {
-        std::cout << "             [ SKIP     ] HEVC encoder MFT not installed on this host; skipping strict HEVC playback assertion.\n";
+        std::cout << "             [ SKIP     ] No HEVC encoder MFT supports " << p.width << "x" << p.height << "@" << p.fps
+                  << " on this host; skipping strict HEVC playback assertion.\n";
     }
 }
 
@@ -463,12 +619,12 @@ TEST_CASE(Movie, VideoWriterSupportsBothCodecsAndEightKFrames)
     for (int y = 0; y < 1080; ++y) for (int x = 0; x < 1920; ++x)
         hdExpected[static_cast<size_t>(y) * 1920 + x] = colors[(x * 8 / 1920 + (y >= 540 ? 4 : 0)) % 8];
 
-    const bool hasHevcMft = HasHevcEncoderMft();
+    const bool hasHevc1080pMft = HasHevcEncoderMft(1920, 1080, 30);
     for (MovieCodec codec : {MovieCodec::H264, MovieCodec::Hevc})
     {
-        if (codec == MovieCodec::Hevc && !hasHevcMft)
+        if (codec == MovieCodec::Hevc && !hasHevc1080pMft)
         {
-            std::cout << "             [ SKIP     ] HEVC encoder MFT not installed on this host; skipping strict 1080p HEVC check.\n";
+            std::cout << "             [ SKIP     ] No HEVC encoder MFT supports 1920x1080@30 on this host; skipping strict 1080p HEVC check.\n";
             continue;
         }
         File hdFile;
@@ -494,18 +650,19 @@ TEST_CASE(Movie, VideoWriterSupportsBothCodecsAndEightKFrames)
         }
     }
 
+    const bool hasHevc8kMft = HasHevcEncoderMft(7680, 4320, 60);
     File file; std::vector<uint32_t> pixels(static_cast<size_t>(7680) * 4320, 0xFF27496D);
     MovieCodec eightKActive = MovieCodec::Hevc;
     {
         MovieWriter writer(file.path.wstring(), 7680, 4320, 60, MovieCodec::Hevc);
         eightKActive = writer.ActiveCodec();
-        if (hasHevcMft)
+        if (hasHevc8kMft)
         {
             ASSERT_TRUE(eightKActive == MovieCodec::Hevc);
         }
-        else
+        else if (eightKActive != MovieCodec::Hevc)
         {
-            std::cout << "             [ SKIP     ] HEVC encoder MFT not installed on this host; 8K frame fell back to H.264.\n";
+            std::cout << "             [ SKIP     ] No HEVC encoder MFT supports 7680x4320@60 on this host; 8K frame fell back to H.264.\n";
         }
         writer.WriteFrame(pixels);
         writer.Finish();
