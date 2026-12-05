@@ -93,6 +93,53 @@ namespace winrt::MandelbrotViewer::implementation
             }
             return ext;
         }
+
+        struct NumericInputTypography
+        {
+            Media::FontFamily fontFamily{ L"Consolas" };
+            double fontSize{ 12.0 };
+            DataTemplate headerTemplate{ nullptr };
+        };
+
+        NumericInputTypography ResolveNumericInputTypography()
+        {
+            NumericInputTypography typography;
+            const auto app = Application::Current();
+            const auto resources = app ? app.Resources() : nullptr;
+            if (!resources) return typography;
+
+            if (const auto familyObj = resources.TryLookup(box_value(L"NumericInputFontFamily")))
+            {
+                if (const auto family = familyObj.try_as<Media::FontFamily>())
+                {
+                    typography.fontFamily = family;
+                }
+            }
+            if (const auto sizeObj = resources.TryLookup(box_value(L"NumericInputFontSize")))
+            {
+                const double size = unbox_value_or<double>(sizeObj, typography.fontSize);
+                if (std::isfinite(size) && size > 0.0)
+                {
+                    typography.fontSize = size;
+                }
+            }
+            if (const auto tmplObj = resources.TryLookup(box_value(L"ExportDialogFieldHeaderTemplate")))
+            {
+                typography.headerTemplate = tmplObj.try_as<DataTemplate>();
+            }
+            return typography;
+        }
+
+        template <typename TControl>
+        void ApplyNumericInputTypography(TControl const& control, NumericInputTypography const& typography)
+        {
+            control.FontFamily(typography.fontFamily);
+            control.FontSize(typography.fontSize);
+            if (typography.headerTemplate)
+            {
+                control.HeaderTemplate(typography.headerTemplate);
+            }
+        }
     }
 
     ExportDialogController::ExportDialogController(MainWindow& window) noexcept
@@ -362,8 +409,11 @@ namespace winrt::MandelbrotViewer::implementation
             customGrid.ColumnDefinitions().Append(col0);
             customGrid.ColumnDefinitions().Append(col1);
 
+            const auto numericTypography = ResolveNumericInputTypography();
+
             NumberBox customWidth;
             customWidth.Header(box_value(L"Width (px)"));
+            ApplyNumericInputTypography(customWidth, numericTypography);
             customWidth.Minimum(1);
             customWidth.Maximum(Mandelbrot::MaxStillImageDimension);
             customWidth.Value(Mandelbrot::DefaultStillImageWidth);
@@ -374,6 +424,7 @@ namespace winrt::MandelbrotViewer::implementation
 
             NumberBox customHeight;
             customHeight.Header(box_value(L"Height (px)"));
+            ApplyNumericInputTypography(customHeight, numericTypography);
             customHeight.Minimum(1);
             customHeight.Maximum(Mandelbrot::MaxStillImageDimension);
             customHeight.Value(Mandelbrot::DefaultStillImageHeight);
@@ -737,8 +788,11 @@ namespace winrt::MandelbrotViewer::implementation
             codec.SelectedIndex(0);
             settings.Children().Append(codec);
 
+            const auto numericTypography = ResolveNumericInputTypography();
+
             NumberBox duration;
             duration.Header(box_value(L"Duration (seconds)"));
+            ApplyNumericInputTypography(duration, numericTypography);
             duration.Minimum(1);
             duration.Maximum(3600);
             duration.Value(30);
@@ -778,11 +832,13 @@ namespace winrt::MandelbrotViewer::implementation
 
             TextBox targetX;
             targetX.Header(box_value(L"Target center X"));
+            ApplyNumericInputTypography(targetX, numericTypography);
             targetX.Text(targetXText);
             settings.Children().Append(targetX);
 
             TextBox targetY;
             targetY.Header(box_value(L"Target center Y"));
+            ApplyNumericInputTypography(targetY, numericTypography);
             targetY.Text(targetYText);
             settings.Children().Append(targetY);
 
