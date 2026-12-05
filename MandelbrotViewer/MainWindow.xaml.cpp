@@ -284,10 +284,14 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::SyncMaxIterationsUi(int value, int sliderThreshold)
     {
         if (!IterationsSlider() || !IterationsValueText()) return;
-        if (sliderThreshold > 0 && std::abs(static_cast<int>(IterationsSlider().Value()) - value) < sliderThreshold)
+        const double clamped = std::clamp(
+            static_cast<double>(value),
+            IterationsSlider().Minimum(),
+            IterationsSlider().Maximum());
+        if (sliderThreshold > 0 && std::abs(static_cast<int>(IterationsSlider().Value()) - static_cast<int>(std::lround(clamped))) < sliderThreshold)
             return;
         ScopedEventSuppress suppress(m_suppressEventDepth);
-        IterationsSlider().Value(value);
+        IterationsSlider().Value(clamped);
         IterationsValueText().Text(winrt::to_hstring(value));
     }
 
@@ -480,6 +484,8 @@ namespace winrt::MandelbrotViewer::implementation
             m_zoomController->SyncTargetInputsFromCenter();
         }
 
+        m_navHistory.Reset(CaptureNavigationSnapshot());
+        UpdateNavigationHistoryButtons();
         ApplyAppTheme(m_appTheme);
     }
 
@@ -737,6 +743,216 @@ namespace winrt::MandelbrotViewer::implementation
         HudTimingText().Text(timing.str());
     }
 
+    void MainWindow::SyncFractalTypeChrome(Mandelbrot::FractalType type)
+    {
+        const auto& desc = Mandelbrot::GetFractalDescriptor(type);
+        const auto& types = Mandelbrot::GetAllFractalTypes();
+        {
+            ScopedEventSuppress suppress(m_suppressEventDepth);
+            if (FractalTypeComboBox())
+            {
+                for (size_t i = 0; i < types.size(); ++i)
+                {
+                    if (types[i] == type)
+                    {
+                        if (FractalTypeComboBox().SelectedIndex() != static_cast<int>(i))
+                        {
+                            FractalTypeComboBox().SelectedIndex(static_cast<int>(i));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (JuliaOptionsPanel())
+        {
+            JuliaOptionsPanel().Visibility(desc.supportsJulia ? Visibility::Visible : Visibility::Collapsed);
+        }
+
+        if (ColoringModeComboBox())
+        {
+            const bool supportsOrbitColoring = desc.supportsOrbitColoring;
+            ColoringModeComboBox().IsEnabled(supportsOrbitColoring);
+            ColoringModeComboBox().Header(box_value(
+                supportsOrbitColoring ? L"Orbit Coloring Style" : L"Orbit Coloring Style (N/A for Newton)"));
+        }
+
+        const auto typeName = Mandelbrot::GetFractalTypeName(type);
+        if (HudTitleText()) HudTitleText().Text(winrt::hstring(typeName));
+        Title(winrt::hstring(L"Fractal Studio - " + typeName));
+
+        PopulateBookmarks();
+    }
+
+    void MainWindow::ApplyImportedViewState(
+        const Mandelbrot::ViewState& state,
+        bool loadedIterations,
+        wchar_t const* successMessage)
+    {
+        if (m_isClosed || (m_exportController && m_exportController->IsBlockingExportActive())) return;
+
+        {
+            m_isRestoringNavigation = true;
+            auto restoreGuard = MakeScopeExit([this]()
+            {
+                m_isRestoringNavigation = false;
+            });
+
+            if (m_zoomController && m_zoomController->IsAnimating())
+            {
+                m_zoomController->Stop(false);
+            }
+            if (m_juliaController)
+            {
+                m_juliaController->StopTravel(false);
+            }
+            CancelMainRender();
+            if (m_juliaController) m_juliaController->CancelRender();
+            ResetMainDrag();
+
+            m_paletteController->ApplySettings(state.palette, false);
+
+            const auto targetType = state.config.fractalType;
+            const bool typeChanged = (m_config.fractalType != targetType);
+            m_config.fractalType = targetType;
+            m_config.smooth = state.config.smooth;
+            m_config.coloringMode = state.config.coloringMode;
+            m_config.renderStride = 1;
+            m_config.edgeRefine = true;
+            m_config.juliaSet = false;
+
+            SyncFractalTypeChrome(targetType);
+
+            {
+                ScopedEventSuppress suppress(m_suppressEventDepth);
+                if (SmoothToggle()) SmoothToggle().IsOn(m_config.smooth);
+                if (ColoringModeComboBox())
+                {
+                    const auto modes = Mandelbrot::GetAllColoringModes();
+                    for (size_t i = 0; i < modes.size(); ++i)
+                    {
+                        if (modes[i] == m_config.coloringMode)
+                        {
+                            ColoringModeComboBox().SelectedIndex(static_cast<int>(i));
+                            break;
+                        }
+                    }
+                }
+                if (BookmarksComboBox()) BookmarksComboBox().SelectedIndex(-1);
+            }
+
+            if (loadedIterations)
+            {
+                m_autoScaleIterations = false;
+                m_baseIterations = std::clamp(state.config.maxIterations, 1, 100000000);
+                m_config.maxIterations = m_baseIterations;
+                {
+                    ScopedEventSuppress suppress(m_suppressEventDepth);
+                    if (AutoIterationsToggle()) AutoIterationsToggle().IsOn(false);
+                }
+                SyncMaxIterationsUi(m_config.maxIterations);
+            }
+
+            if (state.config.juliaSet && Mandelbrot::SupportsJuliaCompanion(targetType))
+            {
+                if (typeChanged)
+                {
+                    const auto& bookmarks = Mandelbrot::GetBookmarks(targetType);
+                    if (!bookmarks.empty())
+                    {
+                        m_config.SetCenter(bookmarks[0].centerX, bookmarks[0].centerY);
+                        m_config.zoom = bookmarks[0].zoom;
+                    }
+                    else
+                    {
+                        m_config.SetCenter(-0.75, 0.0);
+                        m_config.zoom = 1.0;
+                    }
+                }
+                if (!loadedIterations && m_autoScaleIterations)
+                {
+                    const int recommended = Mandelbrot::MandelbrotEngine::RecommendMaxIterations(
+                        m_config.zoom, m_config.fractalType, m_baseIterations);
+                    m_config.maxIterations = recommended;
+                    SyncMaxIterationsUi(recommended);
+                }
+                if (m_juliaController)
+                {
+                    m_juliaController->RestoreState(
+                        true,
+                        targetType,
+                        state.config.juliaX,
+                        state.config.juliaY,
+                        state.config.hpCenterX,
+                        state.config.hpCenterY,
+                        state.config.zoom);
+                }
+            }
+            else
+            {
+                m_config.SetCenter(state.config.hpCenterX, state.config.hpCenterY);
+                m_config.zoom = std::isfinite(state.config.zoom)
+                    ? std::clamp(state.config.zoom, Mandelbrot::MinZoom, Mandelbrot::MaxZoom)
+                    : 1.0;
+                if (!loadedIterations && m_autoScaleIterations)
+                {
+                    const int recommended = Mandelbrot::MandelbrotEngine::RecommendMaxIterations(
+                        m_config.zoom, m_config.fractalType, m_baseIterations);
+                    m_config.maxIterations = recommended;
+                    SyncMaxIterationsUi(recommended);
+                }
+                if (m_juliaController)
+                {
+                    if (!Mandelbrot::SupportsJuliaCompanion(targetType))
+                    {
+                        m_juliaController->RestoreState(
+                            false,
+                            targetType,
+                            Mandelbrot::BigFloat(-0.75),
+                            Mandelbrot::BigFloat(0.0),
+                            Mandelbrot::BigFloat(0.0),
+                            Mandelbrot::BigFloat(0.0),
+                            1.0);
+                    }
+                    else if (m_juliaController->IsVisible())
+                    {
+                        m_juliaController->UpdateLayout();
+                        if (typeChanged)
+                        {
+                            m_juliaController->SelectParameter(m_config.hpCenterX, m_config.hpCenterY, false);
+                        }
+                        else
+                        {
+                            m_juliaController->RefreshSettings();
+                            m_juliaController->RecolorIfVisible();
+                            m_juliaController->UpdateMarker();
+                        }
+                    }
+                }
+            }
+
+            if (m_zoomController)
+            {
+                m_zoomController->SyncTargetInputsFromCenter();
+            }
+        }
+
+        RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+        RenderFractal();
+        if (successMessage && *successMessage)
+        {
+            if (state.config.juliaSet && m_juliaController && m_juliaController->IsVisible() && JuliaTimingText())
+            {
+                JuliaTimingText().Text(successMessage);
+            }
+            else if (HudTimingText())
+            {
+                HudTimingText().Text(successMessage);
+            }
+        }
+    }
+
     void MainWindow::OnFractalTypeSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (IsSuppressingEvents()) return;
@@ -754,22 +970,8 @@ namespace winrt::MandelbrotViewer::implementation
             m_config.fractalType = type;
             const auto& desc = Mandelbrot::GetFractalDescriptor(type);
             const bool supportsJulia = desc.supportsJulia;
-            JuliaOptionsPanel().Visibility(supportsJulia ? Visibility::Visible : Visibility::Collapsed);
-            if (!supportsJulia) ShowJuliaToggle().IsOn(false);
 
-            if (ColoringModeComboBox())
-            {
-                const bool supportsOrbitColoring = desc.supportsOrbitColoring;
-                ColoringModeComboBox().IsEnabled(supportsOrbitColoring);
-                ColoringModeComboBox().Header(box_value(
-                    supportsOrbitColoring ? L"Orbit Coloring Style" : L"Orbit Coloring Style (N/A for Newton)"));
-            }
-
-            const auto typeName = Mandelbrot::GetFractalTypeName(type);
-            HudTitleText().Text(winrt::hstring(typeName));
-            Title(winrt::hstring(L"Fractal Studio - " + typeName));
-
-            PopulateBookmarks();
+            SyncFractalTypeChrome(type);
 
             const auto& bookmarks = Mandelbrot::GetBookmarks(type);
             if (!bookmarks.empty())
@@ -777,16 +979,28 @@ namespace winrt::MandelbrotViewer::implementation
                 ApplyBookmark(bookmarks[0]);
             }
 
-            if (supportsJulia)
+            if (!supportsJulia)
+            {
+                m_juliaController->RestoreState(
+                    false,
+                    type,
+                    Mandelbrot::BigFloat(-0.75),
+                    Mandelbrot::BigFloat(0.0),
+                    Mandelbrot::BigFloat(0.0),
+                    Mandelbrot::BigFloat(0.0),
+                    1.0);
+            }
+            else
             {
                 m_juliaController->UpdateLayout();
                 if (m_juliaController->IsVisible())
                 {
-                    m_juliaController->SelectParameter(m_config.hpCenterX, m_config.hpCenterY);
+                    m_juliaController->SelectParameter(m_config.hpCenterX, m_config.hpCenterY, false);
                 }
             }
 
             m_zoomController->SyncTargetInputsFromCenter();
+            RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
             RenderFractal();
         }
     }
@@ -806,6 +1020,7 @@ namespace winrt::MandelbrotViewer::implementation
         {
             ApplyBookmark(bookmarks[static_cast<size_t>(index)]);
             m_zoomController->SyncTargetInputsFromCenter();
+            RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
             RenderFractal();
         }
     }
@@ -920,4 +1135,7 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::OnMovieCancelClick(IInspectable const&, RoutedEventArgs const&) { m_exportController->OnCancelOverlayClick(); }
     winrt::Windows::Foundation::IAsyncAction MainWindow::OnExportImageClick(IInspectable const&, RoutedEventArgs const&) { return m_exportController->ExportViewportAsync(false); }
     void MainWindow::OnCopyCoordsClick(IInspectable const&, RoutedEventArgs const&) { m_exportController->CopyMainCoordinates(); }
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnPasteConfigClick(IInspectable const&, RoutedEventArgs const&) { return m_exportController->PasteConfigFromClipboardAsync(); }
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnImportConfigClick(IInspectable const&, RoutedEventArgs const&) { return m_exportController->ImportConfigFromFileDialogAsync(); }
+    void MainWindow::OnWindowDrop(IInspectable const&, DragEventArgs const& e) { m_exportController->HandleWindowDropAsync(e); }
 }

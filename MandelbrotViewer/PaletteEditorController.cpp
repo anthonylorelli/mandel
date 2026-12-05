@@ -95,6 +95,125 @@ namespace winrt::MandelbrotViewer::implementation
         return settings;
     }
 
+    void PaletteEditorController::ApplySettings(const Mandelbrot::PaletteSettings& settings, bool recolorNow)
+    {
+        StopAnimationAndUncheck();
+
+        m_theme = settings.theme;
+        m_theme.RebuildLut();
+        m_frequency = (std::isfinite(settings.frequency) && settings.frequency > 0.0f)
+            ? settings.frequency
+            : 1.0f;
+        if (std::isfinite(settings.phaseOffset))
+        {
+            const float wrapped = settings.phaseOffset - std::floor(settings.phaseOffset);
+            m_phaseOffset = (wrapped >= 1.0f) ? 0.0f : wrapped;
+        }
+        else
+        {
+            m_phaseOffset = 0.0f;
+        }
+        m_invertColors = settings.invert;
+        m_interiorColor = settings.interiorColor;
+        m_histogramEqualize = settings.histogramEqualize;
+        m_lighting = settings.lighting;
+        if (!std::isfinite(m_lighting.azimuthDeg)) m_lighting.azimuthDeg = 135.0f;
+        m_lighting.azimuthDeg = std::fmod(m_lighting.azimuthDeg, 360.0f);
+        if (m_lighting.azimuthDeg < 0.0f) m_lighting.azimuthDeg += 360.0f;
+        if (!std::isfinite(m_lighting.elevationDeg))
+        {
+            m_lighting.elevationDeg = 45.0f;
+        }
+        else
+        {
+            m_lighting.elevationDeg = std::clamp(
+                m_lighting.elevationDeg,
+                Mandelbrot::DirectionalLightingParams::MinElevationDeg,
+                Mandelbrot::DirectionalLightingParams::MaxElevationDeg);
+        }
+        if (!std::isfinite(m_lighting.strength))
+        {
+            m_lighting.strength = 1.0f;
+        }
+        else
+        {
+            m_lighting.strength = std::clamp(
+                m_lighting.strength,
+                Mandelbrot::DirectionalLightingParams::MinStrength,
+                Mandelbrot::DirectionalLightingParams::MaxStrength);
+        }
+
+        ++m_paletteVersion;
+        m_cachedLiveColorRequest.reset();
+
+        {
+            ScopedEventSuppress suppress(m_window.SuppressEventDepth());
+
+            SyncPresetComboToCurrentPreset();
+
+            if (auto freqSlider = m_window.FrequencySlider())
+            {
+                freqSlider.Value(std::clamp(static_cast<double>(m_frequency), freqSlider.Minimum(), freqSlider.Maximum()));
+            }
+            if (auto freqText = m_window.FrequencyValueText())
+            {
+                const int decimals = (m_frequency < 0.01f) ? 4 : ((m_frequency < 0.1f) ? 3 : 2);
+                freqText.Text(FormatFloat(m_frequency, decimals) + L"x");
+            }
+
+            SyncPhaseSliderFromOffset();
+
+            if (auto invertCb = m_window.InvertCheckBox())
+            {
+                invertCb.IsChecked(m_invertColors);
+            }
+            if (auto histToggle = m_window.HistogramToggle())
+            {
+                histToggle.IsOn(m_histogramEqualize);
+            }
+            if (auto lightToggle = m_window.LightingToggle())
+            {
+                lightToggle.IsOn(m_lighting.enabled);
+            }
+            if (auto lightPanel = m_window.LightingSettingsPanel())
+            {
+                lightPanel.Visibility(m_lighting.enabled ? Visibility::Visible : Visibility::Collapsed);
+            }
+            if (auto azSlider = m_window.LightAzimuthSlider())
+            {
+                azSlider.Value(std::clamp(static_cast<double>(m_lighting.azimuthDeg), azSlider.Minimum(), azSlider.Maximum()));
+            }
+            if (auto azText = m_window.LightAzimuthValueText())
+            {
+                azText.Text(winrt::to_hstring(static_cast<int>(std::lround(m_lighting.azimuthDeg))) + L"\u00B0");
+            }
+            if (auto elSlider = m_window.LightElevationSlider())
+            {
+                elSlider.Value(std::clamp(static_cast<double>(m_lighting.elevationDeg), elSlider.Minimum(), elSlider.Maximum()));
+            }
+            if (auto elText = m_window.LightElevationValueText())
+            {
+                elText.Text(winrt::to_hstring(static_cast<int>(std::lround(m_lighting.elevationDeg))) + L"\u00B0");
+            }
+            if (auto strSlider = m_window.LightStrengthSlider())
+            {
+                strSlider.Value(std::clamp(static_cast<double>(m_lighting.strength), strSlider.Minimum(), strSlider.Maximum()));
+            }
+            if (auto strText = m_window.LightStrengthValueText())
+            {
+                strText.Text(FormatFloat(m_lighting.strength, 2));
+            }
+        }
+
+        PopulateStopSelector();
+        UpdateGradientPreview();
+
+        if (recolorNow)
+        {
+            RecolorBuffers();
+        }
+    }
+
     std::shared_ptr<const Mandelbrot::RenderColorRequest> PaletteEditorController::GetLiveColorRequest()
     {
         if (!m_cachedLiveColorRequest || m_cachedLiveColorVersion != m_paletteVersion)

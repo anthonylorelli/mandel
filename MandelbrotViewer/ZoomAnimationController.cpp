@@ -196,14 +196,19 @@ namespace winrt::MandelbrotViewer::implementation
     {
         m_renderingRevoker.revoke();
         m_stagedFrame.hasFrame = false;
+        const bool wasAnimating = m_isZoomAnimating;
         auto& cfg = m_window.Config();
-        if (m_isZoomAnimating && m_window.HasPresentation())
+        if (wasAnimating && m_window.HasPresentation())
         {
             const auto view = m_window.PresentationCamera();
             cfg.SetCenter(view.hpCenterX, view.hpCenterY);
             cfg.zoom = view.zoom;
         }
         m_isZoomAnimating = false;
+        if (wasAnimating && !m_window.IsClosed())
+        {
+            m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+        }
         if (auto* renderer = m_window.MainRenderer())
         {
             renderer->ClearReferenceAnchor();

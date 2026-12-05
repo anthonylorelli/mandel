@@ -1,9 +1,11 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "ConsoleLauncher.h"
+#include "ImageExport.h"
 #include "MovieCli.h"
 #include "MovieExport.h"
 #include "ViewState.h"
+#include "ViewStateJson.h"
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -795,3 +797,45 @@ TEST_CASE(MovieCli, Phase2ARegressionsEvenDimsFractalResetAndFlagPrecedence)
     ASSERT_EQ(1080, resThenWidth.options.plan.height);
 }
 
+TEST_CASE(MovieCli, CliLoadsEmbeddedConfigFromExportedPngWithOverrides)
+{
+    // Export a PNG with embedded ViewState metadata.
+    ViewState src{};
+    src.config.fractalType = FractalType::Tricorn;
+    src.config.SetCenter(BigFloat("-0.351234567890123456"), BigFloat("0.625987654321098765"));
+    src.config.zoom = 128.0;
+    src.config.maxIterations = 900;
+    src.config.coloringMode = ColoringMode::StripeAverage;
+    src.palette.theme.SetPreset(PresetTheme::Cyberpunk);
+    src.palette.histogramEqualize = true;
+
+    TempFile metaPng(L".png");
+    const std::vector<uint32_t> px(16, 0xFF334455u);
+    WritePngFile(metaPng.path.wstring(), 4, 4, px.data(), SerializeViewStateUtf8(src));
+
+    // Load directly via --config <exported.png> and override theme via CLI flag.
+    const auto parsed = ParseMovieCli({
+        L"--export-image", L"reexport.png",
+        L"--config", metaPng.path.wstring(),
+        L"--theme", L"viridis"
+    });
+    ASSERT_TRUE(parsed.action == CliAction::ExportImage);
+    ASSERT_TRUE(parsed.imageOptions.plan.view.fractalType == FractalType::Tricorn);
+    ASSERT_NEAR(128.0, parsed.imageOptions.plan.view.zoom, 1e-9);
+    ASSERT_EQ(900, parsed.imageOptions.plan.view.maxIterations);
+    ASSERT_TRUE(parsed.imageOptions.plan.view.coloringMode == ColoringMode::StripeAverage);
+    ASSERT_TRUE(parsed.imageOptions.plan.palette.histogramEqualize);
+    ASSERT_TRUE(parsed.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Viridis);
+    ASSERT_LT(std::abs((parsed.imageOptions.plan.view.hpCenterX - src.config.hpCenterX).ToDouble()), 1e-16);
+    ASSERT_LT(std::abs((parsed.imageOptions.plan.view.hpCenterY - src.config.hpCenterY).ToDouble()), 1e-16);
+
+    // Plain PNG without embedded metadata fails cleanly with CliAction::Error.
+    TempFile plainPng(L".png");
+    WritePngFile(plainPng.path.wstring(), 4, 4, px.data());
+    const auto missing = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--config", plainPng.path.wstring()
+    });
+    ASSERT_TRUE(missing.action == CliAction::Error);
+    ASSERT_FALSE(missing.errorMessage.empty());
+}

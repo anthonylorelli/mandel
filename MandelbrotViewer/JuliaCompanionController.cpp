@@ -52,6 +52,68 @@ namespace winrt::MandelbrotViewer::implementation
         m_window.Palette().RecolorBitmap(m_bitmap, m_displayedConfig, m_iterations, m_samples);
     }
 
+    void JuliaCompanionController::RestoreState(
+        bool visible,
+        Mandelbrot::FractalType type,
+        const Mandelbrot::BigFloat& juliaX,
+        const Mandelbrot::BigFloat& juliaY,
+        const Mandelbrot::BigFloat& centerX,
+        const Mandelbrot::BigFloat& centerY,
+        double zoom)
+    {
+        if (m_window.IsClosed()) return;
+        StopTravel(false);
+        m_drag.Reset();
+        if (m_window.JuliaSurface()) m_window.JuliaSurface().ReleasePointerCaptures();
+
+        const bool effectiveVisible = visible && Mandelbrot::SupportsJuliaCompanion(type);
+        m_visible = effectiveVisible;
+        {
+            ScopedEventSuppress suppress(m_window.SuppressEventDepth());
+            if (m_window.ShowJuliaToggle()) m_window.ShowJuliaToggle().IsOn(effectiveVisible);
+        }
+        m_window.JuliaPane().Visibility(effectiveVisible ? Visibility::Visible : Visibility::Collapsed);
+        m_window.JuliaSettingsPanel().Visibility(effectiveVisible ? Visibility::Visible : Visibility::Collapsed);
+        UpdateLayout();
+
+        if (!effectiveVisible)
+        {
+            if (m_renderer) m_renderer->Cancel();
+            m_hasFrame = false;
+            m_preserveViewOnFirstSize = false;
+            m_window.JuliaPointMarker().Visibility(Visibility::Collapsed);
+            return;
+        }
+
+        if (!m_renderer)
+        {
+            m_renderer = m_window.CreateBackgroundRenderer([](MainWindow& w)
+            {
+                w.Julia().OnRenderCompleted();
+            });
+        }
+
+        m_initialized = true;
+        m_config.fractalType = type;
+        m_config.juliaSet = true;
+        m_config.juliaX = juliaX;
+        m_config.juliaY = juliaY;
+        m_config.SetCenter(centerX, centerY);
+        m_config.zoom = std::isfinite(zoom)
+            ? std::clamp(zoom, Mandelbrot::MinZoom, Mandelbrot::MaxZoom)
+            : 1.0;
+        m_config.renderStride = 1;
+        m_config.edgeRefine = true;
+        m_preserveViewOnFirstSize = !m_sized;
+
+        UpdateParameterReadout(m_config);
+        UpdateMarker();
+        if (!UpdateViewportMetrics(m_window.RasterizationScale()))
+        {
+            Render();
+        }
+    }
+
     void JuliaCompanionController::OnViewToggled()
     {
         if (m_window.IsSuppressingEvents() || m_window.IsClosed()) return;
@@ -67,7 +129,9 @@ namespace winrt::MandelbrotViewer::implementation
             StopTravel(false);
             if (m_renderer) m_renderer->Cancel();
             m_hasFrame = false;
+            m_preserveViewOnFirstSize = false;
             m_window.JuliaPointMarker().Visibility(Visibility::Collapsed);
+            m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
             return;
         }
         if (!m_renderer)
@@ -87,6 +151,7 @@ namespace winrt::MandelbrotViewer::implementation
             {
                 Render();
             }
+            m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
         }
         UpdateMarker();
     }
@@ -156,16 +221,21 @@ namespace winrt::MandelbrotViewer::implementation
         SelectParameter(view.hpCenterX, view.hpCenterY);
     }
 
-    void JuliaCompanionController::SelectParameter(const Mandelbrot::BigFloat& x, const Mandelbrot::BigFloat& y)
+    void JuliaCompanionController::SelectParameter(const Mandelbrot::BigFloat& x, const Mandelbrot::BigFloat& y, bool recordHistory)
     {
         StopTravel(false);
         m_initialized = true;
+        m_preserveViewOnFirstSize = false;
         m_config.fractalType = m_window.Config().fractalType;
         m_config.juliaX = x;
         m_config.juliaY = y;
         Mandelbrot::ResetJuliaView(m_config);
         UpdateParameterReadout(m_config);
         UpdateMarker();
+        if (recordHistory)
+        {
+            m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+        }
         Render();
     }
 
@@ -299,6 +369,10 @@ namespace winrt::MandelbrotViewer::implementation
         {
             UpdateParameterReadout(m_config);
             UpdateMarker();
+            if (renderFinalFrame)
+            {
+                m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+            }
         }
         if (renderFinalFrame) Render();
     }
@@ -358,11 +432,12 @@ namespace winrt::MandelbrotViewer::implementation
 
         m_config.width = width;
         m_config.height = height;
-        if (!m_sized || m_traveling)
+        if ((!m_sized && !m_preserveViewOnFirstSize) || m_traveling)
         {
             Mandelbrot::ResetJuliaView(m_config);
             if (m_traveling) m_config.renderStride = 2;
         }
+        m_preserveViewOnFirstSize = false;
         m_sized = true;
         Render();
         return true;
@@ -436,11 +511,16 @@ namespace winrt::MandelbrotViewer::implementation
         m_window.JuliaTimingText().Text(timing.str());
     }
 
-    void JuliaCompanionController::ApplyZoom(double factor, double pivotPx, double pivotPy)
+    void JuliaCompanionController::ApplyZoom(
+        double factor,
+        double pivotPx,
+        double pivotPy,
+        Mandelbrot::NavigationCommitKind commitKind)
     {
         if (!m_visible) return;
         Mandelbrot::MandelbrotEngine::ZoomViewport(m_config, factor, pivotPx, pivotPy);
         m_config.renderStride = 1;
+        m_window.RecordNavigationPoint(commitKind);
         Render();
     }
 
@@ -463,6 +543,10 @@ namespace winrt::MandelbrotViewer::implementation
     {
         const auto release = EndViewportDrag(m_drag, m_window.JuliaSurface(), e);
         if (!release.wasDragging) return;
+        if (release.hasMoved)
+        {
+            m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+        }
         if (!m_traveling && m_config.renderStride != 1)
         {
             m_config.renderStride = 1;
@@ -475,7 +559,7 @@ namespace winrt::MandelbrotViewer::implementation
         double factor = 1.0, pivotPx = 0.0, pivotPy = 0.0;
         if (ComputeWheelZoom(m_window.JuliaSurface(), e, m_window.RasterizationScale(), factor, pivotPx, pivotPy))
         {
-            ApplyZoom(factor, pivotPx, pivotPy);
+            ApplyZoom(factor, pivotPx, pivotPy, Mandelbrot::NavigationCommitKind::CoalescedZoom);
         }
     }
 
@@ -483,24 +567,25 @@ namespace winrt::MandelbrotViewer::implementation
     {
         double pivotPx = 0.0, pivotPy = 0.0;
         ComputeDoubleTapZoom(m_window.JuliaSurface(), e, m_window.RasterizationScale(), pivotPx, pivotPy);
-        ApplyZoom(2.0, pivotPx, pivotPy);
+        ApplyZoom(2.0, pivotPx, pivotPy, Mandelbrot::NavigationCommitKind::Discrete);
     }
 
     void JuliaCompanionController::OnZoomInClick()
     {
         const auto [px, py] = ViewportCenterPivot(m_config.width, m_config.height);
-        ApplyZoom(1.25, px, py);
+        ApplyZoom(1.25, px, py, Mandelbrot::NavigationCommitKind::CoalescedZoom);
     }
 
     void JuliaCompanionController::OnZoomOutClick()
     {
         const auto [px, py] = ViewportCenterPivot(m_config.width, m_config.height);
-        ApplyZoom(0.8, px, py);
+        ApplyZoom(0.8, px, py, Mandelbrot::NavigationCommitKind::CoalescedZoom);
     }
 
     void JuliaCompanionController::OnResetClick()
     {
         Mandelbrot::ResetJuliaView(m_config);
+        m_window.RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
         Render();
     }
 

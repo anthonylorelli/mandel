@@ -261,7 +261,7 @@ namespace Mandelbrot
             L"  --cycle-speed <cycles/s>     Animate palette phase during movie (-5.0..5.0, default: 0.0)\n"
             L"\n"
             L"View & Source Options (shared by --ascii, --export-image, and --export-movie):\n"
-            L"  --config <file.json>         Load view & theme JSON from 'Copy Coordinates & Config'\n"
+            L"  --config <file.json|.png>    Load view & theme from JSON or an exported PNG\n"
             L"  --fractal <name>             mandelbrot (default), burning-ship, tricorn, celtic,\n"
             L"                               buffalo, cubic-multibrot, phoenix, newton\n"
             L"  --bookmark <name>            Load starting view from a built-in landmark bookmark\n"

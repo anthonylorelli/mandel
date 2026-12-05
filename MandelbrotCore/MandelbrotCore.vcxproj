@@ -158,6 +158,8 @@
     <ClInclude Include="ConsoleTerminal.h" />
     <ClInclude Include="AsciiRasterizer.h" />
     <ClInclude Include="ViewStateJson.h" />
+    <ClInclude Include="PngMetadata.h" />
+    <ClInclude Include="NavigationHistory.h" />
     <ClInclude Include="MovieCli.h" />
     <ClInclude Include="MovieZoomPyramid.h" />
   </ItemGroup>
@@ -169,6 +171,7 @@
     <ClCompile Include="MovieWriter.cpp" />
     <ClCompile Include="MovieFrameRenderer.cpp" />
     <ClCompile Include="ImageExport.cpp" />
+    <ClCompile Include="PngMetadata.cpp" />
     <ClCompile Include="MovieExport.cpp" />
     <ClCompile Include="ConsoleAscii.cpp" />
     <ClCompile Include="ConsoleTerminal.cpp" />

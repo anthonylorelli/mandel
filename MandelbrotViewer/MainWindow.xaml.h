@@ -6,6 +6,7 @@
 #include "FramePresentation.h"
 #include "JuliaCompanionController.h"
 #include "MandelbrotEngine.h"
+#include "NavigationHistory.h"
 #include "PaletteEditorController.h"
 #include "ViewState.h"
 #include "ViewportInteractionHelper.h"
@@ -44,6 +45,12 @@ namespace winrt::MandelbrotViewer::implementation
         winrt::Windows::Foundation::IAsyncAction OnJuliaExportClick(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnJuliaCopyCoordsClick(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+        // Window-level drag & drop and mouse side-button navigation
+        void OnWindowDragOver(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::DragEventArgs const& e);
+        void OnWindowDragLeave(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::DragEventArgs const& e);
+        void OnWindowDrop(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::DragEventArgs const& e);
+        void OnWindowPointerPressed(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+
         // Viewport interaction
         void OnViewportSizeChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const& e);
         void OnViewportPointerPressed(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
@@ -53,6 +60,8 @@ namespace winrt::MandelbrotViewer::implementation
         void OnViewportDoubleTapped(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const& e);
 
         // Overlay & HUD buttons
+        void OnNavigateBackClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnNavigateForwardClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnOverlayZoomToggleClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnZoomInClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnZoomOutClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -78,6 +87,10 @@ namespace winrt::MandelbrotViewer::implementation
         void OnToggleFullScreenClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnFullScreenAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
         void OnEscapeAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnNavigateBackAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnNavigateForwardAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnPasteConfigAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnImportFileAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
 
         // Sidebar parameters
         void OnFractalTypeSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
@@ -112,6 +125,8 @@ namespace winrt::MandelbrotViewer::implementation
         void OnMovieCancelClick(winrt::Windows::Foundation::IInspectable const&, winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         winrt::Windows::Foundation::IAsyncAction OnExportImageClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnCopyCoordsClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnPasteConfigClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnImportConfigClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         // Internal coordinator API used by controllers
         auto GetWeak() noexcept { return get_weak(); }
@@ -158,6 +173,14 @@ namespace winrt::MandelbrotViewer::implementation
         void ResetMainDrag();
         void UpdateHud(double fractalTimeMs, double colorTimeMs);
         void SyncMaxIterationsUi(int value, int sliderThreshold = 0);
+        void ApplyImportedViewState(
+            const Mandelbrot::ViewState& state,
+            bool loadedIterations,
+            wchar_t const* successMessage);
+        void RecordNavigationPoint(Mandelbrot::NavigationCommitKind kind);
+        void NavigateBack();
+        void NavigateForward();
+        void UpdateNavigationHistoryButtons();
         void UpdatePlayStopVisual(
             winrt::Microsoft::UI::Xaml::Controls::FontIcon const& icon,
             winrt::Microsoft::UI::Xaml::UIElement const& button,
@@ -186,9 +209,16 @@ namespace winrt::MandelbrotViewer::implementation
 
         void InitializeControls();
         void PopulateBookmarks();
+        void SyncFractalTypeChrome(Mandelbrot::FractalType type);
         void ApplyBookmark(const Mandelbrot::BookmarkLocation& bookmark, bool selectComboIndex = false, int comboIndex = 0);
+        Mandelbrot::NavigationSnapshot CaptureNavigationSnapshot() const;
+        void ApplyNavigationSnapshot(const Mandelbrot::NavigationSnapshot& snapshot);
         void OnRenderCompleted();
-        void ApplyZoom(double factor, double centerPivotX, double centerPivotY);
+        void ApplyZoom(
+            double factor,
+            double centerPivotX,
+            double centerPivotY,
+            Mandelbrot::NavigationCommitKind commitKind = Mandelbrot::NavigationCommitKind::CoalescedZoom);
         void SetSidebarVisible(bool visible);
         void SetFullScreen(bool fullScreen);
         bool IsFullScreen();
@@ -209,6 +239,10 @@ namespace winrt::MandelbrotViewer::implementation
         std::vector<uint32_t> m_displayedPixels;
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_bitmap{ nullptr };
         ViewportDragState m_mainDrag{};
+
+        // Bounded Back/Forward navigation history
+        Mandelbrot::NavigationHistory m_navHistory{};
+        bool m_isRestoringNavigation{ false };
 
         bool m_hasCurrentFrame{ false };
         bool m_hasPresentation{ false };

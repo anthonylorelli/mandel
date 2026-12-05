@@ -191,11 +191,13 @@ namespace winrt::MandelbrotViewer::implementation
         const auto point = e.GetCurrentPoint(surface);
         const bool isLeftRelease =
             point.Properties().PointerUpdateKind() == Microsoft::UI::Input::PointerUpdateKind::LeftButtonReleased;
-        const bool wasClick = !state.hasMoved && isLeftRelease;
+        const bool hasMoved = state.hasMoved;
+        const bool wasClick = !hasMoved && isLeftRelease;
 
         state.isDragging = false;
+        state.hasMoved = false;
         surface.ReleasePointerCapture(e.Pointer());
-        return { true, wasClick, point.Position() };
+        return { true, wasClick, hasMoved, point.Position() };
     }
 
     bool ComputeWheelZoom(

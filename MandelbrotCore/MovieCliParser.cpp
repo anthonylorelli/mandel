@@ -1,4 +1,5 @@
 #include "MovieCli.h"
+#include "PngMetadata.h"
 #include "ViewStateJson.h"
 #include "JuliaView.h"
 #include "ViewportNavigation.h"
@@ -1046,18 +1047,17 @@ namespace Mandelbrot
             bool configLoadedIterations = false;
             bool configWasJulia = false;
 
-            // 1. Optional JSON config file (base view & theme).
+            // 1. Optional JSON or exported PNG config file (base view & theme).
             if (flags.configPath)
             {
-                std::ifstream file{ std::filesystem::path(*flags.configPath), std::ios::binary };
-                if (!file)
+                std::string contents;
+                try
                 {
-                    throw CliParseError{ L"Cannot open config file: " + *flags.configPath };
+                    contents = LoadViewStateJsonFromFile(std::filesystem::path(*flags.configPath));
                 }
-                std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                if (contents.empty())
+                catch (const std::exception& ex)
                 {
-                    throw CliParseError{ L"Config file is empty: " + *flags.configPath };
+                    throw CliParseError{ detail::Utf8ToWide(ex.what()) + L" (" + *flags.configPath + L")" };
                 }
                 ApplyViewStateJson(contents, plan, configLoadedIterations);
                 configWasJulia = plan.start.juliaSet;

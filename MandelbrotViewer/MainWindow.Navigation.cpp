@@ -5,13 +5,247 @@
 #include "ViewportInteractionHelper.h"
 #include "ViewState.h"
 
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
+
+#include <algorithm>
+#include <chrono>
+
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 
 namespace winrt::MandelbrotViewer::implementation
 {
-    void MainWindow::ApplyZoom(double factor, double pivotX, double pivotY)
+    namespace
+    {
+        int64_t NowMonotonicMs() noexcept
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
+    Mandelbrot::NavigationSnapshot MainWindow::CaptureNavigationSnapshot() const
+    {
+        Mandelbrot::NavigationSnapshot snap{};
+        snap.fractalType = m_config.fractalType;
+        snap.centerX = m_config.hpCenterX;
+        snap.centerY = m_config.hpCenterY;
+        snap.zoom = m_config.zoom;
+        if (m_juliaController && m_juliaController->IsVisible())
+        {
+            const auto& jCfg = m_juliaController->CurrentConfig();
+            snap.juliaVisible = true;
+            snap.juliaX = jCfg.juliaX;
+            snap.juliaY = jCfg.juliaY;
+            snap.juliaCenterX = jCfg.hpCenterX;
+            snap.juliaCenterY = jCfg.hpCenterY;
+            snap.juliaZoom = jCfg.zoom;
+        }
+        return snap;
+    }
+
+    void MainWindow::UpdateNavigationHistoryButtons()
+    {
+        if (m_isClosed) return;
+        const bool blocked = m_exportController &&
+            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen());
+        if (NavigateBackButton())
+        {
+            NavigateBackButton().IsEnabled(!blocked && m_navHistory.CanGoBack());
+        }
+        if (NavigateForwardButton())
+        {
+            NavigateForwardButton().IsEnabled(!blocked && m_navHistory.CanGoForward());
+        }
+    }
+
+    void MainWindow::RecordNavigationPoint(Mandelbrot::NavigationCommitKind kind)
+    {
+        if (m_isClosed || m_isRestoringNavigation) return;
+        m_navHistory.Record(CaptureNavigationSnapshot(), kind, NowMonotonicMs());
+        UpdateNavigationHistoryButtons();
+    }
+
+    void MainWindow::ApplyNavigationSnapshot(const Mandelbrot::NavigationSnapshot& snapshot)
+    {
+        if (m_isClosed || (m_exportController &&
+            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+        {
+            return;
+        }
+
+        m_isRestoringNavigation = true;
+        auto restoreGuard = MakeScopeExit([this]()
+        {
+            m_isRestoringNavigation = false;
+            UpdateNavigationHistoryButtons();
+        });
+
+        if (m_zoomController && m_zoomController->IsAnimating())
+        {
+            m_zoomController->Stop(false);
+        }
+        if (m_juliaController)
+        {
+            m_juliaController->StopTravel(false);
+        }
+        ResetMainDrag();
+
+        const bool typeChanged = (m_config.fractalType != snapshot.fractalType);
+        m_config.fractalType = snapshot.fractalType;
+        m_config.SetCenter(snapshot.centerX, snapshot.centerY);
+        m_config.zoom = std::isfinite(snapshot.zoom)
+            ? std::clamp(snapshot.zoom, Mandelbrot::MinZoom, Mandelbrot::MaxZoom)
+            : 1.0;
+        m_config.renderStride = 1;
+        m_config.edgeRefine = true;
+        m_config.juliaSet = false;
+
+        if (typeChanged)
+        {
+            SyncFractalTypeChrome(snapshot.fractalType);
+        }
+        {
+            ScopedEventSuppress suppress(m_suppressEventDepth);
+            if (BookmarksComboBox()) BookmarksComboBox().SelectedIndex(-1);
+        }
+
+        if (m_autoScaleIterations)
+        {
+            const int recommended = Mandelbrot::MandelbrotEngine::RecommendMaxIterations(
+                m_config.zoom, m_config.fractalType, m_baseIterations);
+            m_config.maxIterations = recommended;
+            SyncMaxIterationsUi(recommended);
+        }
+
+        if (m_juliaController)
+        {
+            m_juliaController->RestoreState(
+                snapshot.juliaVisible,
+                snapshot.fractalType,
+                snapshot.juliaX,
+                snapshot.juliaY,
+                snapshot.juliaCenterX,
+                snapshot.juliaCenterY,
+                snapshot.juliaZoom);
+        }
+
+        if (m_zoomController)
+        {
+            m_zoomController->SyncTargetInputsFromCenter();
+        }
+
+        RenderFractal();
+    }
+
+    void MainWindow::NavigateBack()
+    {
+        if (m_isClosed || (m_exportController &&
+            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+        {
+            return;
+        }
+        if (const auto target = m_navHistory.GoBack())
+        {
+            ApplyNavigationSnapshot(*target);
+        }
+        else
+        {
+            UpdateNavigationHistoryButtons();
+        }
+    }
+
+    void MainWindow::NavigateForward()
+    {
+        if (m_isClosed || (m_exportController &&
+            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+        {
+            return;
+        }
+        if (const auto target = m_navHistory.GoForward())
+        {
+            ApplyNavigationSnapshot(*target);
+        }
+        else
+        {
+            UpdateNavigationHistoryButtons();
+        }
+    }
+
+    void MainWindow::OnNavigateBackClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        NavigateBack();
+    }
+
+    void MainWindow::OnNavigateForwardClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        NavigateForward();
+    }
+
+    void MainWindow::OnWindowPointerPressed(IInspectable const&, Input::PointerRoutedEventArgs const& e)
+    {
+        if (m_isClosed || (m_exportController &&
+            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+        {
+            return;
+        }
+        const auto kind = e.GetCurrentPoint(WindowRoot()).Properties().PointerUpdateKind();
+        if (kind == Microsoft::UI::Input::PointerUpdateKind::XButton1Pressed)
+        {
+            NavigateBack();
+            e.Handled(true);
+        }
+        else if (kind == Microsoft::UI::Input::PointerUpdateKind::XButton2Pressed)
+        {
+            NavigateForward();
+            e.Handled(true);
+        }
+    }
+
+    void MainWindow::OnWindowDragOver(IInspectable const&, DragEventArgs const& e)
+    {
+        if (m_isClosed || (m_exportController &&
+            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+        {
+            e.AcceptedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::None);
+            if (DropTargetOverlay()) DropTargetOverlay().Visibility(Visibility::Collapsed);
+            return;
+        }
+
+        auto dataView = e.DataView();
+        const bool canAccept = dataView && (
+            dataView.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()) ||
+            dataView.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::Text()));
+
+        if (canAccept)
+        {
+            e.AcceptedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
+            if (auto ui = e.DragUIOverride())
+            {
+                ui.Caption(L"Load fractal view");
+                ui.IsCaptionVisible(true);
+                ui.IsGlyphVisible(true);
+            }
+            if (DropTargetOverlay()) DropTargetOverlay().Visibility(Visibility::Visible);
+        }
+        else
+        {
+            e.AcceptedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::None);
+            if (DropTargetOverlay()) DropTargetOverlay().Visibility(Visibility::Collapsed);
+        }
+    }
+
+    void MainWindow::OnWindowDragLeave(IInspectable const&, DragEventArgs const&)
+    {
+        if (DropTargetOverlay()) DropTargetOverlay().Visibility(Visibility::Collapsed);
+    }
+
+    void MainWindow::ApplyZoom(
+        double factor,
+        double pivotX,
+        double pivotY,
+        Mandelbrot::NavigationCommitKind commitKind)
     {
         if (m_currentPixelWidth <= 0 || m_currentPixelHeight <= 0) return;
         if (m_zoomController->IsAnimating()) m_zoomController->Stop(false);
@@ -27,6 +261,7 @@ namespace winrt::MandelbrotViewer::implementation
             SyncMaxIterationsUi(recommended);
         }
 
+        RecordNavigationPoint(commitKind);
         RenderFractal();
     }
 
@@ -60,6 +295,11 @@ namespace winrt::MandelbrotViewer::implementation
         const auto release = EndViewportDrag(m_mainDrag, FractalSurface(), e);
         if (!release.wasDragging) return;
 
+        if (release.hasMoved)
+        {
+            RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+        }
+
         if (release.wasClick && m_juliaController->IsVisible() && m_hasPresentation)
         {
             const double px = Mandelbrot::DipCanvasToPhysicalCanvas(release.dipPosition.X, m_rasterScale);
@@ -81,7 +321,7 @@ namespace winrt::MandelbrotViewer::implementation
         double factor = 1.0, pivotPx = 0.0, pivotPy = 0.0;
         if (ComputeWheelZoom(FractalSurface(), e, m_rasterScale, factor, pivotPx, pivotPy))
         {
-            ApplyZoom(factor, pivotPx, pivotPy);
+            ApplyZoom(factor, pivotPx, pivotPy, Mandelbrot::NavigationCommitKind::CoalescedZoom);
         }
     }
 
@@ -89,19 +329,19 @@ namespace winrt::MandelbrotViewer::implementation
     {
         double pivotPx = 0.0, pivotPy = 0.0;
         ComputeDoubleTapZoom(FractalSurface(), e, m_rasterScale, pivotPx, pivotPy);
-        ApplyZoom(2.0, pivotPx, pivotPy);
+        ApplyZoom(2.0, pivotPx, pivotPy, Mandelbrot::NavigationCommitKind::Discrete);
     }
 
     void MainWindow::OnZoomInClick(IInspectable const&, RoutedEventArgs const&)
     {
         const auto [px, py] = ViewportCenterPivot(m_currentPixelWidth, m_currentPixelHeight);
-        ApplyZoom(1.25, px, py);
+        ApplyZoom(1.25, px, py, Mandelbrot::NavigationCommitKind::CoalescedZoom);
     }
 
     void MainWindow::OnZoomOutClick(IInspectable const&, RoutedEventArgs const&)
     {
         const auto [px, py] = ViewportCenterPivot(m_currentPixelWidth, m_currentPixelHeight);
-        ApplyZoom(0.8, px, py);
+        ApplyZoom(0.8, px, py, Mandelbrot::NavigationCommitKind::CoalescedZoom);
     }
 
     void MainWindow::OnResetViewClick(IInspectable const&, RoutedEventArgs const&)
@@ -126,6 +366,7 @@ namespace winrt::MandelbrotViewer::implementation
         }
 
         m_zoomController->SyncTargetInputsFromCenter();
+        RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
         RenderFractal();
     }
 
@@ -243,6 +484,42 @@ namespace winrt::MandelbrotViewer::implementation
         {
             SetSidebarVisible(!m_isSidebarVisible);
         }
+        e.Handled(true);
+    }
+
+    void MainWindow::OnNavigateBackAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        NavigateBack();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnNavigateForwardAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        NavigateForward();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnPasteConfigAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        m_exportController->PasteConfigFromClipboardAsync();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnImportFileAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        m_exportController->ImportConfigFromFileDialogAsync();
         e.Handled(true);
     }
 }
