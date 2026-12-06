@@ -1,10 +1,15 @@
 #include "pch.h"
 #include "PaletteEditorController.h"
 #include "MainWindow.xaml.h"
+#include "PaletteTools.h"
 #include "ViewportInteractionHelper.h"
 
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <random>
 #include <sstream>
 
 using namespace winrt;
@@ -14,6 +19,54 @@ using namespace Microsoft::UI::Xaml::Media::Imaging;
 
 namespace winrt::MandelbrotViewer::implementation
 {
+    namespace
+    {
+        ComboBoxItem MakeSwatchComboItem(const Mandelbrot::ColorTheme& swatchTheme, std::wstring const& label)
+        {
+            Image img;
+            img.Source(CreatePaletteSwatchBitmap(swatchTheme, 44));
+            img.Width(44.0);
+            img.Height(14.0);
+            img.Stretch(Media::Stretch::Fill);
+
+            Border swatchBorder;
+            swatchBorder.Width(44.0);
+            swatchBorder.Height(14.0);
+            swatchBorder.CornerRadius(CornerRadius{ 3, 3, 3, 3 });
+            swatchBorder.BorderThickness(Thickness{ 1, 1, 1, 1 });
+            swatchBorder.VerticalAlignment(VerticalAlignment::Center);
+            if (const auto app = Application::Current())
+            {
+                if (const auto resources = app.Resources())
+                {
+                    if (const auto obj = resources.TryLookup(box_value(L"CardStrokeColorDefaultBrush")))
+                    {
+                        if (const auto brush = obj.try_as<Media::Brush>())
+                        {
+                            swatchBorder.BorderBrush(brush);
+                        }
+                    }
+                }
+            }
+            swatchBorder.Child(img);
+
+            TextBlock text;
+            text.Text(label);
+            text.VerticalAlignment(VerticalAlignment::Center);
+
+            StackPanel row;
+            row.Orientation(Orientation::Horizontal);
+            row.Spacing(8);
+            row.Children().Append(swatchBorder);
+            row.Children().Append(text);
+
+            ComboBoxItem item;
+            item.Content(row);
+            Automation::AutomationProperties::SetName(item, label);
+            return item;
+        }
+    }
+
     PaletteEditorController::PaletteEditorController(MainWindow& window) noexcept
         : m_window(window)
     {
@@ -21,6 +74,17 @@ namespace winrt::MandelbrotViewer::implementation
 
     void PaletteEditorController::Initialize()
     {
+        try
+        {
+            std::random_device rd;
+            m_randomSeedCounter = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+        }
+        catch (...)
+        {
+            m_randomSeedCounter = static_cast<uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+        }
+
         {
             ScopedEventSuppress suppress(m_window.SuppressEventDepth());
 
@@ -28,16 +92,30 @@ namespace winrt::MandelbrotViewer::implementation
             m_previewBitmap = WriteableBitmap(256, 1);
             m_window.PalettePreviewImage().Source(m_previewBitmap);
 
-            // Populate Theme Presets plus a trailing "Custom Palette" entry so editing stops
-            // switches selection away from built-in presets and allows clean re-selection.
-            const auto& presets = Mandelbrot::GetAllPresets();
-            for (const auto& preset : presets)
+            // Populate Gradient Interpolation modes
+            if (auto interpCombo = m_window.GradientInterpolationComboBox())
             {
-                m_window.ThemePresetComboBox().Items().Append(box_value(Mandelbrot::GetPresetName(preset)));
+                interpCombo.Items().Clear();
+                for (const auto mode : Mandelbrot::GetAllGradientInterpolations())
+                {
+                    interpCombo.Items().Append(box_value(Mandelbrot::GetGradientInterpolationName(mode)));
+                }
+                interpCombo.SelectedIndex(0);
             }
-            m_window.ThemePresetComboBox().Items().Append(
-                box_value(Mandelbrot::GetPresetName(Mandelbrot::PresetTheme::Custom)));
-            m_window.ThemePresetComboBox().SelectedIndex(0);
+
+            // Populate Cosine Palette Presets
+            if (auto cosineCombo = m_window.CosinePresetComboBox())
+            {
+                cosineCombo.Items().Clear();
+                for (const auto& preset : Mandelbrot::GetCosinePalettePresets())
+                {
+                    cosineCombo.Items().Append(box_value(preset.name));
+                }
+                if (cosineCombo.Items().Size() > 0)
+                {
+                    cosineCombo.SelectedIndex(0);
+                }
+            }
 
             // Setup live palette phase animation timer
             auto weak = m_window.GetWeak();
@@ -54,6 +132,7 @@ namespace winrt::MandelbrotViewer::implementation
             PopulateStopSelector();
         }
 
+        RebuildPresetComboBox();
         UpdateGradientPreview();
     }
 
@@ -101,6 +180,7 @@ namespace winrt::MandelbrotViewer::implementation
 
         m_theme = settings.theme;
         m_theme.RebuildLut();
+        m_activeUserPaletteId.clear();
         m_frequency = (std::isfinite(settings.frequency) && settings.frequency > 0.0f)
             ? settings.frequency
             : 1.0f;
@@ -150,6 +230,7 @@ namespace winrt::MandelbrotViewer::implementation
             ScopedEventSuppress suppress(m_window.SuppressEventDepth());
 
             SyncPresetComboToCurrentPreset();
+            SyncInterpolationCombo();
 
             if (auto freqSlider = m_window.FrequencySlider())
             {
@@ -313,24 +394,115 @@ namespace winrt::MandelbrotViewer::implementation
         RecolorBuffers();
     }
 
-    void PaletteEditorController::SyncPresetComboToCurrentPreset()
+    void PaletteEditorController::RebuildPresetComboBox(std::string_view selectUserPaletteId)
     {
         auto combo = m_window.ThemePresetComboBox();
         if (!combo) return;
 
-        const auto& presets = Mandelbrot::GetAllPresets();
-        int desiredIndex = static_cast<int>(presets.size());
+        if (!selectUserPaletteId.empty())
+        {
+            m_activeUserPaletteId = std::string(selectUserPaletteId);
+        }
+
+        ScopedEventSuppress suppress(m_window.SuppressEventDepth());
+        combo.Items().Clear();
+        m_presetEntries.clear();
+
+        for (const auto preset : Mandelbrot::GetAllPresets())
+        {
+            Mandelbrot::ColorTheme previewTheme(preset);
+            combo.Items().Append(MakeSwatchComboItem(previewTheme, Mandelbrot::GetPresetName(preset)));
+            m_presetEntries.push_back(PresetComboEntry{ PresetComboEntry::Kind::BuiltIn, preset, {} });
+        }
+
+        for (const auto& userPal : m_window.Library().Palettes())
+        {
+            Mandelbrot::ColorTheme previewTheme;
+            previewTheme.SetInterpolation(userPal.interpolation);
+            previewTheme.SetStops(userPal.stops);
+            combo.Items().Append(MakeSwatchComboItem(previewTheme, L"\u2605 " + userPal.name));
+            m_presetEntries.push_back(PresetComboEntry{ PresetComboEntry::Kind::UserPalette, Mandelbrot::PresetTheme::Custom, userPal.id });
+        }
+
+        combo.Items().Append(MakeSwatchComboItem(m_theme, Mandelbrot::GetPresetName(Mandelbrot::PresetTheme::Custom)));
+        m_presetEntries.push_back(PresetComboEntry{ PresetComboEntry::Kind::Custom, Mandelbrot::PresetTheme::Custom, {} });
+
+        SyncPresetComboToCurrentPreset();
+    }
+
+    void PaletteEditorController::ApplyCustomPalette(
+        const std::vector<Mandelbrot::GradientStop>& stops,
+        Mandelbrot::GradientInterpolation interpolation,
+        std::string activeUserPaletteId)
+    {
+        if (stops.size() < 2) return;
+        m_theme.SetInterpolation(interpolation);
+        m_theme.SetStops(stops);
+        m_activeUserPaletteId = std::move(activeUserPaletteId);
+        ++m_paletteVersion;
+        m_cachedLiveColorRequest.reset();
+
+        SyncPresetComboToCurrentPreset();
+        SyncInterpolationCombo();
+        PopulateStopSelector();
+        UpdateGradientPreview();
+        RecolorBuffers();
+    }
+
+    void PaletteEditorController::SyncInterpolationCombo()
+    {
+        auto combo = m_window.GradientInterpolationComboBox();
+        if (!combo) return;
+        const auto& modes = Mandelbrot::GetAllGradientInterpolations();
+        int desired = 0;
+        for (size_t i = 0; i < modes.size(); ++i)
+        {
+            if (modes[i] == m_theme.Interpolation())
+            {
+                desired = static_cast<int>(i);
+                break;
+            }
+        }
+        if (combo.SelectedIndex() != desired)
+        {
+            ScopedEventSuppress suppress(m_window.SuppressEventDepth());
+            combo.SelectedIndex(desired);
+        }
+    }
+
+    void PaletteEditorController::SyncPresetComboToCurrentPreset()
+    {
+        auto combo = m_window.ThemePresetComboBox();
+        if (!combo || m_presetEntries.empty()) return;
+
+        int desiredIndex = static_cast<int>(m_presetEntries.size()) - 1;
         const auto current = m_theme.CurrentPreset();
         if (current != Mandelbrot::PresetTheme::Custom)
         {
-            for (size_t i = 0; i < presets.size(); ++i)
+            for (size_t i = 0; i < m_presetEntries.size(); ++i)
             {
-                if (presets[i] == current)
+                if (m_presetEntries[i].kind == PresetComboEntry::Kind::BuiltIn &&
+                    m_presetEntries[i].preset == current)
                 {
                     desiredIndex = static_cast<int>(i);
                     break;
                 }
             }
+        }
+        else if (!m_activeUserPaletteId.empty())
+        {
+            bool found = false;
+            for (size_t i = 0; i < m_presetEntries.size(); ++i)
+            {
+                if (m_presetEntries[i].kind == PresetComboEntry::Kind::UserPalette &&
+                    m_presetEntries[i].userPaletteId == m_activeUserPaletteId)
+                {
+                    desiredIndex = static_cast<int>(i);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) m_activeUserPaletteId.clear();
         }
 
         if (combo.SelectedIndex() != desiredIndex)
@@ -345,23 +517,86 @@ namespace winrt::MandelbrotViewer::implementation
         if (m_window.IsSuppressingEvents()) return;
 
         const int index = m_window.ThemePresetComboBox().SelectedIndex();
-        const auto& presets = Mandelbrot::GetAllPresets();
-        if (index >= 0 && index < static_cast<int>(presets.size()))
+        if (index < 0 || index >= static_cast<int>(m_presetEntries.size())) return;
+
+        const auto entry = m_presetEntries[static_cast<size_t>(index)];
+        if (entry.kind == PresetComboEntry::Kind::BuiltIn)
         {
-            m_theme.SetPreset(presets[static_cast<size_t>(index)]);
+            m_activeUserPaletteId.clear();
+            m_theme.SetPreset(entry.preset);
+            ++m_paletteVersion;
+            m_cachedLiveColorRequest.reset();
             UpdateGradientPreview();
             PopulateStopSelector();
             RecolorBuffers();
         }
-        else if (index == static_cast<int>(presets.size()))
+        else if (entry.kind == PresetComboEntry::Kind::UserPalette)
+        {
+            if (const auto* pal = m_window.Library().Store().FindPalette(entry.userPaletteId))
+            {
+                const auto stops = pal->stops;
+                const auto interp = pal->interpolation;
+                const auto id = pal->id;
+                ApplyCustomPalette(stops, interp, id);
+            }
+        }
+        else
         {
             // Keep existing stops intact when the user switches directly to "Custom Palette".
+            m_activeUserPaletteId.clear();
             if (m_theme.CurrentPreset() != Mandelbrot::PresetTheme::Custom)
             {
                 const auto stops = m_theme.Stops();
                 m_theme.SetStops(stops);
                 m_cachedLiveColorRequest.reset();
             }
+        }
+    }
+
+    void PaletteEditorController::OnGradientInterpolationSelectionChanged()
+    {
+        if (m_window.IsSuppressingEvents() || !m_window.GradientInterpolationComboBox()) return;
+        const int index = m_window.GradientInterpolationComboBox().SelectedIndex();
+        const auto& modes = Mandelbrot::GetAllGradientInterpolations();
+        if (index < 0 || index >= static_cast<int>(modes.size())) return;
+        if (m_theme.Interpolation() == modes[static_cast<size_t>(index)]) return;
+
+        m_theme.SetInterpolation(modes[static_cast<size_t>(index)]);
+        if (m_theme.CurrentPreset() == Mandelbrot::PresetTheme::Custom && !m_activeUserPaletteId.empty())
+        {
+            m_activeUserPaletteId.clear();
+            SyncPresetComboToCurrentPreset();
+        }
+        ++m_paletteVersion;
+        m_cachedLiveColorRequest.reset();
+        UpdateGradientPreview();
+        RecolorBuffers();
+    }
+
+    void PaletteEditorController::OnRandomizePaletteClick()
+    {
+        const uint64_t seed = ++m_randomSeedCounter;
+        const auto generated = Mandelbrot::GenerateHarmoniousPalette(seed);
+        ApplyCustomPalette(generated.stops, generated.interpolation);
+        if (m_window.HudTimingText())
+        {
+            m_window.HudTimingText().Text(winrt::hstring(L"Generated palette: " + generated.name));
+        }
+    }
+
+    void PaletteEditorController::OnApplyCosinePresetClick()
+    {
+        if (!m_window.CosinePresetComboBox()) return;
+        const int index = m_window.CosinePresetComboBox().SelectedIndex();
+        const auto presets = Mandelbrot::GetCosinePalettePresets();
+        if (index < 0 || index >= static_cast<int>(presets.size())) return;
+
+        const auto& preset = presets[static_cast<size_t>(index)];
+        const auto stops = Mandelbrot::SampleCosinePalette(preset.params, 17);
+        ApplyCustomPalette(stops, m_theme.Interpolation());
+        if (m_window.HudTimingText())
+        {
+            m_window.HudTimingText().Text(winrt::hstring(L"Applied cosine preset: ") + preset.name);
         }
     }
 
@@ -522,6 +757,7 @@ namespace winrt::MandelbrotViewer::implementation
     void PaletteEditorController::OnAddStopClick()
     {
         // Add a warm gold accent stop at the midpoint.
+        m_activeUserPaletteId.clear();
         m_theme.AddStop(0.5f, 255, 180, 0);
         SyncPresetComboToCurrentPreset();
         UpdateGradientPreview();
@@ -535,6 +771,7 @@ namespace winrt::MandelbrotViewer::implementation
         const int index = m_window.StopSelectorComboBox().SelectedIndex();
         if (index >= 0 && m_theme.Stops().size() > 2)
         {
+            m_activeUserPaletteId.clear();
             m_theme.RemoveStop(static_cast<size_t>(index));
             SyncPresetComboToCurrentPreset();
             UpdateGradientPreview();
@@ -556,6 +793,7 @@ namespace winrt::MandelbrotViewer::implementation
         if (index >= 0 && index < static_cast<int>(m_theme.Stops().size()))
         {
             const auto stop = m_theme.Stops()[static_cast<size_t>(index)];
+            m_activeUserPaletteId.clear();
             m_theme.UpdateStop(static_cast<size_t>(index), pos, stop.r, stop.g, stop.b);
             {
                 ScopedEventSuppress suppress(m_window.SuppressEventDepth());
@@ -592,6 +830,7 @@ namespace winrt::MandelbrotViewer::implementation
         if (index >= 0 && index < static_cast<int>(m_theme.Stops().size()))
         {
             const float pos = m_theme.Stops()[static_cast<size_t>(index)].position;
+            m_activeUserPaletteId.clear();
             m_theme.UpdateStop(static_cast<size_t>(index), pos, r, g, b);
             SyncPresetComboToCurrentPreset();
             UpdateGradientPreview();

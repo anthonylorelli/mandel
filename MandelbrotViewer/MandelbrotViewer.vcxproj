@@ -187,6 +187,7 @@
     <ClInclude Include="ZoomAnimationController.h" />
     <ClInclude Include="JuliaCompanionController.h" />
     <ClInclude Include="ExportDialogController.h" />
+    <ClInclude Include="UserLibraryController.h" />
     <ClInclude Include="resource.h" />
   </ItemGroup>
   <ItemGroup>
@@ -210,6 +211,7 @@
     <ClCompile Include="ZoomAnimationController.cpp" />
     <ClCompile Include="JuliaCompanionController.cpp" />
     <ClCompile Include="ExportDialogController.cpp" />
+    <ClCompile Include="UserLibraryController.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.g.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.Impl.g.cpp" />
     <ClCompile Include="$(IntermediateOutputPath)XamlLibMetadataProvider.g.cpp" />

@@ -173,8 +173,14 @@ namespace Mandelbrot
                << L"  \"lightAzimuth\": " << safeAzimuth << L",\n"
                << L"  \"lightElevation\": " << safeElevation << L",\n"
                << L"  \"lightStrength\": " << safeStrength << L",\n";
-        ss << L"  \"theme\": \"" << EscapeJsonString(GetPresetName(palette.theme.CurrentPreset())) << L"\",\n"
-           << L"  \"gradientStops\": [";
+        ss << L"  \"theme\": \"" << EscapeJsonString(GetPresetName(palette.theme.CurrentPreset())) << L"\",\n";
+        if (palette.theme.Interpolation() != GradientInterpolation::Srgb)
+        {
+            const std::string_view token(GetGradientInterpolationToken(palette.theme.Interpolation()));
+            std::wstring wideToken(token.begin(), token.end());
+            ss << L"  \"interpolation\": \"" << EscapeJsonString(wideToken) << L"\",\n";
+        }
+        ss << L"  \"gradientStops\": [";
         bool first = true;
         for (const auto& stop : palette.theme.Stops())
         {

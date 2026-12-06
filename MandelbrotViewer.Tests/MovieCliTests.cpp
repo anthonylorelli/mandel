@@ -839,3 +839,76 @@ TEST_CASE(MovieCli, CliLoadsEmbeddedConfigFromExportedPngWithOverrides)
     ASSERT_TRUE(missing.action == CliAction::Error);
     ASSERT_FALSE(missing.errorMessage.empty());
 }
+
+TEST_CASE(MovieCli, ParsesInterpolationAndExternalPaletteFileFlags)
+{
+    const std::wstring usage = MovieCliUsage();
+    ASSERT_TRUE(usage.find(L"--interpolation") != std::wstring::npos);
+    ASSERT_TRUE(usage.find(L"--palette-file") != std::wstring::npos);
+
+    TempFile mapFile(L".map");
+    {
+        std::ofstream f(mapFile.path, std::ios::binary);
+        f << "255 0 0\n0 255 0\n0 0 255\n";
+    }
+
+    TempFile ugrFile(L".ugr");
+    {
+        std::ofstream f(ugrFile.path, std::ios::binary);
+        f << "Sunset {\n"
+          << "gradient:\n"
+          << "  title=\"Sunset\" smooth=no\n"
+          << "  index=0 color=255\n"
+          << "  index=200 color=65535\n"
+          << "  index=399 color=16711680\n"
+          << "}\n";
+    }
+
+    // Movie export with --palette-file and --interpolation oklch
+    const auto movieOk = ParseMovieCli({
+        L"--export-movie", L"pal.mp4",
+        L"--theme", L"inferno",
+        L"--palette-file", mapFile.path.wstring(),
+        L"--interpolation", L"oklch"
+    });
+    ASSERT_TRUE(movieOk.action == CliAction::ExportMovie);
+    ASSERT_TRUE(movieOk.options.plan.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(3), movieOk.options.plan.palette.theme.Stops().size());
+    ASSERT_TRUE(movieOk.options.plan.palette.theme.Interpolation() == GradientInterpolation::OkLch);
+    ASSERT_EQ(255, movieOk.options.plan.palette.theme.Stops().front().r);
+    ASSERT_EQ(255, movieOk.options.plan.palette.theme.Stops().back().b);
+
+    // Last-flag-wins precedence: --palette followed by --theme viridis selects Viridis while preserving --interpolation oklab.
+    const auto themeWins = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--palette", ugrFile.path.wstring(),
+        L"--theme", L"viridis",
+        L"--interpolation", L"oklab"
+    });
+    ASSERT_TRUE(themeWins.action == CliAction::ExportImage);
+    ASSERT_TRUE(themeWins.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Viridis);
+    ASSERT_TRUE(themeWins.imageOptions.plan.palette.theme.Interpolation() == GradientInterpolation::OkLab);
+
+    // Image export loading Ultra Fractal .ugr via --palette alias (3 nodes + cyclic closure at 1.0).
+    const auto imageUgr = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--palette", ugrFile.path.wstring()
+    });
+    ASSERT_TRUE(imageUgr.action == CliAction::ExportImage);
+    ASSERT_TRUE(imageUgr.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(4), imageUgr.imageOptions.plan.palette.theme.Stops().size());
+    ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[0].r);
+    ASSERT_EQ(0, imageUgr.imageOptions.plan.palette.theme.Stops()[0].b);
+    ASSERT_EQ(0, imageUgr.imageOptions.plan.palette.theme.Stops()[2].r);
+    ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[2].b);
+    ASSERT_NEAR(1.0f, imageUgr.imageOptions.plan.palette.theme.Stops()[3].position, 1e-5f);
+    ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[3].r);
+
+    // Invalid interpolation value returns CliAction::Error.
+    const auto badInterp = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--interpolation", L"invalid-space"
+    });
+    ASSERT_TRUE(badInterp.action == CliAction::Error);
+    ASSERT_FALSE(badInterp.errorMessage.empty());
+}

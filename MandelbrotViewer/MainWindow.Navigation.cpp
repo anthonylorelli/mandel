@@ -49,7 +49,7 @@ namespace winrt::MandelbrotViewer::implementation
     {
         if (m_isClosed) return;
         const bool blocked = m_exportController &&
-            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen());
+            (m_exportController->IsBlockingExportActive() || IsModalDialogOpen());
         if (NavigateBackButton())
         {
             NavigateBackButton().IsEnabled(!blocked && m_navHistory.CanGoBack());
@@ -70,7 +70,7 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::ApplyNavigationSnapshot(const Mandelbrot::NavigationSnapshot& snapshot)
     {
         if (m_isClosed || (m_exportController &&
-            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+            (m_exportController->IsBlockingExportActive() || IsModalDialogOpen())))
         {
             return;
         }
@@ -142,7 +142,7 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::NavigateBack()
     {
         if (m_isClosed || (m_exportController &&
-            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+            (m_exportController->IsBlockingExportActive() || IsModalDialogOpen())))
         {
             return;
         }
@@ -159,7 +159,7 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::NavigateForward()
     {
         if (m_isClosed || (m_exportController &&
-            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+            (m_exportController->IsBlockingExportActive() || IsModalDialogOpen())))
         {
             return;
         }
@@ -186,7 +186,7 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::OnWindowPointerPressed(IInspectable const&, Input::PointerRoutedEventArgs const& e)
     {
         if (m_isClosed || (m_exportController &&
-            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+            (m_exportController->IsBlockingExportActive() || IsModalDialogOpen())))
         {
             return;
         }
@@ -206,7 +206,7 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::OnWindowDragOver(IInspectable const&, DragEventArgs const& e)
     {
         if (m_isClosed || (m_exportController &&
-            (m_exportController->IsBlockingExportActive() || m_exportController->IsExportDialogOpen())))
+            (m_exportController->IsBlockingExportActive() || IsModalDialogOpen())))
         {
             e.AcceptedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::None);
             if (DropTargetOverlay()) DropTargetOverlay().Visibility(Visibility::Collapsed);
@@ -223,7 +223,7 @@ namespace winrt::MandelbrotViewer::implementation
             e.AcceptedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
             if (auto ui = e.DragUIOverride())
             {
-                ui.Caption(L"Load fractal view");
+                ui.Caption(L"Load fractal view or palette");
                 ui.IsCaptionVisible(true);
                 ui.IsGlyphVisible(true);
             }
@@ -354,7 +354,8 @@ namespace winrt::MandelbrotViewer::implementation
         const auto& bookmarks = Mandelbrot::GetBookmarks(m_config.fractalType);
         if (!bookmarks.empty())
         {
-            ApplyBookmark(bookmarks[0], true, 0);
+            ApplyBookmark(bookmarks[0], false);
+            if (m_libraryController) m_libraryController->PopulateBookmarks(true);
         }
         else
         {
@@ -459,7 +460,7 @@ namespace winrt::MandelbrotViewer::implementation
         Input::KeyboardAccelerator const&,
         Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         SetFullScreen(!IsFullScreen());
         e.Handled(true);
     }
@@ -468,7 +469,7 @@ namespace winrt::MandelbrotViewer::implementation
         Input::KeyboardAccelerator const&,
         Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_exportController->IsExportDialogOpen()) return;
+        if (IsModalDialogOpen()) return;
         if (m_exportController->IsBlockingExportActive())
         {
             m_exportController->OnCancelOverlayClick();
@@ -491,7 +492,7 @@ namespace winrt::MandelbrotViewer::implementation
         Input::KeyboardAccelerator const&,
         Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         NavigateBack();
         e.Handled(true);
     }
@@ -500,7 +501,7 @@ namespace winrt::MandelbrotViewer::implementation
         Input::KeyboardAccelerator const&,
         Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         NavigateForward();
         e.Handled(true);
     }
@@ -509,7 +510,7 @@ namespace winrt::MandelbrotViewer::implementation
         Input::KeyboardAccelerator const&,
         Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         m_exportController->PasteConfigFromClipboardAsync();
         e.Handled(true);
     }
@@ -518,8 +519,17 @@ namespace winrt::MandelbrotViewer::implementation
         Input::KeyboardAccelerator const&,
         Input::KeyboardAcceleratorInvokedEventArgs const& e)
     {
-        if (m_exportController->IsExportDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         m_exportController->ImportConfigFromFileDialogAsync();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSaveBookmarkAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (m_libraryController) m_libraryController->SaveCurrentBookmarkAsync();
         e.Handled(true);
     }
 }

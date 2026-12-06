@@ -2,6 +2,11 @@
 #include "TestHarness.h"
 #include "ViewState.h"
 #include "ViewStateJson.h"
+#include "UserLibrary.h"
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 
 using namespace Mandelbrot;
@@ -323,4 +328,180 @@ TEST_CASE(ViewState, WideToUtf8AndUtf8ToWideRoundTripUnicodeAndSurrogates)
     ASSERT_TRUE(restored.palette.theme.CurrentPreset() == PresetTheme::Viridis);
     ASSERT_LT(std::abs((restored.config.hpCenterX - vs.config.hpCenterX).ToDouble()), 1e-28);
     ASSERT_LT(std::abs((restored.config.hpCenterY - vs.config.hpCenterY).ToDouble()), 1e-28);
+}
+
+TEST_CASE(ViewState, InterpolationRoundTripsThroughJsonAndDefaultsToSrgb)
+{
+    // Default sRGB omits "interpolation" for backwards compatibility.
+    ViewState defState{};
+    ASSERT_TRUE(defState.palette.theme.Interpolation() == GradientInterpolation::Srgb);
+    const std::wstring defJson = SerializeViewState(defState);
+    ASSERT_TRUE(defJson.find(L"\"interpolation\"") == std::wstring::npos);
+
+    // Legacy JSON without "interpolation" defaults cleanly to Srgb.
+    ViewState legacyOut{};
+    bool legacyIters = false;
+    ApplyViewStateJson(R"({"fractalType":"Mandelbrot","centerX":"-0.75","centerY":"0","zoom":2.0})", legacyOut, legacyIters);
+    ASSERT_TRUE(legacyOut.palette.theme.Interpolation() == GradientInterpolation::Srgb);
+
+    // OKLab & OKLCh emit "interpolation" and round-trip identically (both preset and custom stops).
+    for (GradientInterpolation mode : { GradientInterpolation::OkLab, GradientInterpolation::OkLch })
+    {
+        ViewState vs{};
+        vs.palette.theme.SetInterpolation(mode);
+        vs.palette.theme.SetStops({ { 0.0f, 10, 20, 30 }, { 0.5f, 240, 120, 40 }, { 1.0f, 10, 20, 30 } });
+
+        const std::string utf8 = SerializeViewStateUtf8(vs);
+        ASSERT_TRUE(utf8.find("\"interpolation\":") != std::string::npos);
+
+        ViewState parsed{};
+        bool loadedIters = false;
+        ApplyViewStateJson(utf8, parsed, loadedIters);
+        ASSERT_TRUE(parsed.palette.theme.Interpolation() == mode);
+        ASSERT_EQ(static_cast<size_t>(3), parsed.palette.theme.Stops().size());
+        ASSERT_EQ(240, parsed.palette.theme.Stops()[1].r);
+    }
+
+    // Unknown interpolation string fails cleanly with std::invalid_argument.
+    ViewState badOut{};
+    bool dummy = false;
+    ASSERT_THROWS(
+        ApplyViewStateJson(R"({"interpolation":"cmyk"})", badOut, dummy),
+        std::invalid_argument);
+}
+
+TEST_CASE(UserLibrary, BookmarksAndPalettesCrudAtomicPersistenceAndBundleRoundTrip)
+{
+    static std::atomic<uint64_t> dirSeq{};
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+        (L"mandel-userlib-test-" +
+         std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         L"-" + std::to_wstring(++dirSeq));
+
+    struct TempDirCleanup
+    {
+        std::filesystem::path dir;
+        ~TempDirCleanup()
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(dir, ignored);
+        }
+    } cleanup{ tempRoot };
+
+    // 1. Create bookmarks (including deep BigFloat + Julia + Unicode) and custom palettes, persist atomically.
+    UserLibraryStore store(tempRoot);
+    const auto initialLoad = store.LoadAll();
+    ASSERT_FALSE(initialLoad.recoveredFromCorruption);
+    ASSERT_TRUE(store.Bookmarks().empty());
+    ASSERT_TRUE(store.Palettes().empty());
+
+    UserBookmark bm1{};
+    bm1.name = L"Deep Seahorse \u2605";
+    bm1.notes = L"300-digit spire";
+    bm1.includePalette = true;
+    bm1.hasExplicitIterations = true;
+    bm1.state.config.fractalType = FractalType::Mandelbrot;
+    bm1.state.config.SetCenter(
+        BigFloat("-0.7436438870371587047521915061147745241234567890123456789012345"),
+        BigFloat("0.1318259042053119704931320563851391499876543210987654321098765"));
+    bm1.state.config.zoom = 1e60;
+    bm1.state.config.maxIterations = 4500;
+    bm1.state.palette.theme.SetInterpolation(GradientInterpolation::OkLch);
+    bm1.state.palette.theme.SetStops({ { 0.0f, 5, 10, 40 }, { 0.5f, 255, 120, 30 }, { 1.0f, 5, 10, 40 } });
+
+    UserBookmark bm2{};
+    bm2.name = L"Burning Ship Spire";
+    bm2.includePalette = false;
+    bm2.state.config.fractalType = FractalType::BurningShip;
+    bm2.state.config.SetCenter(BigFloat("-1.755"), BigFloat("-0.03"));
+    bm2.state.config.zoom = 45.0;
+
+    const std::string bm1Id = store.AddBookmark(bm1).id;
+    const std::string bm2Id = store.AddBookmark(bm2).id;
+    ASSERT_EQ(static_cast<size_t>(2), store.Bookmarks().size());
+    ASSERT_TRUE(store.RenameBookmark(bm2Id, L"Renamed Ship"));
+    ASSERT_TRUE(store.MoveBookmark(1, 0));
+    ASSERT_EQ(bm2Id, store.Bookmarks()[0].id);
+    ASSERT_EQ(static_cast<size_t>(1), store.BookmarkIndicesForFractal(FractalType::Mandelbrot).size());
+    ASSERT_EQ(static_cast<size_t>(1), store.BookmarkIndicesForFractal(FractalType::BurningShip).size());
+
+    UserPalette pal1{};
+    pal1.name = L"Perceptual Dusk";
+    pal1.interpolation = GradientInterpolation::OkLab;
+    pal1.stops = { { 0.0f, 10, 20, 60 }, { 0.5f, 250, 140, 80 }, { 1.0f, 10, 20, 60 } };
+
+    UserPalette pal2{};
+    pal2.name = L"Solar Neon";
+    pal2.interpolation = GradientInterpolation::OkLch;
+    pal2.stops = { { 0.0f, 0, 0, 0 }, { 1.0f, 255, 220, 40 } };
+
+    const std::string pal1Id = store.AddPalette(pal1).id;
+    const std::string pal2Id = store.AddPalette(pal2).id;
+    ASSERT_TRUE(store.RenamePalette(pal1Id, L"Dusk Glow"));
+    ASSERT_TRUE(store.MovePalette(1, 0));
+    ASSERT_EQ(pal2Id, store.Palettes()[0].id);
+
+    store.SaveBookmarks();
+    store.SavePalettes();
+
+    // 2. Reload from disk in a fresh store and verify exact fidelity.
+    UserLibraryStore reloaded(tempRoot);
+    const auto reloadRes = reloaded.LoadAll();
+    ASSERT_FALSE(reloadRes.recoveredFromCorruption);
+    ASSERT_EQ(static_cast<size_t>(2), reloaded.Bookmarks().size());
+    ASSERT_TRUE(reloaded.Bookmarks()[0].name == L"Renamed Ship");
+    ASSERT_FALSE(reloaded.Bookmarks()[0].includePalette);
+    ASSERT_TRUE(reloaded.Bookmarks()[1].name == L"Deep Seahorse \u2605");
+    ASSERT_TRUE(reloaded.Bookmarks()[1].notes == L"300-digit spire");
+    ASSERT_TRUE(reloaded.Bookmarks()[1].includePalette);
+    ASSERT_TRUE(reloaded.Bookmarks()[1].hasExplicitIterations);
+    ASSERT_EQ(4500, reloaded.Bookmarks()[1].state.config.maxIterations);
+    ASSERT_TRUE(reloaded.Bookmarks()[1].state.palette.theme.Interpolation() == GradientInterpolation::OkLch);
+    ASSERT_LT(std::abs((reloaded.Bookmarks()[1].state.config.hpCenterX - bm1.state.config.hpCenterX).ToDouble()), 1e-55);
+    ASSERT_LT(std::abs((reloaded.Bookmarks()[1].state.config.hpCenterY - bm1.state.config.hpCenterY).ToDouble()), 1e-55);
+
+    ASSERT_EQ(static_cast<size_t>(2), reloaded.Palettes().size());
+    ASSERT_TRUE(reloaded.Palettes()[0].name == L"Solar Neon");
+    ASSERT_TRUE(reloaded.Palettes()[0].interpolation == GradientInterpolation::OkLch);
+    ASSERT_TRUE(reloaded.Palettes()[1].name == L"Dusk Glow");
+    ASSERT_TRUE(reloaded.Palettes()[1].interpolation == GradientInterpolation::OkLab);
+    ASSERT_EQ(static_cast<size_t>(3), reloaded.Palettes()[1].stops.size());
+
+    // 3. Portable JSON bundle export/import plus single ViewState JSON import.
+    const auto bmBundle = tempRoot / L"exported_bookmarks.json";
+    const auto palBundle = tempRoot / L"exported_palettes.json";
+    reloaded.ExportBookmarksToFile(bmBundle);
+    reloaded.ExportPalettesToFile(palBundle);
+
+    UserLibraryStore importedStore(tempRoot / L"imported");
+    ASSERT_EQ(static_cast<size_t>(2), importedStore.ImportBookmarksFromFile(bmBundle));
+    ASSERT_EQ(static_cast<size_t>(2), importedStore.ImportPalettesFromFile(palBundle));
+    ASSERT_TRUE(importedStore.RemoveBookmark(importedStore.Bookmarks()[0].id));
+    ASSERT_EQ(static_cast<size_t>(1), importedStore.Bookmarks().size());
+    ASSERT_TRUE(importedStore.RemovePalette(importedStore.Palettes()[0].id));
+    ASSERT_EQ(static_cast<size_t>(1), importedStore.Palettes().size());
+
+    // Single ViewState JSON can also be imported into either bookmarks or palettes.
+    const auto singleViewPath = tempRoot / L"single_view.json";
+    {
+        const std::string singleJson = SerializeViewStateUtf8(bm1.state);
+        std::ofstream f(singleViewPath, std::ios::binary);
+        f.write(singleJson.data(), static_cast<std::streamsize>(singleJson.size()));
+    }
+    ASSERT_EQ(static_cast<size_t>(1), importedStore.ImportBookmarksFromFile(singleViewPath));
+    ASSERT_EQ(static_cast<size_t>(1), importedStore.ImportPalettesFromFile(singleViewPath));
+
+    // 4. Corrupt bookmarks.json recovery backs up to .corrupt.bak and starts clean.
+    {
+        std::ofstream corrupt(tempRoot / L"bookmarks.json", std::ios::binary | std::ios::trunc);
+        corrupt << "{ not valid json !!!";
+    }
+    UserLibraryStore recovered(tempRoot);
+    const auto recRes = recovered.LoadAll();
+    ASSERT_TRUE(recRes.recoveredFromCorruption);
+    ASSERT_FALSE(recRes.warningMessage.empty());
+    ASSERT_TRUE(recovered.Bookmarks().empty());
+    ASSERT_TRUE(std::filesystem::exists(tempRoot / L"bookmarks.json.corrupt.bak"));
+    // Palettes remained intact despite bookmarks.json corruption.
+    ASSERT_EQ(static_cast<size_t>(2), recovered.Palettes().size());
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ColorTheme.h"
 #include "FramePresentation.h"
 #include "MandelbrotEngine.h"
 
@@ -12,6 +13,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.Streams.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <type_traits>
@@ -118,6 +120,19 @@ namespace winrt::MandelbrotViewer::implementation
         writer(reinterpret_cast<uint32_t*>(pRawBytes), totalPixels);
         bitmap.Invalidate();
         return true;
+    }
+
+    inline winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap CreatePaletteSwatchBitmap(
+        const Mandelbrot::ColorTheme& theme,
+        int width = 44)
+    {
+        const int safeWidth = std::max(2, width);
+        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap bitmap(safeWidth, 1);
+        WriteWriteableBitmapPixels(bitmap, [&](uint32_t* pixels, size_t count)
+        {
+            theme.GeneratePreview(pixels, count);
+        });
+        return bitmap;
     }
 
     bool UploadPixelsToWriteableBitmap(

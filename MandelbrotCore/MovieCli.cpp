@@ -291,6 +291,8 @@ namespace Mandelbrot
             L"  --gpu / --no-gpu (--cpu)     Use GPU (image/movie default) or CPU (--ascii default) rendering\n"
             L"  --theme <name>               electric-blue (default), inferno, psychedelic, cyberpunk,\n"
             L"                               viridis, twilight-ocean, sunset-glow, monochrome\n"
+            L"  --palette-file <file>        Load custom palette from .map, .ugr, .kfr/.kfp, or .json\n"
+            L"  --interpolation <mode>       Gradient color space: srgb (default), oklab, oklch\n"
             L"  --frequency <float>          Palette cycle frequency (> 0, default: 1.0)\n"
             L"  --phase <float>              Palette phase offset (default: 0.0)\n"
             L"  --invert / --no-invert       Invert palette gradient direction\n"
