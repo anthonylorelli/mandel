@@ -472,6 +472,47 @@ namespace Mandelbrot
         const std::wstring fallbackBase = FileStemName(defaultName, L"Imported UGR");
         std::vector<ImportedPalette> results;
 
+        auto findGradientSection = [](std::string_view sv) -> std::optional<size_t>
+        {
+            size_t p = 0;
+            const size_t n = sv.size();
+            bool quoted = false;
+            while (p < n)
+            {
+                const size_t lineStart = p;
+                while (p < n && sv[p] != '\n') ++p;
+                const size_t lineEnd = p;
+                if (p < n && sv[p] == '\n') ++p;
+
+                if (!quoted)
+                {
+                    size_t s = lineStart;
+                    while (s < lineEnd && (sv[s] == ' ' || sv[s] == '\t' || sv[s] == '\r')) ++s;
+                    if (s < lineEnd && sv[s] != ';')
+                    {
+                        constexpr std::string_view kPrefix = "gradient:";
+                        if (lineEnd - s >= kPrefix.size() &&
+                            ToLowerAscii(sv.substr(s, kPrefix.size())) == kPrefix)
+                        {
+                            return s + kPrefix.size();
+                        }
+                    }
+                }
+
+                // Track quoted strings across lines (ignoring escaped quotes and ';' comments when unquoted).
+                for (size_t i = lineStart; i < lineEnd; ++i)
+                {
+                    const char ch = sv[i];
+                    if (!quoted && ch == ';') break;
+                    if (ch == '"' && (i == lineStart || sv[i - 1] != '\\'))
+                    {
+                        quoted = !quoted;
+                    }
+                }
+            }
+            return std::nullopt;
+        };
+
         size_t pos = 0;
         const size_t len = text.size();
         bool foundBraces = false;
@@ -518,11 +559,9 @@ namespace Mandelbrot
             }
 
             const std::string_view body = text.substr(openBrace + 1, (closeBrace - 1) - (openBrace + 1));
-            const std::string lowerBody = ToLowerAscii(body);
-            const size_t gradPos = lowerBody.find("gradient:");
-            if (gradPos != std::string::npos)
+            if (const auto gradStart = findGradientSection(body))
             {
-                const std::string_view gradSection = body.substr(gradPos + 9);
+                const std::string_view gradSection = body.substr(*gradStart);
                 if (auto parsed = ParseUgrGradientSection(gradSection, blockFallback))
                 {
                     results.push_back(std::move(*parsed));
@@ -535,11 +574,9 @@ namespace Mandelbrot
         // Also support a bare `gradient:` snippet with no enclosing braces.
         if (!foundBraces)
         {
-            const std::string lowerText = ToLowerAscii(text);
-            const size_t gradPos = lowerText.find("gradient:");
-            if (gradPos != std::string::npos)
+            if (const auto bareStart = findGradientSection(text))
             {
-                if (auto parsed = ParseUgrGradientSection(text.substr(gradPos + 9), fallbackBase))
+                if (auto parsed = ParseUgrGradientSection(text.substr(*bareStart), fallbackBase))
                 {
                     results.push_back(std::move(*parsed));
                 }

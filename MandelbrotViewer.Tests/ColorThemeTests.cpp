@@ -826,7 +826,7 @@ TEST_CASE(ColorTheme, CosinePresetsAndHarmoniousRandomizerProduceValidCyclicPale
     }
     ASSERT_TRUE(differs);
 
-    for (uint64_t seed = 0; seed < 12; ++seed)
+    for (uint64_t seed = 0; seed < 20; ++seed)
     {
         const auto gen = GenerateHarmoniousPalette(seed);
         ASSERT_GE(static_cast<int>(gen.stops.size()), 5);
@@ -836,6 +836,17 @@ TEST_CASE(ColorTheme, CosinePresetsAndHarmoniousRandomizerProduceValidCyclicPale
         ASSERT_EQ(gen.stops.front().g, gen.stops.back().g);
         ASSERT_EQ(gen.stops.front().b, gen.stops.back().b);
         ASSERT_TRUE(gen.interpolation == GradientInterpolation::OkLab || gen.interpolation == GradientInterpolation::OkLch);
+
+        // Guaranteed dark-to-bright dynamic range across stops.
+        float minL = 1.0f;
+        float maxL = 0.0f;
+        for (const auto& s : gen.stops)
+        {
+            const float L = detail::SrgbToOkLab(s.r, s.g, s.b).L;
+            minL = std::min(minL, L);
+            maxL = std::max(maxL, L);
+        }
+        ASSERT_GT(maxL - minL, 0.45f);
     }
 }
 
@@ -858,14 +869,18 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
     ASSERT_EQ(255, mapPal.stops[3].g);
     ASSERT_EQ(255, mapPal.stops[3].b);
 
-    // 2. Ultra Fractal .ugr format: multi-gradient collection, 0x00BBGGRR BGR decoding, negative/wrap index handling.
+    // 2. Ultra Fractal .ugr format: multi-gradient collection, comment containing 'gradient:',
+    //    0x00BBGGRR BGR decoding, negative/wrap index handling, and skipping trailing opacity: section.
     const std::string ugrText =
         "FirstGrad {\n"
+        "; gradient: comment that must be ignored\n"
         "gradient:\n"
         "  title=\"Ocean Fire\" smooth=yes\n"
         "  index=-40 color=255\n"         // wraps to 360 -> 0.9, RGB=(255,0,0)
         "  index=0 color=16711680\n"      // 0xFF0000 -> RGB=(0,0,255)
         "  index=200 color=65280\n"       // 0x00FF00 -> RGB=(0,255,0)
+        "opacity:\n"
+        "  smooth=no index=0 opacity=255 index=200 color=12345 opacity=128\n"
         "}\n"
         "SecondGrad {\n"
         "gradient:\n"

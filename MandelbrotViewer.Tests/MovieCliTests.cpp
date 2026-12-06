@@ -904,6 +904,48 @@ TEST_CASE(MovieCli, ParsesInterpolationAndExternalPaletteFileFlags)
     ASSERT_NEAR(1.0f, imageUgr.imageOptions.plan.palette.theme.Stops()[3].position, 1e-5f);
     ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[3].r);
 
+    // JSON palette library file via --palette-file preserves stops and OKLab interpolation.
+    TempFile palJsonFile(L".json");
+    {
+        std::ofstream f(palJsonFile.path, std::ios::binary);
+        f << R"({"schemaVersion":1,"palettes":[{"name":"LabTest","interpolation":"oklab","stops":[{"position":0,"r":12,"g":34,"b":56},{"position":1,"r":210,"g":190,"b":170}]}]})";
+    }
+    const auto jsonPal = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--palette-file", palJsonFile.path.wstring()
+    });
+    ASSERT_TRUE(jsonPal.action == CliAction::ExportImage);
+    ASSERT_TRUE(jsonPal.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_TRUE(jsonPal.imageOptions.plan.palette.theme.Interpolation() == GradientInterpolation::OkLab);
+    ASSERT_EQ(static_cast<size_t>(2), jsonPal.imageOptions.plan.palette.theme.Stops().size());
+    ASSERT_EQ(12, jsonPal.imageOptions.plan.palette.theme.Stops()[0].r);
+    ASSERT_EQ(210, jsonPal.imageOptions.plan.palette.theme.Stops()[1].r);
+
+    // --config interpolation overridden by explicit --interpolation flag.
+    TempFile cfgFile(L".json");
+    {
+        std::ofstream f(cfgFile.path, std::ios::binary);
+        f << R"({"fractalType":"Mandelbrot","interpolation":"oklab"})";
+    }
+    const auto cfgOverride = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--config", cfgFile.path.wstring(),
+        L"--interpolation", L"oklch"
+    });
+    ASSERT_TRUE(cfgOverride.action == CliAction::ExportImage);
+    ASSERT_TRUE(cfgOverride.imageOptions.plan.palette.theme.Interpolation() == GradientInterpolation::OkLch);
+
+    // --ascii mode accepts shared --palette-file and --interpolation flags.
+    const auto asciiPal = ParseMovieCli({
+        L"--ascii", L"--once",
+        L"--palette-file", mapFile.path.wstring(),
+        L"--interpolation", L"oklab"
+    });
+    ASSERT_TRUE(asciiPal.action == CliAction::ConsoleAscii);
+    ASSERT_TRUE(asciiPal.consoleOptions.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(3), asciiPal.consoleOptions.palette.theme.Stops().size());
+    ASSERT_TRUE(asciiPal.consoleOptions.palette.theme.Interpolation() == GradientInterpolation::OkLab);
+
     // Invalid interpolation value returns CliAction::Error.
     const auto badInterp = ParseMovieCli({
         L"--export-image", L"out.png",

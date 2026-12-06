@@ -50,6 +50,18 @@ namespace winrt::MandelbrotViewer::implementation
             return nullptr;
         }
 
+        DataTemplate TryLookupDialogHeaderTemplate()
+        {
+            const auto app = Application::Current();
+            const auto resources = app ? app.Resources() : nullptr;
+            if (!resources) return nullptr;
+            if (const auto obj = resources.TryLookup(box_value(L"ExportDialogFieldHeaderTemplate")))
+            {
+                return obj.try_as<DataTemplate>();
+            }
+            return nullptr;
+        }
+
         Border BuildSwatchBorder(const Mandelbrot::ColorTheme& theme, double width, double height)
         {
             Image img;
@@ -314,10 +326,12 @@ namespace winrt::MandelbrotViewer::implementation
         panel.Spacing(10);
         panel.MinWidth(340);
 
+        const auto headerTemplate = TryLookupDialogHeaderTemplate();
         ComboBox sourceCombo;
         if (juliaVisible)
         {
             sourceCombo.Header(box_value(L"View to Bookmark"));
+            if (headerTemplate) sourceCombo.HeaderTemplate(headerTemplate);
             sourceCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
             sourceCombo.Items().Append(box_value(L"Main Fractal Viewport"));
             sourceCombo.Items().Append(box_value(L"Julia Companion Viewport"));
@@ -327,6 +341,7 @@ namespace winrt::MandelbrotViewer::implementation
 
         TextBox nameBox;
         nameBox.Header(box_value(L"Bookmark Name"));
+        if (headerTemplate) nameBox.HeaderTemplate(headerTemplate);
         nameBox.PlaceholderText(L"Enter a name for this location");
         nameBox.Text(BuildDefaultBookmarkName(mainCamera));
         nameBox.SelectAll();
@@ -334,6 +349,7 @@ namespace winrt::MandelbrotViewer::implementation
 
         TextBox notesBox;
         notesBox.Header(box_value(L"Notes (optional)"));
+        if (headerTemplate) notesBox.HeaderTemplate(headerTemplate);
         notesBox.PlaceholderText(L"Short description or discovery notes");
         panel.Children().Append(notesBox);
 
@@ -416,9 +432,14 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
-                if (!m_window.IsClosed() && m_window.HudTimingText())
+                m_store.LoadBookmarks();
+                if (!m_window.IsClosed())
                 {
-                    m_window.HudTimingText().Text(L"Save bookmark failed: " + to_hstring(ex.what()));
+                    PopulateBookmarks(false);
+                    if (m_window.HudTimingText())
+                    {
+                        m_window.HudTimingText().Text(L"Save bookmark failed: " + to_hstring(ex.what()));
+                    }
                 }
             }
         }
@@ -596,6 +617,13 @@ namespace winrt::MandelbrotViewer::implementation
             }
         });
 
+        auto recoverBookmarksAfterSaveFailure = [&](int fallbackSel)
+        {
+            m_store.LoadBookmarks();
+            PopulateBookmarks(false);
+            rebuildList(fallbackSel);
+        };
+
         renameBtn.Click([&](auto&&, auto&&)
         {
             const int sel = listView.SelectedIndex();
@@ -619,6 +647,7 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
+                recoverBookmarksAfterSaveFailure(sel);
                 statusText.Text(L"Save failed: " + to_hstring(ex.what()));
             }
         });
@@ -636,6 +665,7 @@ namespace winrt::MandelbrotViewer::implementation
                 }
                 catch (const std::exception& ex)
                 {
+                    recoverBookmarksAfterSaveFailure(sel);
                     statusText.Text(L"Save failed: " + to_hstring(ex.what()));
                 }
             }
@@ -655,6 +685,7 @@ namespace winrt::MandelbrotViewer::implementation
                 }
                 catch (const std::exception& ex)
                 {
+                    recoverBookmarksAfterSaveFailure(sel);
                     statusText.Text(L"Save failed: " + to_hstring(ex.what()));
                 }
             }
@@ -677,12 +708,14 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
+                recoverBookmarksAfterSaveFailure(sel);
                 statusText.Text(L"Delete failed: " + to_hstring(ex.what()));
             }
         });
 
         importBtn.Click([&](auto&&, auto&&)
         {
+            const int prevSel = listView.SelectedIndex();
             try
             {
                 const COMDLG_FILTERSPEC filters[]{
@@ -699,6 +732,7 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
+                recoverBookmarksAfterSaveFailure(prevSel);
                 statusText.Text(L"Import failed: " + to_hstring(ex.what()));
             }
         });
@@ -767,8 +801,10 @@ namespace winrt::MandelbrotViewer::implementation
             L" \u2022 " + to_hstring(static_cast<uint64_t>(theme.Stops().size())) + L" stops");
         panel.Children().Append(metaText);
 
+        const auto headerTemplate = TryLookupDialogHeaderTemplate();
         TextBox nameBox;
         nameBox.Header(box_value(L"Palette Name"));
+        if (headerTemplate) nameBox.HeaderTemplate(headerTemplate);
         nameBox.PlaceholderText(L"Enter a name for this palette");
         const std::wstring defaultName = L"Custom Palette " + std::to_wstring(m_store.Palettes().size() + 1);
         nameBox.Text(defaultName);
@@ -820,9 +856,14 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
-                if (!m_window.IsClosed() && m_window.HudTimingText())
+                m_store.LoadPalettes();
+                if (!m_window.IsClosed())
                 {
-                    m_window.HudTimingText().Text(L"Save palette failed: " + to_hstring(ex.what()));
+                    m_window.Palette().RebuildPresetComboBox();
+                    if (m_window.HudTimingText())
+                    {
+                        m_window.HudTimingText().Text(L"Save palette failed: " + to_hstring(ex.what()));
+                    }
                 }
             }
         }
@@ -994,6 +1035,13 @@ namespace winrt::MandelbrotViewer::implementation
             statusText.Text(winrt::hstring(L"Applied palette: " + pal.name));
         });
 
+        auto recoverPalettesAfterSaveFailure = [&](int fallbackSel)
+        {
+            m_store.LoadPalettes();
+            m_window.Palette().RebuildPresetComboBox();
+            rebuildList(fallbackSel);
+        };
+
         renameBtn.Click([&](auto&&, auto&&)
         {
             const int sel = listView.SelectedIndex();
@@ -1017,6 +1065,7 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
+                recoverPalettesAfterSaveFailure(sel);
                 statusText.Text(L"Rename failed: " + to_hstring(ex.what()));
             }
         });
@@ -1034,6 +1083,7 @@ namespace winrt::MandelbrotViewer::implementation
                 }
                 catch (const std::exception& ex)
                 {
+                    recoverPalettesAfterSaveFailure(sel);
                     statusText.Text(L"Save failed: " + to_hstring(ex.what()));
                 }
             }
@@ -1053,6 +1103,7 @@ namespace winrt::MandelbrotViewer::implementation
                 }
                 catch (const std::exception& ex)
                 {
+                    recoverPalettesAfterSaveFailure(sel);
                     statusText.Text(L"Save failed: " + to_hstring(ex.what()));
                 }
             }
@@ -1075,12 +1126,14 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
+                recoverPalettesAfterSaveFailure(sel);
                 statusText.Text(L"Delete failed: " + to_hstring(ex.what()));
             }
         });
 
         importBtn.Click([&](auto&&, auto&&)
         {
+            const int prevSel = listView.SelectedIndex();
             try
             {
                 const COMDLG_FILTERSPEC filters[]{
@@ -1117,6 +1170,7 @@ namespace winrt::MandelbrotViewer::implementation
             }
             catch (const std::exception& ex)
             {
+                recoverPalettesAfterSaveFailure(prevSel);
                 statusText.Text(L"Import failed: " + to_hstring(ex.what()));
             }
         });
@@ -1211,27 +1265,36 @@ namespace winrt::MandelbrotViewer::implementation
         }
         else if (res == ContentDialogResult::Secondary)
         {
-            const int sel = std::clamp(listView.SelectedIndex(), 0, static_cast<int>(palettes.size()) - 1);
-            std::string chosenAddedId;
-            for (size_t i = 0; i < palettes.size(); ++i)
+            try
             {
-                const auto& item = palettes[i];
-                Mandelbrot::UserPalette up{};
-                up.name = item.name;
-                up.stops = item.stops;
-                up.interpolation = item.interpolation;
-                const auto& added = m_store.AddPalette(std::move(up));
-                if (static_cast<int>(i) == sel) chosenAddedId = added.id;
+                const int sel = std::clamp(listView.SelectedIndex(), 0, static_cast<int>(palettes.size()) - 1);
+                std::string chosenAddedId;
+                for (size_t i = 0; i < palettes.size(); ++i)
+                {
+                    const auto& item = palettes[i];
+                    Mandelbrot::UserPalette up{};
+                    up.name = item.name;
+                    up.stops = item.stops;
+                    up.interpolation = item.interpolation;
+                    const auto& added = m_store.AddPalette(std::move(up));
+                    if (static_cast<int>(i) == sel) chosenAddedId = added.id;
+                }
+                m_store.SavePalettes();
+                const auto& chosen = palettes[static_cast<size_t>(sel)];
+                m_window.Palette().RebuildPresetComboBox();
+                m_window.Palette().ApplyCustomPalette(chosen.stops, chosen.interpolation, chosenAddedId);
+                if (m_window.HudTimingText())
+                {
+                    m_window.HudTimingText().Text(
+                        L"Imported " + to_hstring(static_cast<uint64_t>(palettes.size())) +
+                        L" palettes to library.");
+                }
             }
-            m_store.SavePalettes();
-            const auto& chosen = palettes[static_cast<size_t>(sel)];
-            m_window.Palette().RebuildPresetComboBox();
-            m_window.Palette().ApplyCustomPalette(chosen.stops, chosen.interpolation, chosenAddedId);
-            if (m_window.HudTimingText())
+            catch (...)
             {
-                m_window.HudTimingText().Text(
-                    L"Imported " + to_hstring(static_cast<uint64_t>(palettes.size())) +
-                    L" palettes to library.");
+                m_store.LoadPalettes();
+                if (!m_window.IsClosed()) m_window.Palette().RebuildPresetComboBox();
+                throw;
             }
         }
     }

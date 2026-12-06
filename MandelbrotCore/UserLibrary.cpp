@@ -448,6 +448,17 @@ namespace Mandelbrot
         {
             throw std::invalid_argument("Palette must contain at least 2 gradient stops.");
         }
+        if (palette.stops.size() > kMaxGradientStops)
+        {
+            std::vector<GradientStop> capped;
+            capped.reserve(kMaxGradientStops);
+            for (size_t i = 0; i < kMaxGradientStops; ++i)
+            {
+                const size_t idx = (i * (palette.stops.size() - 1)) / (kMaxGradientStops - 1);
+                capped.push_back(palette.stops[idx]);
+            }
+            palette.stops = std::move(capped);
+        }
         for (auto& s : palette.stops)
         {
             s.position = std::isfinite(s.position) ? std::clamp(s.position, 0.0f, 1.0f) : 0.0f;

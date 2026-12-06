@@ -86,6 +86,7 @@ namespace winrt::MandelbrotViewer::implementation
         MainWindow& m_window;
         Mandelbrot::ColorTheme m_theme;
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_previewBitmap{ nullptr };
+        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_customSwatchBitmap{ nullptr };
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_animateTimer{ nullptr };
         std::vector<PresetComboEntry> m_presetEntries;
         std::string m_activeUserPaletteId;

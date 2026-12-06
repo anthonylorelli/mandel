@@ -21,10 +21,10 @@ namespace winrt::MandelbrotViewer::implementation
 {
     namespace
     {
-        ComboBoxItem MakeSwatchComboItem(const Mandelbrot::ColorTheme& swatchTheme, std::wstring const& label)
+        ComboBoxItem MakeSwatchComboItem(WriteableBitmap const& swatchBitmap, std::wstring const& label)
         {
             Image img;
-            img.Source(CreatePaletteSwatchBitmap(swatchTheme, 44));
+            img.Source(swatchBitmap);
             img.Width(44.0);
             img.Height(14.0);
             img.Stretch(Media::Stretch::Fill);
@@ -64,6 +64,11 @@ namespace winrt::MandelbrotViewer::implementation
             item.Content(row);
             Automation::AutomationProperties::SetName(item, label);
             return item;
+        }
+
+        ComboBoxItem MakeSwatchComboItem(const Mandelbrot::ColorTheme& swatchTheme, std::wstring const& label)
+        {
+            return MakeSwatchComboItem(CreatePaletteSwatchBitmap(swatchTheme, 44), label);
         }
     }
 
@@ -324,11 +329,20 @@ namespace winrt::MandelbrotViewer::implementation
 
     void PaletteEditorController::UpdateGradientPreview()
     {
-        if (!m_previewBitmap) return;
-        WriteWriteableBitmapPixels(m_previewBitmap, [this](uint32_t* pPixels, size_t totalPixels)
+        if (m_previewBitmap)
         {
-            m_theme.GeneratePreview(pPixels, totalPixels);
-        });
+            WriteWriteableBitmapPixels(m_previewBitmap, [this](uint32_t* pPixels, size_t totalPixels)
+            {
+                m_theme.GeneratePreview(pPixels, totalPixels);
+            });
+        }
+        if (m_customSwatchBitmap)
+        {
+            WriteWriteableBitmapPixels(m_customSwatchBitmap, [this](uint32_t* pPixels, size_t totalPixels)
+            {
+                m_theme.GeneratePreview(pPixels, totalPixels);
+            });
+        }
     }
 
     void PaletteEditorController::RecolorBuffers(bool includeJulia)
@@ -424,7 +438,8 @@ namespace winrt::MandelbrotViewer::implementation
             m_presetEntries.push_back(PresetComboEntry{ PresetComboEntry::Kind::UserPalette, Mandelbrot::PresetTheme::Custom, userPal.id });
         }
 
-        combo.Items().Append(MakeSwatchComboItem(m_theme, Mandelbrot::GetPresetName(Mandelbrot::PresetTheme::Custom)));
+        m_customSwatchBitmap = CreatePaletteSwatchBitmap(m_theme, 44);
+        combo.Items().Append(MakeSwatchComboItem(m_customSwatchBitmap, Mandelbrot::GetPresetName(Mandelbrot::PresetTheme::Custom)));
         m_presetEntries.push_back(PresetComboEntry{ PresetComboEntry::Kind::Custom, Mandelbrot::PresetTheme::Custom, {} });
 
         SyncPresetComboToCurrentPreset();
