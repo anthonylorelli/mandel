@@ -8,6 +8,7 @@
 #include "MandelbrotEngine.h"
 #include "NavigationHistory.h"
 #include "PaletteEditorController.h"
+#include "UserLibraryController.h"
 #include "ViewState.h"
 #include "ViewportInteractionHelper.h"
 #include "ZoomAnimationController.h"
@@ -91,10 +92,13 @@ namespace winrt::MandelbrotViewer::implementation
         void OnNavigateForwardAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
         void OnPasteConfigAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
         void OnImportFileAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnSaveBookmarkAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
 
         // Sidebar parameters
         void OnFractalTypeSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
         void OnBookmarkSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnSaveBookmarkClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnManageBookmarksClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnIterationsSliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
         void OnAutoIterationsToggleChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnSmoothToggleChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -102,6 +106,12 @@ namespace winrt::MandelbrotViewer::implementation
 
         // Color theme & live tuning
         void OnThemePresetSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        void OnGradientInterpolationSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnSavePaletteClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnManagePalettesClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnRandomizePaletteClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::Windows::Foundation::IAsyncAction OnImportPaletteClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnApplyCosinePresetClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnFrequencySliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
         void OnPhaseSliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
         void OnAnimateToggleClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -142,6 +152,7 @@ namespace winrt::MandelbrotViewer::implementation
         bool AutoScaleIterations() const noexcept { return m_autoScaleIterations; }
         int BaseIterations() const noexcept { return m_baseIterations; }
         bool IsHighContrast() const;
+        bool IsModalDialogOpen() const noexcept;
         HWND RequireWindowHandle();
 
         Mandelbrot::MandelbrotConfig& Config() noexcept { return m_config; }
@@ -160,6 +171,7 @@ namespace winrt::MandelbrotViewer::implementation
         ZoomAnimationController& Zoom() noexcept { return *m_zoomController; }
         JuliaCompanionController& Julia() noexcept { return *m_juliaController; }
         ExportDialogController& Export() noexcept { return *m_exportController; }
+        UserLibraryController& Library() noexcept { return *m_libraryController; }
 
         Mandelbrot::MandelbrotConfig PresentationCamera() const;
         void ApplyPresentationTransform();
@@ -173,10 +185,12 @@ namespace winrt::MandelbrotViewer::implementation
         void ResetMainDrag();
         void UpdateHud(double fractalTimeMs, double colorTimeMs);
         void SyncMaxIterationsUi(int value, int sliderThreshold = 0);
+        void ApplyBuiltInBookmarkSelection(const Mandelbrot::BookmarkLocation& bookmark);
         void ApplyImportedViewState(
             const Mandelbrot::ViewState& state,
             bool loadedIterations,
-            wchar_t const* successMessage);
+            wchar_t const* successMessage,
+            bool applyPalette = true);
         void RecordNavigationPoint(Mandelbrot::NavigationCommitKind kind);
         void NavigateBack();
         void NavigateForward();
@@ -228,6 +242,7 @@ namespace winrt::MandelbrotViewer::implementation
         std::unique_ptr<ZoomAnimationController> m_zoomController;
         std::unique_ptr<JuliaCompanionController> m_juliaController;
         std::unique_ptr<ExportDialogController> m_exportController;
+        std::unique_ptr<UserLibraryController> m_libraryController;
 
         // Main viewport render & presentation state
         std::unique_ptr<Mandelbrot::BackgroundRenderer> m_renderer;

@@ -197,6 +197,140 @@ namespace Mandelbrot
         return GetPresetThemeDescriptor(theme).stopsFn();
     }
 
+    const std::array<GradientInterpolation, 3>& GetAllGradientInterpolations() noexcept
+    {
+        static constexpr std::array<GradientInterpolation, 3> modes{
+            GradientInterpolation::Srgb,
+            GradientInterpolation::OkLab,
+            GradientInterpolation::OkLch
+        };
+        return modes;
+    }
+
+    std::wstring GetGradientInterpolationName(GradientInterpolation mode)
+    {
+        switch (mode)
+        {
+        case GradientInterpolation::OkLab: return L"OKLab (Perceptual)";
+        case GradientInterpolation::OkLch: return L"OKLCh (Vivid Hue)";
+        case GradientInterpolation::Srgb:
+        default: return L"sRGB (Classic)";
+        }
+    }
+
+    const char* GetGradientInterpolationToken(GradientInterpolation mode) noexcept
+    {
+        switch (mode)
+        {
+        case GradientInterpolation::OkLab: return "oklab";
+        case GradientInterpolation::OkLch: return "oklch";
+        case GradientInterpolation::Srgb:
+        default: return "srgb";
+        }
+    }
+
+    namespace detail
+    {
+        namespace
+        {
+            inline void OkLabToLinearSrgbUnclamped(
+                float L, float a, float b,
+                float& outR, float& outG, float& outB) noexcept
+            {
+                const float l_ = L + 0.3963377774f * a + 0.2158037573f * b;
+                const float m_ = L - 0.1055613458f * a - 0.0638541728f * b;
+                const float s_ = L - 0.0894841775f * a - 1.2914855480f * b;
+
+                const float l = l_ * l_ * l_;
+                const float m = m_ * m_ * m_;
+                const float s = s_ * s_ * s_;
+
+                outR = +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s;
+                outG = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s;
+                outB = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s;
+            }
+
+            inline bool IsInLinearSrgbGamut(float r, float g, float b) noexcept
+            {
+                constexpr float kEps = 1e-5f;
+                return r >= -kEps && r <= 1.0f + kEps &&
+                       g >= -kEps && g <= 1.0f + kEps &&
+                       b >= -kEps && b <= 1.0f + kEps;
+            }
+        }
+
+        OkLabColor SrgbToOkLab(uint8_t r, uint8_t g, uint8_t b) noexcept
+        {
+            const auto& tables = LinearSrgbTables::Instance();
+            const float lr = tables.decode[r];
+            const float lg = tables.decode[g];
+            const float lb = tables.decode[b];
+
+            const float l = 0.4122214708f * lr + 0.5363325363f * lg + 0.0514459929f * lb;
+            const float m = 0.2119034982f * lr + 0.6806995451f * lg + 0.1073969566f * lb;
+            const float s = 0.0883024619f * lr + 0.2817188376f * lg + 0.6299787005f * lb;
+
+            const float l_ = std::cbrt(std::max(0.0f, l));
+            const float m_ = std::cbrt(std::max(0.0f, m));
+            const float s_ = std::cbrt(std::max(0.0f, s));
+
+            return OkLabColor{
+                0.2104542553f * l_ + 0.7936177850f * m_ - 0.0040720468f * s_,
+                1.9779984951f * l_ - 2.4285922050f * m_ + 0.4505937099f * s_,
+                0.0259040371f * l_ + 0.7827717662f * m_ - 0.8086757660f * s_
+            };
+        }
+
+        void OkLabToSrgb(float L, float a, float b, uint8_t& outR, uint8_t& outG, uint8_t& outB) noexcept
+        {
+            const float safeL = std::isfinite(L) ? std::clamp(L, 0.0f, 1.0f) : 0.0f;
+            const float safeA = std::isfinite(a) ? a : 0.0f;
+            const float safeB = std::isfinite(b) ? b : 0.0f;
+
+            float lr = 0.0f, lg = 0.0f, lb = 0.0f;
+            OkLabToLinearSrgbUnclamped(safeL, safeA, safeB, lr, lg, lb);
+
+            // Lightness- and hue-preserving chroma gamut clamping when OKLab/OKLCh steps outside sRGB.
+            if (!IsInLinearSrgbGamut(lr, lg, lb))
+            {
+                float lo = 0.0f;
+                float hi = 1.0f;
+                for (int iter = 0; iter < 12; ++iter)
+                {
+                    const float mid = 0.5f * (lo + hi);
+                    float tr = 0.0f, tg = 0.0f, tb = 0.0f;
+                    OkLabToLinearSrgbUnclamped(safeL, safeA * mid, safeB * mid, tr, tg, tb);
+                    if (IsInLinearSrgbGamut(tr, tg, tb))
+                    {
+                        lo = mid;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
+                }
+                OkLabToLinearSrgbUnclamped(safeL, safeA * lo, safeB * lo, lr, lg, lb);
+            }
+
+            const auto& tables = LinearSrgbTables::Instance();
+            auto encodeChan = [&tables](float linear) noexcept -> uint8_t
+            {
+                const size_t idx = static_cast<size_t>(std::clamp(linear * 4096.0f + 0.5f, 0.0f, 4096.0f));
+                return tables.encode[idx];
+            };
+            outR = encodeChan(lr);
+            outG = encodeChan(lg);
+            outB = encodeChan(lb);
+        }
+
+        void OkLchToSrgb(float L, float C, float hRad, uint8_t& outR, uint8_t& outG, uint8_t& outB) noexcept
+        {
+            const float safeC = (std::isfinite(C) && C > 0.0f) ? C : 0.0f;
+            const float safeH = std::isfinite(hRad) ? hRad : 0.0f;
+            OkLabToSrgb(L, safeC * std::cos(safeH), safeC * std::sin(safeH), outR, outG, outB);
+        }
+    }
+
     ColorTheme::ColorTheme()
         : ColorTheme(PresetTheme::ElectricBlue)
     {
@@ -214,9 +348,38 @@ namespace Mandelbrot
         RebuildLut();
     }
 
+    void ColorTheme::SetInterpolation(GradientInterpolation mode)
+    {
+        if (mode != GradientInterpolation::Srgb &&
+            mode != GradientInterpolation::OkLab &&
+            mode != GradientInterpolation::OkLch)
+        {
+            mode = GradientInterpolation::Srgb;
+        }
+        if (m_interpolation != mode)
+        {
+            m_interpolation = mode;
+            RebuildLut();
+        }
+    }
+
     void ColorTheme::SetStops(const std::vector<GradientStop>& stops)
     {
-        m_stops = stops;
+        m_stops.clear();
+        if (stops.size() <= kMaxGradientStops)
+        {
+            m_stops = stops;
+        }
+        else
+        {
+            // Evenly subsample oversized stop arrays while preserving endpoints.
+            m_stops.reserve(kMaxGradientStops);
+            for (size_t i = 0; i < kMaxGradientStops; ++i)
+            {
+                const size_t srcIdx = (i * (stops.size() - 1)) / (kMaxGradientStops - 1);
+                m_stops.push_back(stops[srcIdx]);
+            }
+        }
         for (auto& stop : m_stops)
         {
             stop.position = SanitizeStopPosition(stop.position);
@@ -227,6 +390,7 @@ namespace Mandelbrot
 
     void ColorTheme::AddStop(float position, uint8_t r, uint8_t g, uint8_t b)
     {
+        if (m_stops.size() >= kMaxGradientStops) return;
         m_stops.push_back({ SanitizeStopPosition(position), r, g, b });
         m_currentPreset = PresetTheme::Custom;
         RebuildLut();
@@ -286,6 +450,16 @@ namespace Mandelbrot
         }
 
         const size_t numStops = sortedStops.size();
+        std::vector<detail::OkLabColor> labStops;
+        if (m_interpolation != GradientInterpolation::Srgb)
+        {
+            labStops.reserve(numStops);
+            for (const auto& s : sortedStops)
+            {
+                labStops.push_back(detail::SrgbToOkLab(s.r, s.g, s.b));
+            }
+        }
+
         uint64_t sumR = 0;
         uint64_t sumG = 0;
         uint64_t sumB = 0;
@@ -314,14 +488,74 @@ namespace Mandelbrot
             const auto& s0 = sortedStops[seg];
             const auto& s1 = sortedStops[seg + 1];
             const float span = s1.position - s0.position;
-            const float factor = (span > 0.00001f) ? ((t - s0.position) / span) : 0.0f;
+            const float factor = (span > 0.00001f) ? std::clamp((t - s0.position) / span, 0.0f, 1.0f) : 0.0f;
 
             // Smooth cosine interpolation to prevent harsh linear color bends
             const float mu = (1.0f - std::cos(factor * std::numbers::pi_v<float>)) * 0.5f;
 
-            const uint8_t r = static_cast<uint8_t>(std::clamp(s0.r * (1.0f - mu) + s1.r * mu, 0.0f, 255.0f));
-            const uint8_t g = static_cast<uint8_t>(std::clamp(s0.g * (1.0f - mu) + s1.g * mu, 0.0f, 255.0f));
-            const uint8_t b = static_cast<uint8_t>(std::clamp(s0.b * (1.0f - mu) + s1.b * mu, 0.0f, 255.0f));
+            uint8_t r = 0, g = 0, b = 0;
+            if (m_interpolation == GradientInterpolation::Srgb)
+            {
+                r = static_cast<uint8_t>(std::clamp(s0.r * (1.0f - mu) + s1.r * mu, 0.0f, 255.0f));
+                g = static_cast<uint8_t>(std::clamp(s0.g * (1.0f - mu) + s1.g * mu, 0.0f, 255.0f));
+                b = static_cast<uint8_t>(std::clamp(s0.b * (1.0f - mu) + s1.b * mu, 0.0f, 255.0f));
+            }
+            else if (factor <= 0.0f || (s0.r == s1.r && s0.g == s1.g && s0.b == s1.b))
+            {
+                r = s0.r;
+                g = s0.g;
+                b = s0.b;
+            }
+            else if (factor >= 1.0f)
+            {
+                r = s1.r;
+                g = s1.g;
+                b = s1.b;
+            }
+            else if (m_interpolation == GradientInterpolation::OkLab)
+            {
+                const auto& c0 = labStops[seg];
+                const auto& c1 = labStops[seg + 1];
+                const float L = c0.L * (1.0f - mu) + c1.L * mu;
+                const float a = c0.a * (1.0f - mu) + c1.a * mu;
+                const float bb = c0.b * (1.0f - mu) + c1.b * mu;
+                detail::OkLabToSrgb(L, a, bb, r, g, b);
+            }
+            else // GradientInterpolation::OkLch
+            {
+                const auto& c0 = labStops[seg];
+                const auto& c1 = labStops[seg + 1];
+                const float L = c0.L * (1.0f - mu) + c1.L * mu;
+                const float chroma0 = std::hypot(c0.a, c0.b);
+                const float chroma1 = std::hypot(c1.a, c1.b);
+                constexpr float kAchromaticEps = 1e-4f;
+                if (chroma0 < kAchromaticEps && chroma1 < kAchromaticEps)
+                {
+                    detail::OkLabToSrgb(L, 0.0f, 0.0f, r, g, b);
+                }
+                else if (chroma0 < kAchromaticEps)
+                {
+                    const float h = std::atan2(c1.b, c1.a);
+                    detail::OkLchToSrgb(L, chroma1 * mu, h, r, g, b);
+                }
+                else if (chroma1 < kAchromaticEps)
+                {
+                    const float h = std::atan2(c0.b, c0.a);
+                    detail::OkLchToSrgb(L, chroma0 * (1.0f - mu), h, r, g, b);
+                }
+                else
+                {
+                    const float h0 = std::atan2(c0.b, c0.a);
+                    const float h1 = std::atan2(c1.b, c1.a);
+                    float dh = h1 - h0;
+                    const float pi = std::numbers::pi_v<float>;
+                    if (dh > pi) dh -= 2.0f * pi;
+                    else if (dh < -pi) dh += 2.0f * pi;
+                    const float h = h0 + dh * mu;
+                    const float C = chroma0 * (1.0f - mu) + chroma1 * mu;
+                    detail::OkLchToSrgb(L, C, h, r, g, b);
+                }
+            }
 
             sumR += r;
             sumG += g;

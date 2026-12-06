@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,6 +39,19 @@ namespace winrt::MandelbrotViewer::implementation
         void UpdateExportButtonsEnabled();
         void SyncActiveDialogTheme();
 
+        static std::optional<std::wstring> ShowSaveFileDialog(
+            HWND hwnd,
+            wchar_t const* filterName,
+            wchar_t const* filterSpec,
+            wchar_t const* defaultExt,
+            std::wstring const& suggestedName,
+            wchar_t const* dialogTitle);
+
+        static std::optional<std::wstring> ShowOpenFileDialog(
+            HWND hwnd,
+            std::span<const COMDLG_FILTERSPEC> filters,
+            wchar_t const* dialogTitle);
+
         winrt::Windows::Foundation::IAsyncAction ExportViewportAsync(bool julia);
         winrt::Windows::Foundation::IAsyncAction ExportMovieAsync();
         winrt::Windows::Foundation::IAsyncAction PasteConfigFromClipboardAsync();
@@ -60,14 +74,6 @@ namespace winrt::MandelbrotViewer::implementation
         ThemedDialog CreateThemedDialog(
             wchar_t const* title,
             winrt::Microsoft::UI::Xaml::UIElement const& content);
-
-        static std::optional<std::wstring> ShowSaveFileDialog(
-            HWND hwnd,
-            wchar_t const* filterName,
-            wchar_t const* filterSpec,
-            wchar_t const* defaultExt,
-            std::wstring const& suggestedName,
-            wchar_t const* dialogTitle);
 
         static std::optional<std::wstring> ShowOpenConfigDialog(
             HWND hwnd,

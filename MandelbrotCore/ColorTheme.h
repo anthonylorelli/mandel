@@ -74,6 +74,33 @@ namespace Mandelbrot
         }
     };
 
+    inline constexpr size_t kMaxGradientStops = 1024;
+
+    enum class GradientInterpolation
+    {
+        Srgb = 0,
+        OkLab = 1,
+        OkLch = 2
+    };
+
+    const std::array<GradientInterpolation, 3>& GetAllGradientInterpolations() noexcept;
+    std::wstring GetGradientInterpolationName(GradientInterpolation mode);
+    const char* GetGradientInterpolationToken(GradientInterpolation mode) noexcept;
+
+    namespace detail
+    {
+        struct OkLabColor
+        {
+            float L{ 0.0f };
+            float a{ 0.0f };
+            float b{ 0.0f };
+        };
+
+        OkLabColor SrgbToOkLab(uint8_t r, uint8_t g, uint8_t b) noexcept;
+        void OkLabToSrgb(float L, float a, float b, uint8_t& outR, uint8_t& outG, uint8_t& outB) noexcept;
+        void OkLchToSrgb(float L, float C, float hRad, uint8_t& outR, uint8_t& outG, uint8_t& outB) noexcept;
+    }
+
     struct GradientStop
     {
         float position{ 0.0f }; // 0.0 to 1.0
@@ -170,6 +197,9 @@ namespace Mandelbrot
         void SetPreset(PresetTheme preset);
         PresetTheme CurrentPreset() const { return m_currentPreset; }
 
+        GradientInterpolation Interpolation() const noexcept { return m_interpolation; }
+        void SetInterpolation(GradientInterpolation mode);
+
         const std::vector<GradientStop>& Stops() const { return m_stops; }
         void SetStops(const std::vector<GradientStop>& stops);
         void AddStop(float position, uint8_t r, uint8_t g, uint8_t b);
@@ -210,6 +240,7 @@ namespace Mandelbrot
             const HistogramCdf* hist = nullptr) const;
         uint32_t ColorAtPhase(float basePhase, float phaseOffset, bool invert, float deltaU) const;
         PresetTheme m_currentPreset{ PresetTheme::ElectricBlue };
+        GradientInterpolation m_interpolation{ GradientInterpolation::Srgb };
         std::vector<GradientStop> m_stops;
         std::vector<uint32_t> m_lut; // BGRA format
         uint8_t m_avgR{ 0 };

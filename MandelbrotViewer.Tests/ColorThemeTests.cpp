@@ -1,8 +1,15 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "PaletteSettings.h"
+#include "PaletteTools.h"
 #include "FractalFormulas.h"
 #include "MandelbrotEngine.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 
 using namespace Mandelbrot;
@@ -665,5 +672,272 @@ TEST_CASE(ColorTheme, EncodeTrapPotential_RoundTripsMapIterationToPhase)
     }
 }
 
+TEST_CASE(ColorTheme, Interpolation_OkLabAndOkLchPreserveEndpointsAndAvoidMuddyMidpoints)
+{
+    const auto modes = GetAllGradientInterpolations();
+    ASSERT_EQ(static_cast<size_t>(3), modes.size());
+    ASSERT_TRUE(modes[0] == GradientInterpolation::Srgb);
+    ASSERT_TRUE(modes[1] == GradientInterpolation::OkLab);
+    ASSERT_TRUE(modes[2] == GradientInterpolation::OkLch);
+    for (auto m : modes)
+    {
+        ASSERT_FALSE(GetGradientInterpolationName(m).empty());
+        ASSERT_FALSE(std::string(GetGradientInterpolationToken(m)).empty());
+    }
 
+    // Round-trip accuracy of sRGB <-> OKLab across primaries, secondaries, neutrals, and saturated accents.
+    const uint8_t samples[][3] = {
+        { 0, 0, 0 }, { 255, 255, 255 }, { 128, 128, 128 },
+        { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 },
+        { 0, 255, 255 }, { 255, 0, 255 }, { 255, 255, 0 },
+        { 25, 110, 220 }, { 240, 140, 35 }
+    };
+    for (const auto& c : samples)
+    {
+        const auto lab = detail::SrgbToOkLab(c[0], c[1], c[2]);
+        uint8_t r = 0, g = 0, b = 0;
+        detail::OkLabToSrgb(lab.L, lab.a, lab.b, r, g, b);
+        ASSERT_LE(std::abs(static_cast<int>(r) - static_cast<int>(c[0])), 2);
+        ASSERT_LE(std::abs(static_cast<int>(g) - static_cast<int>(c[1])), 2);
+        ASSERT_LE(std::abs(static_cast<int>(b) - static_cast<int>(c[2])), 2);
+    }
 
+    // Out-of-gamut chroma clamping produces valid finite RGB without overflow.
+    uint8_t cr = 0, cg = 0, cb = 0;
+    detail::OkLchToSrgb(0.75f, 0.9f, 2.0f, cr, cg, cb);
+    ASSERT_TRUE(cr > 0 || cg > 0 || cb > 0);
+
+    // Complementary red (255,0,0) -> cyan (0,255,255): sRGB collapses to muddy mid-gray,
+    // while OKLCh preserves a vivid chromatic midpoint and all modes preserve exact endpoints.
+    const std::vector<GradientStop> compStops = {
+        { 0.0f, 255, 0, 0 },
+        { 1.0f, 0, 255, 255 }
+    };
+    ColorTheme srgbTheme, oklabTheme, oklchTheme;
+    srgbTheme.SetInterpolation(GradientInterpolation::Srgb);
+    oklabTheme.SetInterpolation(GradientInterpolation::OkLab);
+    oklchTheme.SetInterpolation(GradientInterpolation::OkLch);
+    srgbTheme.SetStops(compStops);
+    oklabTheme.SetStops(compStops);
+    oklchTheme.SetStops(compStops);
+
+    // SetStops and SetPreset preserve active interpolation.
+    ASSERT_TRUE(oklabTheme.Interpolation() == GradientInterpolation::OkLab);
+    ASSERT_TRUE(oklchTheme.Interpolation() == GradientInterpolation::OkLch);
+
+    for (const ColorTheme* t : { &srgbTheme, &oklabTheme, &oklchTheme })
+    {
+        ASSERT_EQ(0xFFFF0000u, t->Lut().front());
+        ASSERT_EQ(0xFF00FFFFu, t->Lut().back());
+        for (uint32_t px : t->Lut())
+        {
+            ASSERT_EQ(0xFFu, (px >> 24) & 0xFFu);
+        }
+    }
+
+    const size_t midIdx = ColorTheme::LUT_SIZE / 2;
+    const uint32_t midSrgb = srgbTheme.Lut()[midIdx];
+    const uint32_t midOkLab = oklabTheme.Lut()[midIdx];
+    const uint32_t midOkLch = oklchTheme.Lut()[midIdx];
+    ASSERT_NE(midSrgb, midOkLab);
+    ASSERT_NE(midSrgb, midOkLch);
+
+    auto chromaSpread = [](uint32_t bgra)
+    {
+        const int r = static_cast<int>((bgra >> 16) & 0xFFu);
+        const int g = static_cast<int>((bgra >> 8) & 0xFFu);
+        const int b = static_cast<int>(bgra & 0xFFu);
+        return std::max({ r, g, b }) - std::min({ r, g, b });
+    };
+    ASSERT_LT(chromaSpread(midSrgb), 5);
+    ASSERT_GT(chromaSpread(midOkLch), 60);
+
+    // Shortest-arc hue wrap across 0/2pi: crimson -> scarlet must remain warm red/orange at midpoint, not green/cyan.
+    ColorTheme wrapTheme;
+    wrapTheme.SetInterpolation(GradientInterpolation::OkLch);
+    wrapTheme.SetStops({ { 0.0f, 255, 0, 80 }, { 1.0f, 255, 80, 0 } });
+    const uint32_t wrapMid = wrapTheme.Lut()[midIdx];
+    const int wr = static_cast<int>((wrapMid >> 16) & 0xFFu);
+    const int wg = static_cast<int>((wrapMid >> 8) & 0xFFu);
+    const int wb = static_cast<int>(wrapMid & 0xFFu);
+    ASSERT_GT(wr, 200);
+    ASSERT_GT(wr, wg + 100);
+    ASSERT_GT(wr, wb + 100);
+
+    // Achromatic endpoint -> chromatic endpoint interpolates cleanly without NaN or hue jumps.
+    ColorTheme grayToBlue;
+    grayToBlue.SetInterpolation(GradientInterpolation::OkLch);
+    grayToBlue.SetStops({ { 0.0f, 0, 0, 0 }, { 1.0f, 30, 120, 255 } });
+    ASSERT_EQ(0xFF000000u, grayToBlue.Lut().front());
+    ASSERT_EQ(0xFF1E78FFu, grayToBlue.Lut().back());
+    const uint32_t gMid = grayToBlue.Lut()[midIdx];
+    ASSERT_GT(static_cast<int>(gMid & 0xFFu), static_cast<int>((gMid >> 16) & 0xFFu));
+
+    // SetPreset preserves active interpolation mode.
+    ColorTheme presetInterp(PresetTheme::ElectricBlue);
+    presetInterp.SetInterpolation(GradientInterpolation::OkLab);
+    presetInterp.SetPreset(PresetTheme::Inferno);
+    ASSERT_TRUE(presetInterp.Interpolation() == GradientInterpolation::OkLab);
+    ASSERT_TRUE(presetInterp.CurrentPreset() == PresetTheme::Inferno);
+}
+
+TEST_CASE(ColorTheme, CosinePresetsAndHarmoniousRandomizerProduceValidCyclicPalettes)
+{
+    const auto presets = GetCosinePalettePresets();
+    ASSERT_EQ(static_cast<size_t>(8), presets.size());
+    for (const auto& preset : presets)
+    {
+        ASSERT_TRUE(preset.name != nullptr);
+        ASSERT_FALSE(std::wstring_view(preset.name).empty());
+        const auto stops = SampleCosinePalette(preset.params, 17);
+        ASSERT_EQ(static_cast<size_t>(17), stops.size());
+        ASSERT_NEAR(0.0f, stops.front().position, 1e-5f);
+        ASSERT_NEAR(1.0f, stops.back().position, 1e-5f);
+        // Seamlessly cyclic: start and end colors match within rounding.
+        ASSERT_LE(std::abs(static_cast<int>(stops.front().r) - static_cast<int>(stops.back().r)), 2);
+        ASSERT_LE(std::abs(static_cast<int>(stops.front().g) - static_cast<int>(stops.back().g)), 2);
+        ASSERT_LE(std::abs(static_cast<int>(stops.front().b) - static_cast<int>(stops.back().b)), 2);
+
+        ColorTheme t;
+        t.SetStops(stops);
+        ASSERT_EQ(ColorTheme::LUT_SIZE, t.Lut().size());
+    }
+
+    // Harmonious randomizer is deterministic per seed, varies across seeds, and produces valid cyclic stops.
+    const auto g1 = GenerateHarmoniousPalette(42);
+    const auto g1Repeat = GenerateHarmoniousPalette(42);
+    const auto g2 = GenerateHarmoniousPalette(43);
+    ASSERT_FALSE(g1.name.empty());
+    ASSERT_EQ(g1.stops.size(), g1Repeat.stops.size());
+    for (size_t i = 0; i < g1.stops.size(); ++i)
+    {
+        ASSERT_EQ(g1.stops[i].r, g1Repeat.stops[i].r);
+        ASSERT_EQ(g1.stops[i].g, g1Repeat.stops[i].g);
+        ASSERT_EQ(g1.stops[i].b, g1Repeat.stops[i].b);
+    }
+
+    bool differs = (g1.stops.size() != g2.stops.size());
+    for (size_t i = 0; !differs && i < g1.stops.size(); ++i)
+    {
+        if (g1.stops[i].r != g2.stops[i].r || g1.stops[i].g != g2.stops[i].g || g1.stops[i].b != g2.stops[i].b)
+        {
+            differs = true;
+        }
+    }
+    ASSERT_TRUE(differs);
+
+    for (uint64_t seed = 0; seed < 20; ++seed)
+    {
+        const auto gen = GenerateHarmoniousPalette(seed);
+        ASSERT_GE(static_cast<int>(gen.stops.size()), 5);
+        ASSERT_NEAR(0.0f, gen.stops.front().position, 1e-5f);
+        ASSERT_NEAR(1.0f, gen.stops.back().position, 1e-5f);
+        ASSERT_EQ(gen.stops.front().r, gen.stops.back().r);
+        ASSERT_EQ(gen.stops.front().g, gen.stops.back().g);
+        ASSERT_EQ(gen.stops.front().b, gen.stops.back().b);
+        ASSERT_TRUE(gen.interpolation == GradientInterpolation::OkLab || gen.interpolation == GradientInterpolation::OkLch);
+
+        // Guaranteed dark-to-bright dynamic range across stops.
+        float minL = 1.0f;
+        float maxL = 0.0f;
+        for (const auto& s : gen.stops)
+        {
+            const float L = detail::SrgbToOkLab(s.r, s.g, s.b).L;
+            minL = std::min(minL, L);
+            maxL = std::max(maxL, L);
+        }
+        ASSERT_GT(maxL - minL, 0.45f);
+    }
+}
+
+TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalformed)
+{
+    // 1. Fractint .map format (RGB triplets with optional trailing comment text).
+    const std::string mapText =
+        "  0   0  32  ; deep navy\n"
+        " 30 144 255\n"
+        "255 215   0\n"
+        "255 255 255\n";
+    const auto mapPals = ParseFractintMap(mapText, L"TestMap");
+    ASSERT_EQ(static_cast<size_t>(1), mapPals.size());
+    const auto& mapPal = mapPals[0];
+    ASSERT_TRUE(mapPal.name == L"TestMap");
+    ASSERT_EQ(static_cast<size_t>(4), mapPal.stops.size());
+    ASSERT_EQ(0, mapPal.stops[0].r);
+    ASSERT_EQ(32, mapPal.stops[0].b);
+    ASSERT_EQ(255, mapPal.stops[3].r);
+    ASSERT_EQ(255, mapPal.stops[3].g);
+    ASSERT_EQ(255, mapPal.stops[3].b);
+
+    // 2. Ultra Fractal .ugr format: multi-gradient collection, comment containing 'gradient:',
+    //    0x00BBGGRR BGR decoding, negative/wrap index handling, and skipping trailing opacity: section.
+    const std::string ugrText =
+        "FirstGrad {\n"
+        "; gradient: comment that must be ignored\n"
+        "gradient:\n"
+        "  title=\"Ocean Fire\" smooth=yes\n"
+        "  index=-40 color=255\n"         // wraps to 360 -> 0.9, RGB=(255,0,0)
+        "  index=0 color=16711680\n"      // 0xFF0000 -> RGB=(0,0,255)
+        "  index=200 color=65280\n"       // 0x00FF00 -> RGB=(0,255,0)
+        "opacity:\n"
+        "  smooth=no index=0 opacity=255 index=200 color=12345 opacity=128\n"
+        "}\n"
+        "SecondGrad {\n"
+        "gradient:\n"
+        "  title=\"Mono\" smooth=no\n"
+        "  index=0 color=0\n"
+        "  index=399 color=16777215\n"
+        "}\n";
+    const auto ugrPals = ParseUltraFractalUgr(ugrText, L"Fallback");
+    ASSERT_EQ(static_cast<size_t>(2), ugrPals.size());
+    ASSERT_TRUE(ugrPals[0].name == L"Ocean Fire");
+    // 3 explicit nodes + cyclic closure stop at 1.0 matching stop 0.
+    ASSERT_EQ(static_cast<size_t>(4), ugrPals[0].stops.size());
+    ASSERT_EQ(0, ugrPals[0].stops[0].r);
+    ASSERT_EQ(0, ugrPals[0].stops[0].g);
+    ASSERT_EQ(255, ugrPals[0].stops[0].b);
+    ASSERT_EQ(0, ugrPals[0].stops[1].r);
+    ASSERT_EQ(255, ugrPals[0].stops[1].g);
+    ASSERT_EQ(0, ugrPals[0].stops[1].b);
+    ASSERT_EQ(255, ugrPals[0].stops[2].r);
+    ASSERT_NEAR(0.9f, ugrPals[0].stops[2].position, 0.01f);
+    ASSERT_NEAR(1.0f, ugrPals[0].stops[3].position, 1e-5f);
+    ASSERT_EQ(ugrPals[0].stops[0].b, ugrPals[0].stops[3].b);
+    ASSERT_TRUE(ugrPals[1].name == L"Mono");
+    ASSERT_EQ(static_cast<size_t>(3), ugrPals[1].stops.size());
+
+    // 3. Kalles Fraktaler .kfr / .kfp format.
+    const std::string kfrText =
+        "Re: -0.75\n"
+        "Im: 0.1\n"
+        "Colors: 10,20,30,100,150,200,250,240,230,\n";
+    const auto kfrPals = ParseKallesFraktalerPalette(kfrText, L"KfrTest");
+    ASSERT_EQ(static_cast<size_t>(1), kfrPals.size());
+    const auto& kfrPal = kfrPals[0];
+    ASSERT_EQ(static_cast<size_t>(3), kfrPal.stops.size());
+    ASSERT_EQ(10, kfrPal.stops[0].r);
+    ASSERT_EQ(20, kfrPal.stops[0].g);
+    ASSERT_EQ(30, kfrPal.stops[0].b);
+    ASSERT_EQ(250, kfrPal.stops[2].r);
+    ASSERT_EQ(240, kfrPal.stops[2].g);
+    ASSERT_EQ(230, kfrPal.stops[2].b);
+
+    // 4. File loader round-trip & malformed rejection.
+    static std::atomic<uint64_t> seq{};
+    const auto tmpPath = std::filesystem::temp_directory_path() /
+        (L"mandel-pal-test-" + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         L"-" + std::to_wstring(++seq) + L".ugr");
+    {
+        std::ofstream out(tmpPath, std::ios::binary);
+        out.write(ugrText.data(), static_cast<std::streamsize>(ugrText.size()));
+    }
+    const auto fromFile = LoadExternalPalettesFromFile(tmpPath);
+    std::error_code ignored;
+    std::filesystem::remove(tmpPath, ignored);
+    ASSERT_EQ(static_cast<size_t>(2), fromFile.size());
+
+    ASSERT_THROWS(ParseFractintMap("not a palette at all\n", L"Bad"), std::invalid_argument);
+    ASSERT_THROWS(ParseUltraFractalUgr("gradient: { no colors }", L"Bad"), std::invalid_argument);
+    ASSERT_THROWS(ParseKallesFraktalerPalette("Re: 0.0\nIm: 0.0\n", L"Bad"), std::invalid_argument);
+    ASSERT_THROWS(ParseExternalPalettes("   ", L"empty.map"), std::invalid_argument);
+}

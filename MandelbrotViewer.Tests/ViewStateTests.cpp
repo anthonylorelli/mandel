@@ -2,6 +2,11 @@
 #include "TestHarness.h"
 #include "ViewState.h"
 #include "ViewStateJson.h"
+#include "UserLibrary.h"
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 
 using namespace Mandelbrot;
@@ -323,4 +328,231 @@ TEST_CASE(ViewState, WideToUtf8AndUtf8ToWideRoundTripUnicodeAndSurrogates)
     ASSERT_TRUE(restored.palette.theme.CurrentPreset() == PresetTheme::Viridis);
     ASSERT_LT(std::abs((restored.config.hpCenterX - vs.config.hpCenterX).ToDouble()), 1e-28);
     ASSERT_LT(std::abs((restored.config.hpCenterY - vs.config.hpCenterY).ToDouble()), 1e-28);
+}
+
+TEST_CASE(ViewState, InterpolationRoundTripsThroughJsonAndDefaultsToSrgb)
+{
+    // Default sRGB omits "interpolation" for backwards compatibility.
+    ViewState defState{};
+    ASSERT_TRUE(defState.palette.theme.Interpolation() == GradientInterpolation::Srgb);
+    const std::wstring defJson = SerializeViewState(defState);
+    ASSERT_TRUE(defJson.find(L"\"interpolation\"") == std::wstring::npos);
+
+    // Legacy JSON without "interpolation" defaults cleanly to Srgb.
+    ViewState legacyOut{};
+    bool legacyIters = false;
+    ApplyViewStateJson(R"({"fractalType":"Mandelbrot","centerX":"-0.75","centerY":"0","zoom":2.0})", legacyOut, legacyIters);
+    ASSERT_TRUE(legacyOut.palette.theme.Interpolation() == GradientInterpolation::Srgb);
+
+    // OKLab & OKLCh emit "interpolation" and round-trip identically (both preset and custom stops).
+    for (GradientInterpolation mode : { GradientInterpolation::OkLab, GradientInterpolation::OkLch })
+    {
+        ViewState vs{};
+        vs.palette.theme.SetInterpolation(mode);
+        vs.palette.theme.SetStops({ { 0.0f, 10, 20, 30 }, { 0.5f, 240, 120, 40 }, { 1.0f, 10, 20, 30 } });
+
+        const std::string utf8 = SerializeViewStateUtf8(vs);
+        ASSERT_TRUE(utf8.find("\"interpolation\":") != std::string::npos);
+
+        ViewState parsed{};
+        bool loadedIters = false;
+        ApplyViewStateJson(utf8, parsed, loadedIters);
+        ASSERT_TRUE(parsed.palette.theme.Interpolation() == mode);
+        ASSERT_EQ(static_cast<size_t>(3), parsed.palette.theme.Stops().size());
+        ASSERT_EQ(240, parsed.palette.theme.Stops()[1].r);
+    }
+
+    // Unknown interpolation string fails cleanly with std::invalid_argument.
+    ViewState badOut{};
+    bool dummy = false;
+    ASSERT_THROWS(
+        ApplyViewStateJson(R"({"interpolation":"cmyk"})", badOut, dummy),
+        std::invalid_argument);
+}
+
+TEST_CASE(UserLibrary, BookmarksAndPalettesCrudAtomicPersistenceAndBundleRoundTrip)
+{
+    static std::atomic<uint64_t> dirSeq{};
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+        (L"mandel-userlib-test-" +
+         std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         L"-" + std::to_wstring(++dirSeq));
+
+    struct TempDirCleanup
+    {
+        std::filesystem::path dir;
+        ~TempDirCleanup()
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(dir, ignored);
+        }
+    } cleanup{ tempRoot };
+
+    // 1. Create bookmarks (including deep BigFloat + Julia + Unicode) and custom palettes, persist atomically.
+    UserLibraryStore store(tempRoot);
+    const auto initialLoad = store.LoadAll();
+    ASSERT_FALSE(initialLoad.recoveredFromCorruption);
+    ASSERT_TRUE(store.Bookmarks().empty());
+    ASSERT_TRUE(store.Palettes().empty());
+
+    UserBookmark bm1{};
+    bm1.name = L"Deep Seahorse \u2605";
+    bm1.notes = L"1e120 deep spire";
+    bm1.includePalette = true;
+    bm1.hasExplicitIterations = true;
+    bm1.state.config.fractalType = FractalType::Mandelbrot;
+    bm1.state.config.SetCenter(
+        BigFloat("-0.74364388703715870475219150611477452412345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"),
+        BigFloat("0.13182590420531197049313205638513914998765432109876543210987654321098765432109876543210987654321098765432109876543210987654321"));
+    bm1.state.config.zoom = 1e120;
+    bm1.state.config.maxIterations = 4500;
+    bm1.state.palette.theme.SetInterpolation(GradientInterpolation::OkLch);
+    bm1.state.palette.theme.SetStops({ { 0.0f, 5, 10, 40 }, { 0.5f, 255, 120, 30 }, { 1.0f, 5, 10, 40 } });
+
+    UserBookmark bm2{};
+    bm2.name = L"Burning Ship Spire";
+    bm2.includePalette = false;
+    bm2.state.config.fractalType = FractalType::BurningShip;
+    bm2.state.config.SetCenter(BigFloat("-1.755"), BigFloat("-0.03"));
+    bm2.state.config.zoom = 45.0;
+
+    UserBookmark bm3{};
+    bm3.name = L"Julia Spiral";
+    bm3.includePalette = true;
+    bm3.state.config.fractalType = FractalType::Mandelbrot;
+    bm3.state.config.juliaSet = true;
+    bm3.state.config.juliaX = BigFloat("-0.74543");
+    bm3.state.config.juliaY = BigFloat("0.11301");
+    bm3.state.config.SetCenter(BigFloat("0.05"), BigFloat("-0.02"));
+    bm3.state.config.zoom = 12.0;
+
+    const std::string bm1Id = store.AddBookmark(bm1).id;
+    const std::string bm2Id = store.AddBookmark(bm2).id;
+    const std::string bm3Id = store.AddBookmark(bm3).id;
+    ASSERT_EQ(static_cast<size_t>(3), store.Bookmarks().size());
+    ASSERT_TRUE(store.RenameBookmark(bm2Id, L"Renamed Ship"));
+    ASSERT_TRUE(store.MoveBookmark(1, 0));
+    ASSERT_EQ(bm2Id, store.Bookmarks()[0].id);
+    ASSERT_EQ(static_cast<size_t>(2), store.BookmarkIndicesForFractal(FractalType::Mandelbrot).size());
+    ASSERT_EQ(static_cast<size_t>(1), store.BookmarkIndicesForFractal(FractalType::BurningShip).size());
+
+    UserPalette pal1{};
+    pal1.name = L"Perceptual Dusk";
+    pal1.interpolation = GradientInterpolation::OkLab;
+    pal1.stops = { { 0.0f, 10, 20, 60 }, { 0.5f, 250, 140, 80 }, { 1.0f, 10, 20, 60 } };
+
+    UserPalette pal2{};
+    pal2.name = L"Solar Neon";
+    pal2.interpolation = GradientInterpolation::OkLch;
+    pal2.stops = { { 0.0f, 0, 0, 0 }, { 1.0f, 255, 220, 40 } };
+
+    // Oversized in-memory AddPalette must cap cleanly at kMaxGradientStops while preserving endpoints.
+    UserPalette oversizedPal{};
+    oversizedPal.name = L"Oversized";
+    oversizedPal.stops.reserve(kMaxGradientStops + 200);
+    for (size_t i = 0; i < kMaxGradientStops + 200; ++i)
+    {
+        const float pos = static_cast<float>(i) / static_cast<float>(kMaxGradientStops + 199);
+        oversizedPal.stops.push_back(GradientStop{ pos, static_cast<uint8_t>(i == 0 ? 11 : 222), 128, 64 });
+    }
+    const auto& cappedAdded = store.AddPalette(std::move(oversizedPal));
+    ASSERT_EQ(kMaxGradientStops, cappedAdded.stops.size());
+    ASSERT_EQ(11, cappedAdded.stops.front().r);
+    ASSERT_EQ(222, cappedAdded.stops.back().r);
+    ASSERT_TRUE(store.RemovePalette(cappedAdded.id));
+
+    const std::string pal1Id = store.AddPalette(pal1).id;
+    const std::string pal2Id = store.AddPalette(pal2).id;
+    ASSERT_TRUE(store.RenamePalette(pal1Id, L"Dusk Glow"));
+    ASSERT_TRUE(store.MovePalette(1, 0));
+    ASSERT_EQ(pal2Id, store.Palettes()[0].id);
+
+    store.SaveBookmarks();
+    store.SavePalettes();
+
+    // 2. Reload from disk in a fresh store and verify exact fidelity (including 1e120 BigFloat & Julia).
+    UserLibraryStore reloaded(tempRoot);
+    const auto reloadRes = reloaded.LoadAll();
+    ASSERT_FALSE(reloadRes.recoveredFromCorruption);
+    ASSERT_EQ(static_cast<size_t>(3), reloaded.Bookmarks().size());
+    ASSERT_TRUE(reloaded.Bookmarks()[0].name == L"Renamed Ship");
+    ASSERT_FALSE(reloaded.Bookmarks()[0].includePalette);
+    ASSERT_TRUE(reloaded.Bookmarks()[1].name == L"Deep Seahorse \u2605");
+    ASSERT_TRUE(reloaded.Bookmarks()[1].notes == L"1e120 deep spire");
+    ASSERT_TRUE(reloaded.Bookmarks()[1].includePalette);
+    ASSERT_TRUE(reloaded.Bookmarks()[1].hasExplicitIterations);
+    ASSERT_EQ(4500, reloaded.Bookmarks()[1].state.config.maxIterations);
+    ASSERT_TRUE(reloaded.Bookmarks()[1].state.palette.theme.Interpolation() == GradientInterpolation::OkLch);
+    ASSERT_LT(std::abs((reloaded.Bookmarks()[1].state.config.hpCenterX - bm1.state.config.hpCenterX).ToDouble()), 1e-118);
+    ASSERT_LT(std::abs((reloaded.Bookmarks()[1].state.config.hpCenterY - bm1.state.config.hpCenterY).ToDouble()), 1e-118);
+    ASSERT_EQ(bm3Id, reloaded.Bookmarks()[2].id);
+    ASSERT_TRUE(reloaded.Bookmarks()[2].state.config.juliaSet);
+    ASSERT_NEAR(-0.74543, reloaded.Bookmarks()[2].state.config.juliaX.ToDouble(), 1e-9);
+    ASSERT_NEAR(0.11301, reloaded.Bookmarks()[2].state.config.juliaY.ToDouble(), 1e-9);
+
+    ASSERT_EQ(static_cast<size_t>(2), reloaded.Palettes().size());
+    ASSERT_TRUE(reloaded.Palettes()[0].name == L"Solar Neon");
+    ASSERT_TRUE(reloaded.Palettes()[0].interpolation == GradientInterpolation::OkLch);
+    ASSERT_TRUE(reloaded.Palettes()[1].name == L"Dusk Glow");
+    ASSERT_TRUE(reloaded.Palettes()[1].interpolation == GradientInterpolation::OkLab);
+    ASSERT_EQ(static_cast<size_t>(3), reloaded.Palettes()[1].stops.size());
+
+    // 3. Portable JSON bundle export/import, duplicate-ID deduplication on re-import, and single ViewState import.
+    const auto bmBundle = tempRoot / L"exported_bookmarks.json";
+    const auto palBundle = tempRoot / L"exported_palettes.json";
+    reloaded.ExportBookmarksToFile(bmBundle);
+    reloaded.ExportPalettesToFile(palBundle);
+
+    UserLibraryStore importedStore(tempRoot / L"imported");
+    ASSERT_EQ(static_cast<size_t>(3), importedStore.ImportBookmarksFromFile(bmBundle));
+    ASSERT_EQ(static_cast<size_t>(2), importedStore.ImportPalettesFromFile(palBundle));
+
+    // Re-importing the exact same bundles deduplicates IDs so all entries have unique IDs.
+    ASSERT_EQ(static_cast<size_t>(3), importedStore.ImportBookmarksFromFile(bmBundle));
+    ASSERT_EQ(static_cast<size_t>(2), importedStore.ImportPalettesFromFile(palBundle));
+    ASSERT_EQ(static_cast<size_t>(6), importedStore.Bookmarks().size());
+    ASSERT_EQ(static_cast<size_t>(4), importedStore.Palettes().size());
+    for (size_t i = 0; i < importedStore.Bookmarks().size(); ++i)
+    {
+        for (size_t j = i + 1; j < importedStore.Bookmarks().size(); ++j)
+        {
+            ASSERT_NE(importedStore.Bookmarks()[i].id, importedStore.Bookmarks()[j].id);
+        }
+    }
+    for (size_t i = 0; i < importedStore.Palettes().size(); ++i)
+    {
+        for (size_t j = i + 1; j < importedStore.Palettes().size(); ++j)
+        {
+            ASSERT_NE(importedStore.Palettes()[i].id, importedStore.Palettes()[j].id);
+        }
+    }
+
+    ASSERT_TRUE(importedStore.RemoveBookmark(importedStore.Bookmarks()[0].id));
+    ASSERT_EQ(static_cast<size_t>(5), importedStore.Bookmarks().size());
+    ASSERT_TRUE(importedStore.RemovePalette(importedStore.Palettes()[0].id));
+    ASSERT_EQ(static_cast<size_t>(3), importedStore.Palettes().size());
+
+    // Single ViewState JSON can also be imported into either bookmarks or palettes.
+    const auto singleViewPath = tempRoot / L"single_view.json";
+    {
+        const std::string singleJson = SerializeViewStateUtf8(bm1.state);
+        std::ofstream f(singleViewPath, std::ios::binary);
+        f.write(singleJson.data(), static_cast<std::streamsize>(singleJson.size()));
+    }
+    ASSERT_EQ(static_cast<size_t>(1), importedStore.ImportBookmarksFromFile(singleViewPath));
+    ASSERT_EQ(static_cast<size_t>(1), importedStore.ImportPalettesFromFile(singleViewPath));
+
+    // 4. Corrupt bookmarks.json recovery backs up to .corrupt.bak and starts clean.
+    {
+        std::ofstream corrupt(tempRoot / L"bookmarks.json", std::ios::binary | std::ios::trunc);
+        corrupt << "{ not valid json !!!";
+    }
+    UserLibraryStore recovered(tempRoot);
+    const auto recRes = recovered.LoadAll();
+    ASSERT_TRUE(recRes.recoveredFromCorruption);
+    ASSERT_FALSE(recRes.warningMessage.empty());
+    ASSERT_TRUE(recovered.Bookmarks().empty());
+    ASSERT_TRUE(std::filesystem::exists(tempRoot / L"bookmarks.json.corrupt.bak"));
+    // Palettes remained intact despite bookmarks.json corruption.
+    ASSERT_EQ(static_cast<size_t>(2), recovered.Palettes().size());
 }

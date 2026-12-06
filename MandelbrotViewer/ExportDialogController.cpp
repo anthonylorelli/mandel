@@ -159,11 +159,16 @@ namespace winrt::MandelbrotViewer::implementation
     void ExportDialogController::UpdateExportButtonsEnabled()
     {
         if (m_window.IsClosed()) return;
-        const bool enabled = !IsBlockingExportActive() && !IsExportDialogOpen();
+        const bool enabled = !IsBlockingExportActive() && !m_window.IsModalDialogOpen();
         if (m_window.ExportMovieButton()) m_window.ExportMovieButton().IsEnabled(enabled);
         if (m_window.ExportImageButton()) m_window.ExportImageButton().IsEnabled(enabled);
         if (m_window.PasteConfigButton()) m_window.PasteConfigButton().IsEnabled(enabled);
         if (m_window.ImportConfigButton()) m_window.ImportConfigButton().IsEnabled(enabled);
+        if (m_window.SaveBookmarkButton()) m_window.SaveBookmarkButton().IsEnabled(enabled);
+        if (m_window.ManageBookmarksButton()) m_window.ManageBookmarksButton().IsEnabled(enabled);
+        if (m_window.SavePaletteButton()) m_window.SavePaletteButton().IsEnabled(enabled);
+        if (m_window.ManagePalettesButton()) m_window.ManagePalettesButton().IsEnabled(enabled);
+        if (m_window.ImportPaletteButton()) m_window.ImportPaletteButton().IsEnabled(enabled);
         m_window.UpdateNavigationHistoryButtons();
     }
 
@@ -240,19 +245,18 @@ namespace winrt::MandelbrotViewer::implementation
         return std::wstring(path.get());
     }
 
-    std::optional<std::wstring> ExportDialogController::ShowOpenConfigDialog(
+    std::optional<std::wstring> ExportDialogController::ShowOpenFileDialog(
         HWND hwnd,
+        std::span<const COMDLG_FILTERSPEC> filters,
         wchar_t const* dialogTitle)
     {
         com_ptr<IFileOpenDialog> picker;
         check_hresult(CoCreateInstance(
             CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IFileOpenDialog), picker.put_void()));
-        const COMDLG_FILTERSPEC filters[]{
-            { L"Fractal Config or PNG (*.json;*.png)", L"*.json;*.png" },
-            { L"PNG Image (*.png)", L"*.png" },
-            { L"JSON Config (*.json)", L"*.json" }
-        };
-        check_hresult(picker->SetFileTypes(static_cast<UINT>(std::size(filters)), filters));
+        if (!filters.empty())
+        {
+            check_hresult(picker->SetFileTypes(static_cast<UINT>(filters.size()), filters.data()));
+        }
         check_hresult(picker->SetTitle(dialogTitle));
 
         FILEOPENDIALOGOPTIONS options{};
@@ -269,6 +273,18 @@ namespace winrt::MandelbrotViewer::implementation
         check_hresult(file->GetDisplayName(SIGDN_FILESYSPATH, &rawPath));
         std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(rawPath, CoTaskMemFree);
         return std::wstring(path.get());
+    }
+
+    std::optional<std::wstring> ExportDialogController::ShowOpenConfigDialog(
+        HWND hwnd,
+        wchar_t const* dialogTitle)
+    {
+        const COMDLG_FILTERSPEC filters[]{
+            { L"Fractal Config or PNG (*.json;*.png)", L"*.json;*.png" },
+            { L"PNG Image (*.png)", L"*.png" },
+            { L"JSON Config (*.json)", L"*.json" }
+        };
+        return ShowOpenFileDialog(hwnd, filters, dialogTitle);
     }
 
     void ExportDialogController::BeginBlockingExportOverlay(
@@ -338,7 +354,7 @@ namespace winrt::MandelbrotViewer::implementation
         const bool hasSource = julia
             ? (m_window.Julia().Bitmap() && m_window.Julia().HasFrame())
             : (m_window.MainBitmap() && m_window.HasPresentation());
-        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen() || !hasSource)
+        if (m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen() || !hasSource)
         {
             co_return;
         }
@@ -718,7 +734,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     IAsyncAction ExportDialogController::ExportMovieAsync()
     {
-        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen() || !m_window.HasPresentation())
+        if (m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen() || !m_window.HasPresentation())
         {
             co_return;
         }
@@ -1238,7 +1254,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     IAsyncAction ExportDialogController::PasteConfigFromClipboardAsync()
     {
-        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        if (m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen())
         {
             co_return;
         }
@@ -1301,7 +1317,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     IAsyncAction ExportDialogController::ImportConfigFromPathAsync(std::wstring path)
     {
-        if (path.empty() || m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        if (path.empty() || m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen())
         {
             co_return;
         }
@@ -1380,7 +1396,7 @@ namespace winrt::MandelbrotViewer::implementation
 
     IAsyncAction ExportDialogController::ImportConfigFromFileDialogAsync()
     {
-        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        if (m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen())
         {
             co_return;
         }
@@ -1443,7 +1459,7 @@ namespace winrt::MandelbrotViewer::implementation
         {
             m_window.DropTargetOverlay().Visibility(Visibility::Collapsed);
         }
-        if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen())
+        if (m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen())
         {
             co_return;
         }
@@ -1470,16 +1486,24 @@ namespace winrt::MandelbrotViewer::implementation
                 }
                 if (droppedPath.empty())
                 {
-                    m_window.HudTimingText().Text(L"Drop an exported .png or .json config file.");
+                    m_window.HudTimingText().Text(L"Drop an exported .png, .json config, or palette (.map, .ugr, .kfr) file.");
                     co_return;
                 }
 
-                co_await ImportConfigFromPathAsync(std::move(droppedPath));
+                const std::wstring ext = LowercaseExtension(std::filesystem::path(droppedPath));
+                if (ext == L".map" || ext == L".ugr" || ext == L".upr" || ext == L".kfr" || ext == L".kfp")
+                {
+                    co_await m_window.Library().ImportExternalPaletteFromPathAsync(std::move(droppedPath));
+                }
+                else
+                {
+                    co_await ImportConfigFromPathAsync(std::move(droppedPath));
+                }
             }
             else if (dataView && dataView.Contains(winrt::Windows::ApplicationModel::DataTransfer::StandardDataFormats::Text()))
             {
                 const hstring droppedText = co_await dataView.GetTextAsync();
-                if (m_window.IsClosed() || IsBlockingExportActive() || IsExportDialogOpen()) co_return;
+                if (m_window.IsClosed() || IsBlockingExportActive() || m_window.IsModalDialogOpen()) co_return;
 
                 const std::string jsonUtf8 = Mandelbrot::detail::WideToUtf8(std::wstring_view(droppedText));
                 ImportConfigFromJsonUtf8(jsonUtf8, L"Config imported from dropped text.");
