@@ -1077,7 +1077,7 @@ TEST_CASE(ImageExport, BandedDemAndInteriorColoringMatchFullFrameAndRoundTripPng
         FractalConfig fullCam = plan.view;
         fullCam.width = plan.width;
         fullCam.height = plan.height;
-        const FractalConfig subCam = detail::MakeSubRectCamera(fullCam, 16, 12, 48, 30);
+        const FractalConfig subCam = detail::MakeSubRectCamera(fullCam, 16, 48, 30).subCamera;
         ASSERT_GT(subCam.demSpanOverride, 0.0);
         ASSERT_NEAR(ComputeDemLogRefStep(fullCam), ComputeDemLogRefStep(subCam), 1e-12);
     }

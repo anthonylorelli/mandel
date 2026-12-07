@@ -1997,11 +1997,14 @@ TEST_CASE(Gpu, InteriorColoringAndDemLightingMatchCpuAcrossShallowPerturbAndInte
         cpu.Compute(cfg, cpuIters, nullptr, &cpuSubs);
         std::vector<uint32_t> cpuPixels(cpuIters.size());
         pal.theme.Recolor(cpuIters, cpuPixels.data(), cpuPixels.size(), pal,
-            RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, false });
+            RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, true });
 
         std::vector<uint32_t> gpuPixels;
         double elapsedMs = 0.0;
-        ASSERT_TRUE(gpu.TryRenderInteractiveFrame(cfg, pal, gpuPixels, nullptr, nullptr, elapsedMs));
+        ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+            cfg, pal.theme, pal.frequency, pal.phaseOffset, pal.invert, pal.interiorColor,
+            &pal.lighting, pal.histogramEqualize, false,
+            gpuPixels, nullptr, nullptr, elapsedMs));
         ASSERT_EQ(cpuPixels.size(), gpuPixels.size());
         ASSERT_LT(FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height), 6.0);
     }
