@@ -449,5 +449,36 @@ TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMand
         ASSERT_GT(escaped, 10);
         ASSERT_GT(coloredInt, 10);
     }
+
+    // 4. High-iteration attracting Julia (c = -0.5 + 0.1i, |mu| ~ 0.68, maxIterations = 2400):
+    //    negative dzExp rescaling must prevent |dz_n| ~ |mu|^n from underflowing to 0 in double,
+    //    preserving smooth Koenigs interior distance variation across the Fatou interior.
+    {
+        auto attr = JuliaConfig(-0.5, 0.1);
+        attr.width = 25;
+        attr.height = 19;
+        attr.zoom = 1.2;
+        attr.maxIterations = 2400;
+        attr.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> iters;
+        engine.Compute(attr, iters);
+        float minPhase = 1e30f;
+        float maxPhase = -1.0f;
+        int coloredInt = 0;
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (IsColoredInterior(v))
+            {
+                ++coloredInt;
+                const float p = DecodeInteriorPotential(v);
+                minPhase = std::min(minPhase, p);
+                maxPhase = std::max(maxPhase, p);
+            }
+        }
+        ASSERT_GT(coloredInt, 30);
+        ASSERT_GT(maxPhase - minPhase, 0.25f);
+    }
 }
 

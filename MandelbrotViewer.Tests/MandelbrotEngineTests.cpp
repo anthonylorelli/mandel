@@ -1561,6 +1561,26 @@ TEST_CASE(MandelbrotEngine, InteriorColoring_AtomDomainMinOrbitInteriorDistanceA
         }
     }
 
+    // 5b. Deep perturbation samples z_{maxIter} (including maxIterations = 1), matching EvalStandardPoint.
+    {
+        FractalConfig oneIter;
+        oneIter.width = 8;
+        oneIter.height = 6;
+        oneIter.SetCenter(BigFloat("-0.1"), BigFloat("0.0"));
+        oneIter.zoom = 1e14;
+        oneIter.maxIterations = 1;
+        oneIter.interiorColoringMode = InteriorColoringMode::MinOrbit;
+
+        std::vector<float> iters;
+        engine.Compute(oneIter, iters);
+        ASSERT_EQ(static_cast<size_t>(48), iters.size());
+        const float expected = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, -0.1, 0.0, 1, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::MinOrbit, logRef);
+        ASSERT_GT(DecodeInteriorPotential(expected), 1.0f);
+        ASSERT_NEAR(DecodeInteriorPotential(expected), DecodeInteriorPotential(iters[24]), 1e-3f);
+    }
+
     // 6. Newton multi-basin encoding remains bit-identical regardless of DEM or interior coloring mode.
     {
         FractalConfig n0;

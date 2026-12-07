@@ -581,6 +581,14 @@ TEST_CASE(FramePresentation, GuardBandAtMinZoomRendersExactUnclippedCoordinates)
                 ASSERT_NEAR(vView, vFrame, 1e-3f);
             }
         }
+
+        // Guard-band animation frame must preserve the viewport's canonical DEM scale (no start/stop exposure pop),
+        // and FrameViewport must clear the transient override back to 0.
+        ASSERT_GT(frame.demSpanOverride, 0.0);
+        ASSERT_NEAR(ComputeDemLogRefStep(view), ComputeDemLogRefStep(frame), 1e-12);
+        const MandelbrotConfig restored = FrameViewport(frame, view.width, view.height);
+        ASSERT_EQ(0.0, restored.demSpanOverride);
+        ASSERT_NEAR(ComputeDemLogRefStep(view), ComputeDemLogRefStep(restored), 1e-12);
     }
 }
 

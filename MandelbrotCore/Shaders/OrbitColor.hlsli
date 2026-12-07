@@ -166,7 +166,7 @@ void StepDemComplexGpu(
             dzi *= kDown;
             dzExp += 32;
         }
-        else if (dzExp >= 32 && peak > 0.0f && peak < 1e-12f)
+        else if ((isJulia || dzExp >= 32) && dzExp > -1000000 && peak > 0.0f && peak < 1e-12f)
         {
             float kUp = 4294967296.0f; // 2^+32
             dzr *= kUp;
@@ -242,7 +242,7 @@ void StepDemJacobianGpu(uint fType, bool isJulia, float zr, float zi, inout floa
         jac *= 2.3283064365386963e-10f; // 2^-32
         dzExp += 32;
     }
-    else if (dzExp >= 32 && peak > 0.0f && peak < 1e-12f)
+    else if ((isJulia || dzExp >= 32) && dzExp > -1000000 && peak > 0.0f && peak < 1e-12f)
     {
         jac *= 4294967296.0f; // 2^+32
         dzExp -= 32;

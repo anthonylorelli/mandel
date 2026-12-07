@@ -877,6 +877,14 @@ namespace Mandelbrot
                     ++iter;
                 }
 
+                if (iter >= maxIter && useInteriorColor && maxIter > 0 && refLen > 0)
+                {
+                    const int cm = std::min(m, refLen);
+                    double zxD = 0.0, zyD = 0.0;
+                    ToDoubleExp(AddExp(MakeComplexExp(orbitPtr[cm].x, orbitPtr[cm].y, 0), d), zxD, zyD);
+                    interiorAcc.Sample(maxIter, zxD * zxD + zyD * zyD);
+                }
+
                 if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance && refLen > 0)
                 {
                     const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
@@ -1018,6 +1026,17 @@ namespace Mandelbrot
                         }
                     }
 
+                    if (iter >= maxIter && useInteriorColor && maxIter > 0)
+                    {
+                        double fzr = zr, fzi = zi;
+                        if (inPerturbation)
+                        {
+                            const int cm = std::min(m, refLen);
+                            ToDoubleExp(AddExp(MakeComplexExp(orbitPtr[cm].x, orbitPtr[cm].y, 0), d), fzr, fzi);
+                        }
+                        interiorAcc.Sample(maxIter, fzr * fzr + fzi * fzi);
+                    }
+
                     if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance)
                     {
                         if (inPerturbation)
@@ -1121,6 +1140,18 @@ namespace Mandelbrot
                         }
                     }
 
+                    if (iter >= maxIter && useInteriorColor && maxIter > 0)
+                    {
+                        double fzr = zr, fzi = zi;
+                        if (inPerturbation)
+                        {
+                            const int cm = std::min(m, refLen);
+                            fzr = orbitPtr[cm].x + dx;
+                            fzi = orbitPtr[cm].y + dy;
+                        }
+                        interiorAcc.Sample(maxIter, fzr * fzr + fzi * fzi);
+                    }
+
                     if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance)
                     {
                         if (inPerturbation)
@@ -1179,6 +1210,14 @@ namespace Mandelbrot
                         type, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
                     m++;
                     iter++;
+                }
+
+                if (iter >= maxIter && useInteriorColor && maxIter > 0 && refLen > 0)
+                {
+                    const int cm = std::min(m, refLen);
+                    const double fzx = orbitPtr[cm].x + dx;
+                    const double fzy = orbitPtr[cm].y + dy;
+                    interiorAcc.Sample(maxIter, fzx * fzx + fzy * fzy);
                 }
 
                 if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance && refLen > 0)

@@ -138,6 +138,15 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             ++iter;
         }
 
+        if (iter >= maxIter && useInterior && maxIter > 0u && refLen > 0u)
+        {
+            uint cm = min(m, refLen);
+            float2 rFin = (cm < sharedLim) ? s_orbit[cm] : OrbitFast[cm];
+            float fzx = rFin.x + dx;
+            float fzy = rFin.y + dy;
+            SampleInteriorGpu(interiorMode, maxIter, fzx * fzx + fzy * fzy, intMinMod2, atomPeriod, superConvPhase);
+        }
+
         if (iter >= maxIter && interiorMode == 3u && refLen > 0u)
         {
             uint p = clamp(atomPeriod, 1u, 256u);
@@ -297,6 +306,15 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             }
             ++m;
             ++iter;
+        }
+
+        if (iter >= maxIter && useInterior && maxIter > 0u && refLen > 0u)
+        {
+            uint cm = min(m, refLen);
+            float2 rFin = (cm < sharedLim) ? s_orbit[cm] : OrbitFast[cm];
+            float fzx = rFin.x + dx;
+            float fzy = rFin.y + dy;
+            SampleInteriorGpu(interiorMode, maxIter, fzx * fzx + fzy * fzy, intMinMod2, atomPeriod, superConvPhase);
         }
 
         if (iter >= maxIter && interiorMode == 3u && refLen > 0u)

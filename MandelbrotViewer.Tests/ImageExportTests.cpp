@@ -1092,7 +1092,12 @@ TEST_CASE(ImageExport, BandedDemAndInteriorColoringMatchFullFrameAndRoundTripPng
 
     // 2. Embedded PNG iTXt metadata round-trips DistanceEstimate and InteriorDistance identically.
     TempFile outPng(L".png");
-    ExportStillImageToPng(plan, outPng.path.wstring(), cancel);
+    {
+        ImageExporter exporter(plan, outPng.path.wstring());
+        ASSERT_TRUE(WaitForExporter(exporter));
+        const auto prog = exporter.Progress();
+        ASSERT_TRUE(prog.finished && !prog.canceled && prog.error.empty());
+    }
     bool wasPng = false;
     const std::string extracted = LoadViewStateJsonFromFile(outPng.path, &wasPng);
     ASSERT_TRUE(wasPng);

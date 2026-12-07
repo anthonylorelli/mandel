@@ -325,7 +325,7 @@ namespace Mandelbrot::detail
                 }
                 dzExp += 256;
             }
-            else if (dzExp >= 256 && peak > 0.0 && peak < 1e-100)
+            else if ((isJulia || dzExp >= 256) && dzExp > -1000000 && peak > 0.0 && peak < 1e-100)
             {
                 constexpr double kUp = 1.1579208923731619542357e+77; // 2^+256
                 dzr *= kUp;
@@ -353,7 +353,7 @@ namespace Mandelbrot::detail
                 jyy *= kDown;
                 dzExp += 256;
             }
-            else if (dzExp >= 256 && peak > 0.0 && peak < 1e-100)
+            else if ((isJulia || dzExp >= 256) && dzExp > -1000000 && peak > 0.0 && peak < 1e-100)
             {
                 constexpr double kUp = 1.1579208923731619542357e+77; // 2^+256
                 jxx *= kUp;

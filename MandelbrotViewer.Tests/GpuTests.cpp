@@ -1947,7 +1947,7 @@ TEST_CASE(Gpu, InteriorColoringAndDemLightingMatchCpuAcrossShallowPerturbAndInte
         verifyMovieParity(cfg, true, 6.0);
     }
 
-    // 2. Shallow Julia (Basilica c = -1, period-2 attracting bulbs) with all 3 interior modes.
+    // 2. Shallow Julia (Basilica c = -1 and attracting c = -0.5 + 0.1i at maxIter = 400 to exercise negative dzExp)
     {
         FractalConfig cfg;
         cfg.width = 96;
@@ -1959,6 +1959,11 @@ TEST_CASE(Gpu, InteriorColoringAndDemLightingMatchCpuAcrossShallowPerturbAndInte
         cfg.zoom = 1.2;
         cfg.maxIterations = 256;
         cfg.coloringMode = ColoringMode::DistanceEstimate;
+        verifyMovieParity(cfg, true, 6.0);
+
+        cfg.juliaX = BigFloat(-0.5);
+        cfg.juliaY = BigFloat(0.1);
+        cfg.maxIterations = 400; // Past float32 |mu|^n underflow (~230 iters) without negative dzExp rescaling
         verifyMovieParity(cfg, true, 6.0);
     }
 
