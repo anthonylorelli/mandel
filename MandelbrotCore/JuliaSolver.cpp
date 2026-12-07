@@ -80,25 +80,9 @@ namespace Mandelbrot
                 return interiorAcc.FinishMinOrbit();
             case InteriorColoringMode::InteriorDistance:
             {
-                int p = (detectedPeriod > 0) ? std::min(detectedPeriod, 256) : 0;
-                if (p <= 0)
-                {
-                    // Detect approximate cycle period from the settled orbit state (zr, zi).
-                    double tzr = zr, tzi = zi;
-                    for (int k = 1; k <= 64; ++k)
-                    {
-                        const double nr = tzr * tzr - tzi * tzi + cx;
-                        tzi = burningShip ? (-2.0 * std::abs(tzr * tzi) + cy) : (2.0 * tzr * tzi + cy);
-                        tzr = nr;
-                        const double dr = tzr - zr, di = tzi - zi;
-                        if (dr * dr + di * di < 1e-10)
-                        {
-                            p = k;
-                            break;
-                        }
-                    }
-                    if (p <= 0) p = 32;
-                }
+                const int fallbackP = (detectedPeriod > 0) ? std::min(detectedPeriod, 256) : 32;
+                const int p = detail::DetectStandardPrimitivePeriod(
+                    config.fractalType, zr, zi, 0.0, 0.0, cx, cy, fallbackP);
                 const double logMult = detail::ComputeStandardCycleLogMultiplier(
                     config.fractalType, zr, zi, 0.0, 0.0, cx, cy, p);
                 const double logDz = dem.ComputeLogDerivNorm(config.fractalType);

@@ -328,8 +328,11 @@ void SampleInteriorGpu(
     {
         if (mod2 < intMinMod2)
         {
+            if (intMinMod2 > 1e-10f)
+            {
+                atomPeriod = iter;
+            }
             intMinMod2 = mod2;
-            atomPeriod = iter;
         }
         if (interiorMode == 3u && superConvPhase < 0.0f && mod2 < 1e-8f)
         {

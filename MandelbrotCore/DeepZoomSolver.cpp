@@ -887,8 +887,14 @@ namespace Mandelbrot
 
                 if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance && refLen > 0)
                 {
-                    const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
-                    for (int step = 0; step < p; ++step)
+                    const int pFallback = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                    const int maxSteps = std::max(pFallback, 64);
+                    double z0x = 0.0, z0y = 0.0;
+                    double runningLogMult = 0.0;
+                    double bestD2 = 1e30;
+                    double bestLogMult = 0.0;
+                    double fallbackLogMult = 0.0;
+                    for (int step = 0; step <= maxSteps; ++step)
                     {
                         double zxD = 0.0, zyD = 0.0;
                         stepDeepExpDelta(m, d, dc, zxD, zyD);
@@ -898,7 +904,53 @@ namespace Mandelbrot
                             interiorLogMult = 0.0;
                             break;
                         }
-                        interiorLogMult += (type == FractalType::CubicMultibrot)
+                        if (step == 0)
+                        {
+                            z0x = zxD;
+                            z0y = zyD;
+                        }
+                        else
+                        {
+                            const double dzx = zxD - z0x;
+                            const double dzy = zyD - z0y;
+                            const double d2 = dzx * dzx + dzy * dzy;
+                            if (step <= 64)
+                            {
+                                if (d2 < 1e-8)
+                                {
+                                    interiorLogMult = runningLogMult;
+                                    break;
+                                }
+                                if (d2 < bestD2)
+                                {
+                                    bestD2 = d2;
+                                    bestLogMult = runningLogMult;
+                                }
+                            }
+                            if (step == pFallback)
+                            {
+                                fallbackLogMult = runningLogMult;
+                            }
+                            if (step == 64)
+                            {
+                                if (bestD2 < 1e-4)
+                                {
+                                    interiorLogMult = bestLogMult;
+                                    break;
+                                }
+                                if (pFallback <= 64)
+                                {
+                                    interiorLogMult = fallbackLogMult;
+                                    break;
+                                }
+                            }
+                            if (step == maxSteps)
+                            {
+                                interiorLogMult = runningLogMult;
+                                break;
+                            }
+                        }
+                        runningLogMult += (type == FractalType::CubicMultibrot)
                             ? std::log(std::max(3.0 * mod2D, 1e-60))
                             : (0.5 * std::log(std::max(4.0 * mod2D, 1e-60)));
                     }
@@ -1055,7 +1107,9 @@ namespace Mandelbrot
                                 prevZi = 0.0;
                             }
                         }
-                        const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                        const int fallbackP = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                        const int p = detail::DetectStandardPrimitivePeriod(
+                            FractalType::Phoenix, zr, zi, prevZr, prevZi, 0.0, 0.0, fallbackP);
                         interiorLogMult = detail::ComputeStandardCycleLogMultiplier(
                             FractalType::Phoenix, zr, zi, prevZr, prevZi, 0.0, 0.0, p);
                         hasInteriorLogMult = true;
@@ -1162,7 +1216,9 @@ namespace Mandelbrot
                             prevZr = (cm > 0) ? (orbitPtr[cm - 1].x + prevDx) : 0.0;
                             prevZi = (cm > 0) ? (orbitPtr[cm - 1].y + prevDy) : 0.0;
                         }
-                        const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                        const int fallbackP = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                        const int p = detail::DetectStandardPrimitivePeriod(
+                            FractalType::Phoenix, zr, zi, prevZr, prevZi, 0.0, 0.0, fallbackP);
                         interiorLogMult = detail::ComputeStandardCycleLogMultiplier(
                             FractalType::Phoenix, zr, zi, prevZr, prevZi, 0.0, 0.0, p);
                         hasInteriorLogMult = true;
@@ -1222,8 +1278,14 @@ namespace Mandelbrot
 
                 if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance && refLen > 0)
                 {
-                    const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
-                    for (int step = 0; step < p; ++step)
+                    const int pFallback = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                    const int maxSteps = std::max(pFallback, 64);
+                    double z0x = 0.0, z0y = 0.0;
+                    double runningLogMult = 0.0;
+                    double bestD2 = 1e30;
+                    double bestLogMult = 0.0;
+                    double fallbackLogMult = 0.0;
+                    for (int step = 0; step <= maxSteps; ++step)
                     {
                         double rx = orbitPtr[m].x;
                         double ry = orbitPtr[m].y;
@@ -1235,7 +1297,53 @@ namespace Mandelbrot
                             interiorLogMult = 0.0;
                             break;
                         }
-                        interiorLogMult += (type == FractalType::CubicMultibrot)
+                        if (step == 0)
+                        {
+                            z0x = zx;
+                            z0y = zy;
+                        }
+                        else
+                        {
+                            const double dzx = zx - z0x;
+                            const double dzy = zy - z0y;
+                            const double d2 = dzx * dzx + dzy * dzy;
+                            if (step <= 64)
+                            {
+                                if (d2 < 1e-8)
+                                {
+                                    interiorLogMult = runningLogMult;
+                                    break;
+                                }
+                                if (d2 < bestD2)
+                                {
+                                    bestD2 = d2;
+                                    bestLogMult = runningLogMult;
+                                }
+                            }
+                            if (step == pFallback)
+                            {
+                                fallbackLogMult = runningLogMult;
+                            }
+                            if (step == 64)
+                            {
+                                if (bestD2 < 1e-4)
+                                {
+                                    interiorLogMult = bestLogMult;
+                                    break;
+                                }
+                                if (pFallback <= 64)
+                                {
+                                    interiorLogMult = fallbackLogMult;
+                                    break;
+                                }
+                            }
+                            if (step == maxSteps)
+                            {
+                                interiorLogMult = runningLogMult;
+                                break;
+                            }
+                        }
+                        runningLogMult += (type == FractalType::CubicMultibrot)
                             ? std::log(std::max(3.0 * mod2, 1e-60))
                             : (0.5 * std::log(std::max(4.0 * mod2, 1e-60)));
                         if (m == refLen || (m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy)))

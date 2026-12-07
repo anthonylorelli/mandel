@@ -553,8 +553,13 @@ namespace Mandelbrot::detail
             if (mode == InteriorColoringMode::Solid) return;
             if (std::isfinite(mod2) && mod2 < minMod2)
             {
+                // Lock atomPeriod once the orbit enters a superattracting neighborhood (|z| < 1e-5)
+                // so float32 vs float64 underflow steps never shift superattracting periods (e.g. Basilica c=-1).
+                if (minMod2 > 1e-10)
+                {
+                    atomPeriod = iter;
+                }
                 minMod2 = mod2;
-                atomPeriod = iter;
             }
             if (mode == InteriorColoringMode::InteriorDistance &&
                 superConvPhase < 0.0 &&
@@ -685,6 +690,91 @@ namespace Mandelbrot::detail
             return EncodeTrapPotential(smoothPhase);
         }
     };
+
+    // Finds the smallest primitive cycle period k in [1, 64] from a settled interior orbit state
+    // (tolerance |z_{n+k} - z_n|^2 < 1e-8), avoiding float32/double rounding-loop multiples of p.
+    inline int DetectStandardPrimitivePeriod(
+        FractalType type,
+        double zr,
+        double zi,
+        double prevZr,
+        double prevZi,
+        double cx,
+        double cy,
+        int fallbackPeriod) noexcept
+    {
+        const int safeFallback = std::clamp(fallbackPeriod, 1, 512);
+        double tzr = zr;
+        double tzi = zi;
+        double tPrevZr = prevZr;
+        double tPrevZi = prevZi;
+        double bestD2 = 1e30;
+        int bestK = safeFallback;
+        for (int k = 1; k <= 64; ++k)
+        {
+            const double zr2 = tzr * tzr;
+            const double zi2 = tzi * tzi;
+            switch (type)
+            {
+            case FractalType::Mandelbrot:
+                tzi = 2.0 * tzr * tzi + cy;
+                tzr = zr2 - zi2 + cx;
+                break;
+            case FractalType::BurningShip:
+                tzi = -2.0 * std::abs(tzr * tzi) + cy;
+                tzr = zr2 - zi2 + cx;
+                break;
+            case FractalType::Tricorn:
+                tzi = -2.0 * tzr * tzi + cy;
+                tzr = zr2 - zi2 + cx;
+                break;
+            case FractalType::Celtic:
+                tzi = 2.0 * tzr * tzi + cy;
+                tzr = std::abs(zr2 - zi2) + cx;
+                break;
+            case FractalType::Buffalo:
+                tzi = -2.0 * std::abs(tzr * tzi) + cy;
+                tzr = std::abs(zr2 - zi2) + cx;
+                break;
+            case FractalType::CubicMultibrot:
+            {
+                const double nextZr = tzr * (zr2 - 3.0 * zi2) + cx;
+                tzi = tzi * (3.0 * zr2 - zi2) + cy;
+                tzr = nextZr;
+                break;
+            }
+            case FractalType::Phoenix:
+            {
+                const double nextZr = zr2 - zi2 + 0.5667 - 0.5 * tPrevZr;
+                const double nextZi = 2.0 * tzr * tzi - 0.5 * tPrevZi;
+                tPrevZr = tzr;
+                tPrevZi = tzi;
+                tzr = nextZr;
+                tzi = nextZi;
+                break;
+            }
+            default:
+                return safeFallback;
+            }
+            const double dr = tzr - zr;
+            const double di = tzi - zi;
+            double d2 = dr * dr + di * di;
+            if (type == FractalType::Phoenix)
+            {
+                const double pdr = tPrevZr - prevZr;
+                const double pdi = tPrevZi - prevZi;
+                d2 += pdr * pdr + pdi * pdi;
+            }
+            if (!std::isfinite(d2)) return safeFallback;
+            if (d2 < 1e-8) return k;
+            if (d2 < bestD2)
+            {
+                bestD2 = d2;
+                bestK = k;
+            }
+        }
+        return (bestD2 < 1e-4) ? bestK : safeFallback;
+    }
 
     // Computes ln|mu| for an attracting cycle of length `period` starting at current (zr, zi)
     // (and (prevZr, prevZi) for Phoenix). Used by InteriorColoringMode::InteriorDistance.
@@ -1053,9 +1143,11 @@ namespace Mandelbrot::detail
                 return interiorAcc.FinishMinOrbit();
             case InteriorColoringMode::InteriorDistance:
             {
-                const int p = (detectedPeriod > 0)
+                const int fallbackP = (detectedPeriod > 0)
                     ? std::min(detectedPeriod, 512)
                     : std::clamp(interiorAcc.atomPeriod, 1, 256);
+                const int p = DetectStandardPrimitivePeriod(
+                    type, zr, zi, prevZr, prevZi, cx, cy, fallbackP);
                 const double logMult = ComputeStandardCycleLogMultiplier(
                     type, zr, zi, prevZr, prevZi, cx, cy, p);
                 return InteriorColorAccumulator::FinishInteriorDistanceFromLogMult(logMult);

@@ -30,6 +30,96 @@ Buffer<uint> SubpixelCountSrv : register(t7);
 RWStructuredBuffer<float> OutIters : register(u0);
 RWStructuredBuffer<float> OutSubpixelsFlat : register(u1);
 
+uint DetectShallowPrimitivePeriodGpu(
+    uint fType, float zr, float zi, float prevZr, float prevZi, float cx, float cy, uint fallbackPeriod)
+{
+    uint safeFallback = clamp(fallbackPeriod, 1u, 512u);
+    uint result = safeFallback;
+    float tzr = zr;
+    float tzi = zi;
+    float tPrevZr = prevZr;
+    float tPrevZi = prevZi;
+    float bestD2 = 1e30f;
+    uint bestK = safeFallback;
+    bool found = false;
+    [loop]
+    for (uint k = 1u; k <= 64u; ++k)
+    {
+        float zr2 = tzr * tzr;
+        float zi2 = tzi * tzi;
+        if (fType == 0u)
+        {
+            tzi = 2.0f * tzr * tzi + cy;
+            tzr = zr2 - zi2 + cx;
+        }
+        else if (fType == 1u)
+        {
+            tzi = -2.0f * abs(tzr * tzi) + cy;
+            tzr = zr2 - zi2 + cx;
+        }
+        else if (fType == 2u)
+        {
+            tzi = -2.0f * tzr * tzi + cy;
+            tzr = zr2 - zi2 + cx;
+        }
+        else if (fType == 3u)
+        {
+            tzi = 2.0f * tzr * tzi + cy;
+            tzr = abs(zr2 - zi2) + cx;
+        }
+        else if (fType == 4u)
+        {
+            tzi = -2.0f * abs(tzr * tzi) + cy;
+            tzr = abs(zr2 - zi2) + cx;
+        }
+        else if (fType == 5u)
+        {
+            float nextZr = tzr * (zr2 - 3.0f * zi2) + cx;
+            tzi = tzi * (3.0f * zr2 - zi2) + cy;
+            tzr = nextZr;
+        }
+        else
+        {
+            float nextZr = zr2 - zi2 + 0.5667f - 0.5f * tPrevZr;
+            float nextZi = 2.0f * tzr * tzi - 0.5f * tPrevZi;
+            tPrevZr = tzr;
+            tPrevZi = tzi;
+            tzr = nextZr;
+            tzi = nextZi;
+        }
+        float dr = tzr - zr;
+        float di = tzi - zi;
+        float d2 = dr * dr + di * di;
+        if (fType == 6u)
+        {
+            float pdr = tPrevZr - prevZr;
+            float pdi = tPrevZi - prevZi;
+            d2 += pdr * pdr + pdi * pdi;
+        }
+        if (!IsFiniteF(d2))
+        {
+            bestD2 = 1e30f;
+            break;
+        }
+        if (d2 < 1e-8f)
+        {
+            result = k;
+            found = true;
+            break;
+        }
+        if (d2 < bestD2)
+        {
+            bestD2 = d2;
+            bestK = k;
+        }
+    }
+    if (!found && bestD2 < 1e-4f)
+    {
+        result = bestK;
+    }
+    return result;
+}
+
 float ComputeShallowCycleLogMultGpu(
     uint fType, float zr, float zi, float prevZr, float prevZi, float cx, float cy, uint period)
 {
@@ -295,25 +385,8 @@ float EvalShallowJulia(float xCoord, float yCoord)
             }
             else if (interiorMode == 3u)
             {
-                uint p = (detectedPeriod > 0u) ? min(detectedPeriod, 256u) : 0u;
-                if (p == 0u)
-                {
-                    float tzr = zr, tzi = zi;
-                    [loop]
-                    for (uint k = 1u; k <= 64u; ++k)
-                    {
-                        float nr = tzr * tzr - tzi * tzi + jcx;
-                        tzi = (fractalType == 1u) ? (-2.0f * abs(tzr * tzi) + jcy) : (2.0f * tzr * tzi + jcy);
-                        tzr = nr;
-                        float dr = tzr - zr, di = tzi - zi;
-                        if (dr * dr + di * di < 1e-10f)
-                        {
-                            p = k;
-                            break;
-                        }
-                    }
-                    if (p == 0u) p = 32u;
-                }
+                uint fallbackP = (detectedPeriod > 0u) ? min(detectedPeriod, 256u) : 32u;
+                uint p = DetectShallowPrimitivePeriodGpu(fractalType, zr, zi, 0.0f, 0.0f, jcx, jcy, fallbackP);
                 float logMult = ComputeShallowCycleLogMultGpu(fractalType, zr, zi, 0.0f, 0.0f, jcx, jcy, p);
                 float logDz = ComputeLogDerivNormGpu(fractalType, dzr, dzi, jac, dzExp);
                 result = FinishJuliaInteriorDistanceGpu(stepsTaken, p, logMult, logDz, superConvPhase);
@@ -453,7 +526,8 @@ float EvalShallowSample(float xCoord, float yCoord)
                 }
                 else if (interiorMode == 3u)
                 {
-                    uint p = (detectedPeriod > 0u) ? min(detectedPeriod, 512u) : clamp(atomPeriod, 1u, 256u);
+                    uint fallbackP = (detectedPeriod > 0u) ? min(detectedPeriod, 512u) : clamp(atomPeriod, 1u, 256u);
+                    uint p = DetectShallowPrimitivePeriodGpu(0u, zr, zi, 0.0f, 0.0f, cx, cy, fallbackP);
                     float logMult = ComputeShallowCycleLogMultGpu(0u, zr, zi, 0.0f, 0.0f, cx, cy, p);
                     result = FinishInteriorDistanceFromLogMultGpu(logMult);
                 }
@@ -596,7 +670,8 @@ float EvalShallowSample(float xCoord, float yCoord)
             }
             else if (interiorMode == 3u)
             {
-                uint p = (detectedPeriod > 0u) ? min(detectedPeriod, 512u) : clamp(atomPeriod, 1u, 256u);
+                uint fallbackP = (detectedPeriod > 0u) ? min(detectedPeriod, 512u) : clamp(atomPeriod, 1u, 256u);
+                uint p = DetectShallowPrimitivePeriodGpu(fractalType, zr, zi, prevZr, prevZi, cx, cy, fallbackP);
                 float logMult = ComputeShallowCycleLogMultGpu(fractalType, zr, zi, prevZr, prevZi, cx, cy, p);
                 result = FinishInteriorDistanceFromLogMultGpu(logMult);
             }

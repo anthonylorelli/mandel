@@ -149,9 +149,15 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
 
         if (iter >= maxIter && interiorMode == 3u && refLen > 0u)
         {
-            uint p = clamp(atomPeriod, 1u, 256u);
+            uint pFallback = clamp(atomPeriod, 1u, 256u);
+            uint maxSteps = max(pFallback, 64u);
+            float z0x = 0.0f, z0y = 0.0f;
+            float runningLogMult = 0.0f;
+            float bestD2 = 1e30f;
+            float bestLogMult = 0.0f;
+            float fallbackLogMult = 0.0f;
             [loop]
-            for (uint step = 0u; step < p; ++step)
+            for (uint step = 0u; step <= maxSteps; ++step)
             {
                 float2 r = (m < sharedLim) ? s_orbit[m] : OrbitFast[m];
                 float rx = r.x, ry = r.y;
@@ -163,7 +169,53 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                     interiorLogMult = 0.0f;
                     break;
                 }
-                interiorLogMult += 0.5f * log(max(4.0f * mod2, 1e-30f));
+                if (step == 0u)
+                {
+                    z0x = zx;
+                    z0y = zy;
+                }
+                else
+                {
+                    float dzx = zx - z0x;
+                    float dzy = zy - z0y;
+                    float d2 = dzx * dzx + dzy * dzy;
+                    if (step <= 64u)
+                    {
+                        if (d2 < 1e-8f)
+                        {
+                            interiorLogMult = runningLogMult;
+                            break;
+                        }
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bestLogMult = runningLogMult;
+                        }
+                    }
+                    if (step == pFallback)
+                    {
+                        fallbackLogMult = runningLogMult;
+                    }
+                    if (step == 64u)
+                    {
+                        if (bestD2 < 1e-4f)
+                        {
+                            interiorLogMult = bestLogMult;
+                            break;
+                        }
+                        if (pFallback <= 64u)
+                        {
+                            interiorLogMult = fallbackLogMult;
+                            break;
+                        }
+                    }
+                    if (step == maxSteps)
+                    {
+                        interiorLogMult = runningLogMult;
+                        break;
+                    }
+                }
+                runningLogMult += 0.5f * log(max(4.0f * mod2, 1e-30f));
                 bool doRebase = (m == refLen);
                 if (!doRebase && m > 0u)
                 {
@@ -319,9 +371,15 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
 
         if (iter >= maxIter && interiorMode == 3u && refLen > 0u)
         {
-            uint p = clamp(atomPeriod, 1u, 256u);
+            uint pFallback = clamp(atomPeriod, 1u, 256u);
+            uint maxSteps = max(pFallback, 64u);
+            float z0x = 0.0f, z0y = 0.0f;
+            float runningLogMult = 0.0f;
+            float bestD2 = 1e30f;
+            float bestLogMult = 0.0f;
+            float fallbackLogMult = 0.0f;
             [loop]
-            for (uint step = 0u; step < p; ++step)
+            for (uint step = 0u; step <= maxSteps; ++step)
             {
                 float2 r = (m < sharedLim) ? s_orbit[m] : OrbitFast[m];
                 float rx = r.x, ry = r.y;
@@ -333,7 +391,53 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
                     interiorLogMult = 0.0f;
                     break;
                 }
-                interiorLogMult += 0.5f * log(max(4.0f * mod2, 1e-30f));
+                if (step == 0u)
+                {
+                    z0x = zx;
+                    z0y = zy;
+                }
+                else
+                {
+                    float dzx = zx - z0x;
+                    float dzy = zy - z0y;
+                    float d2 = dzx * dzx + dzy * dzy;
+                    if (step <= 64u)
+                    {
+                        if (d2 < 1e-8f)
+                        {
+                            interiorLogMult = runningLogMult;
+                            break;
+                        }
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bestLogMult = runningLogMult;
+                        }
+                    }
+                    if (step == pFallback)
+                    {
+                        fallbackLogMult = runningLogMult;
+                    }
+                    if (step == 64u)
+                    {
+                        if (bestD2 < 1e-4f)
+                        {
+                            interiorLogMult = bestLogMult;
+                            break;
+                        }
+                        if (pFallback <= 64u)
+                        {
+                            interiorLogMult = fallbackLogMult;
+                            break;
+                        }
+                    }
+                    if (step == maxSteps)
+                    {
+                        interiorLogMult = runningLogMult;
+                        break;
+                    }
+                }
+                runningLogMult += 0.5f * log(max(4.0f * mod2, 1e-30f));
                 bool doRebase = (m == refLen);
                 if (!doRebase && m > 0u)
                 {
