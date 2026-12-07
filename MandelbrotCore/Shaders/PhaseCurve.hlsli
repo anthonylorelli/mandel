@@ -43,6 +43,42 @@ float DecodeNewtonSteps(float encoded)
     return result;
 }
 
+// Three-zone single-float iteration buffer contract (synchronized with FractalConfig.h):
+//   v >= 0.0f (finite)              : Escaped exterior (or converged Newton root)
+//   -2.0f < v < 0.0f or non-finite  : Solid interior (canonically -1.0f -> flat interiorColor)
+//   v <= -2.0f (finite)             : Colored interior carrying linear smooth phase (-v - 2.0f >= 0.0f)
+static const float kInteriorPotentialOffset = 2.0f;
+
+float EncodeInteriorPotentialGpu(float smoothPhase)
+{
+    float result = -1.0f;
+    if (IsFiniteF(smoothPhase))
+    {
+        result = -(kInteriorPotentialOffset + clamp(smoothPhase, 0.0f, 1e6f));
+    }
+    return result;
+}
+
+bool IsColoredInteriorF(float encoded)
+{
+    return IsFiniteF(encoded) && encoded <= -kInteriorPotentialOffset;
+}
+
+bool IsSolidInteriorF(float encoded)
+{
+    return !IsFiniteF(encoded) || (encoded < 0.0f && encoded > -kInteriorPotentialOffset);
+}
+
+float DecodeInteriorPotentialGpu(float encoded)
+{
+    float result = -1.0f;
+    if (IsColoredInteriorF(encoded))
+    {
+        result = max(0.0f, -encoded - kInteriorPotentialOffset);
+    }
+    return result;
+}
+
 float HeightFromIterGpu(float value, uint fType)
 {
     float result = -1.0f;
@@ -50,6 +86,23 @@ float HeightFromIterGpu(float value, uint fType)
     {
         float iter = (fType == 7u) ? DecodeNewtonSteps(value) : value;
         result = kPhaseLogScale * log(1.0f + iter * kPhaseInvKnee);
+    }
+    return result;
+}
+
+float HeightFromIterDomainGpu(float value, uint fType, bool wantInterior)
+{
+    float result = -1.0f;
+    if (wantInterior)
+    {
+        if (fType != 7u && IsColoredInteriorF(value))
+        {
+            result = DecodeInteriorPotentialGpu(value);
+        }
+    }
+    else
+    {
+        result = HeightFromIterGpu(value, fType);
     }
     return result;
 }

@@ -438,12 +438,13 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
 
     // --coloring parses all modes for both --export-movie and --ascii, and round-trips through JSON config.
     {
-        const std::array<std::pair<const wchar_t*, ColoringMode>, 5> cases{{
+        const std::array<std::pair<const wchar_t*, ColoringMode>, 6> cases{{
             { L"escape-time", ColoringMode::EscapeTime },
             { L"stripe", ColoringMode::StripeAverage },
             { L"trap-point", ColoringMode::OrbitTrapPoint },
             { L"trap-cross", ColoringMode::OrbitTrapCross },
-            { L"trap-ring", ColoringMode::OrbitTrapRing }
+            { L"trap-ring", ColoringMode::OrbitTrapRing },
+            { L"dem", ColoringMode::DistanceEstimate }
         }};
         for (const auto& [token, expected] : cases)
         {
@@ -455,6 +456,10 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
         const auto asciiTrap = ParseMovieCli({ L"--ascii", L"--once", L"--coloring", L"pickover" });
         ASSERT_TRUE(asciiTrap.action == CliAction::ConsoleAscii);
         ASSERT_TRUE(asciiTrap.consoleOptions.start.coloringMode == ColoringMode::OrbitTrapCross);
+
+        const auto imgDem = ParseMovieCli({ L"--export-image", L"dem.png", L"--coloring", L"distance" });
+        ASSERT_TRUE(imgDem.action == CliAction::ExportImage);
+        ASSERT_TRUE(imgDem.imageOptions.plan.view.coloringMode == ColoringMode::DistanceEstimate);
 
         MandelbrotConfig cfg;
         cfg.coloringMode = ColoringMode::OrbitTrapRing;
@@ -475,6 +480,54 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
         ASSERT_TRUE(overridden.options.plan.start.coloringMode == ColoringMode::StripeAverage);
 
         ASSERT_TRUE(MovieCliUsage().find(L"--coloring") != std::wstring::npos);
+        ASSERT_TRUE(MovieCliUsage().find(L"dem") != std::wstring::npos);
+    }
+
+    // --interior / --interior-coloring parses all modes for movie, image, and ASCII, and overrides JSON config.
+    {
+        const std::array<std::pair<const wchar_t*, InteriorColoringMode>, 4> intCases{{
+            { L"solid", InteriorColoringMode::Solid },
+            { L"atom-domain", InteriorColoringMode::AtomDomain },
+            { L"min-z", InteriorColoringMode::MinOrbit },
+            { L"interior-distance", InteriorColoringMode::InteriorDistance }
+        }};
+        for (const auto& [token, expected] : intCases)
+        {
+            const auto res = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--interior", token });
+            ASSERT_TRUE(res.action == CliAction::ExportMovie);
+            ASSERT_TRUE(res.options.plan.start.interiorColoringMode == expected);
+        }
+
+        const auto imgInt = ParseMovieCli({ L"--export-image", L"i.png", L"--interior-coloring", L"period" });
+        ASSERT_TRUE(imgInt.action == CliAction::ExportImage);
+        ASSERT_TRUE(imgInt.imageOptions.plan.view.interiorColoringMode == InteriorColoringMode::AtomDomain);
+
+        const auto asciiInt = ParseMovieCli({ L"--ascii", L"--once", L"--interior-mode", L"distance" });
+        ASSERT_TRUE(asciiInt.action == CliAction::ConsoleAscii);
+        ASSERT_TRUE(asciiInt.consoleOptions.start.interiorColoringMode == InteriorColoringMode::InteriorDistance);
+
+        const auto badInt = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--interior", L"invalid-style" });
+        ASSERT_TRUE(badInt.action == CliAction::Error);
+
+        MandelbrotConfig cfg;
+        cfg.interiorColoringMode = InteriorColoringMode::MinOrbit;
+        ColorTheme theme(PresetTheme::Inferno);
+        const std::wstring jsonW = SerializeViewState(cfg, theme, 1.0f, 0.0f, false, 0xFF000000u);
+        TempFile intCfg(L".json");
+        {
+            std::ofstream out(intCfg.path, std::ios::binary);
+            const std::string utf8 = WideToUtf8Ascii(jsonW);
+            out.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+        }
+        const auto fromJson = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--config", intCfg.path.wstring() });
+        ASSERT_TRUE(fromJson.action == CliAction::ExportMovie);
+        ASSERT_TRUE(fromJson.options.plan.start.interiorColoringMode == InteriorColoringMode::MinOrbit);
+
+        const auto overridden = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--config", intCfg.path.wstring(), L"--interior", L"solid" });
+        ASSERT_TRUE(overridden.action == CliAction::ExportMovie);
+        ASSERT_TRUE(overridden.options.plan.start.interiorColoringMode == InteriorColoringMode::Solid);
+
+        ASSERT_TRUE(MovieCliUsage().find(L"--interior") != std::wstring::npos);
     }
 
     // Malformed JSON config is rejected cleanly.

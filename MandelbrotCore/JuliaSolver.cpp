@@ -33,10 +33,13 @@ namespace Mandelbrot
         const bool subDoubleStep = (step < 1e-290);
         const ColoringMode coloringMode = config.coloringMode;
         const bool useOrbitColor = (coloringMode != ColoringMode::EscapeTime);
+        const bool useDem = (coloringMode == ColoringMode::DistanceEstimate);
+        const InteriorColoringMode interiorMode = config.interiorColoringMode;
+        const bool useInteriorColor = (interiorMode != InteriorColoringMode::Solid);
+        const bool needDem = useDem || (interiorMode == InteriorColoringMode::InteriorDistance);
+        const double logDemRefStep = ComputeDemLogRefStep(config);
         // R >= 4 and R^2 >= 4|c| guarantees escape, including parameters outside Mandelbrot/Burning Ship.
-        const double baseBailout2 = (coloringMode == ColoringMode::StripeAverage)
-            ? detail::kStripeBailoutRadius2
-            : 16.0;
+        const double baseBailout2 = detail::EffectiveBailoutRadius2(coloringMode);
         const double bailout2 = std::max(baseBailout2, 4.0 * std::hypot(cx, cy));
         if (!std::isfinite(bailout2)) throw std::invalid_argument("Julia parameter is too large.");
         const bool deep = zoom >= DeepZoomThreshold;
@@ -47,9 +50,15 @@ namespace Mandelbrot
         const double centerXD = config.CenterX();
         const double centerYD = config.CenterY();
         constexpr double invLn2 = 1.44269504088896340736;
-        auto finish = [&](double zr, double zi, int iter, const detail::OrbitColorAccumulator& orbitColor) -> float
+        auto finish = [&](double zr, double zi, int iter,
+                          const detail::OrbitColorAccumulator& orbitColor,
+                          const detail::DemDerivativeTracker& dem) -> float
         {
             if (iter >= config.maxIterations) return -1.0f;
+            if (useDem)
+            {
+                return dem.FinishDem(config.fractalType, zr, zi, logDemRefStep);
+            }
             if (useOrbitColor)
             {
                 return orbitColor.Finish(config.fractalType, iter, zr * zr + zi * zi, bailout2, config.smooth);
@@ -57,6 +66,48 @@ namespace Mandelbrot
             if (!config.smooth) return static_cast<float>(iter);
             return detail::ComputeSmoothEscapeIteration(
                 config.fractalType, iter, zr, zi, 0.0, 0.0, cx, cy, invLn2);
+        };
+        auto finishInterior = [&](double zr, double zi, int stepsTaken, int detectedPeriod,
+                                  const detail::InteriorColorAccumulator& interiorAcc,
+                                  const detail::DemDerivativeTracker& dem) -> float
+        {
+            if (!useInteriorColor) return -1.0f;
+            switch (interiorMode)
+            {
+            case InteriorColoringMode::AtomDomain:
+                return interiorAcc.FinishAtomDomain();
+            case InteriorColoringMode::MinOrbit:
+                return interiorAcc.FinishMinOrbit();
+            case InteriorColoringMode::InteriorDistance:
+            {
+                int p = (detectedPeriod > 0) ? std::min(detectedPeriod, 256) : 0;
+                if (p <= 0)
+                {
+                    // Detect approximate cycle period from the settled orbit state (zr, zi).
+                    double tzr = zr, tzi = zi;
+                    for (int k = 1; k <= 64; ++k)
+                    {
+                        const double nr = tzr * tzr - tzi * tzi + cx;
+                        tzi = burningShip ? (-2.0 * std::abs(tzr * tzi) + cy) : (2.0 * tzr * tzi + cy);
+                        tzr = nr;
+                        const double dr = tzr - zr, di = tzi - zi;
+                        if (dr * dr + di * di < 1e-10)
+                        {
+                            p = k;
+                            break;
+                        }
+                    }
+                    if (p <= 0) p = 32;
+                }
+                const double logMult = detail::ComputeStandardCycleLogMultiplier(
+                    config.fractalType, zr, zi, 0.0, 0.0, cx, cy, p);
+                const double logDz = dem.ComputeLogDerivNorm(config.fractalType);
+                return interiorAcc.FinishJuliaInteriorDistance(stepsTaken, p, logMult, logDz);
+            }
+            case InteriorColoringMode::Solid:
+            default:
+                return -1.0f;
+            }
         };
         auto seed = [&](double px, double py)
         {
@@ -84,22 +135,34 @@ namespace Mandelbrot
             auto [zr, zi] = seed(px, py);
             const BigFloat limit(bailout2), one(1.0);
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
+            detail::InteriorColorAccumulator interiorAcc{ interiorMode };
+            detail::DemDerivativeTracker dem{};
+            if (needDem) dem.Reset(config.fractalType, true);
             for (int iter = 0; iter < config.maxIterations; ++iter)
             {
                 if (canceled()) return -1.0f;
                 const auto r2 = zr.Sqr(limbs), i2 = zi.Sqr(limbs);
                 const auto mag = r2 + i2;
-                if (iter == 0 && config.juliaX.IsZero() && config.juliaY.IsZero() && BigFloat::CompareMagnitude(mag, one) <= 0)
+                if (iter == 0 && !useInteriorColor && config.juliaX.IsZero() && config.juliaY.IsZero() &&
+                    BigFloat::CompareMagnitude(mag, one) <= 0)
                     return -1.0f;
-                if (useOrbitColor && iter > 0)
+                const double dzr = zr.ToDouble(), dzi = zi.ToDouble();
+                const double mod2 = dzr * dzr + dzi * dzi;
+                if (iter > 0)
                 {
-                    const double dzr = zr.ToDouble(), dzi = zi.ToDouble();
-                    orbitColor.Sample(dzr, dzi, dzr * dzr + dzi * dzi);
+                    if (useOrbitColor && !useDem) orbitColor.Sample(dzr, dzi, mod2);
+                    if (useInteriorColor) interiorAcc.Sample(iter, mod2);
                 }
-                if (BigFloat::CompareMagnitude(mag, limit) > 0) return finish(zr.ToDouble(), zi.ToDouble(), iter, orbitColor);
+                if (BigFloat::CompareMagnitude(mag, limit) > 0) return finish(dzr, dzi, iter, orbitColor, dem);
+                if (needDem) dem.Step(config.fractalType, dzr, dzi);
                 stepBigFloatJulia(zr, zi, r2, i2);
             }
-            return -1.0f;
+            const double finZr = zr.ToDouble(), finZi = zi.ToDouble();
+            if (useInteriorColor && config.maxIterations > 0)
+            {
+                interiorAcc.Sample(config.maxIterations, finZr * finZr + finZi * finZi);
+            }
+            return finishInterior(finZr, finZi, config.maxIterations, 0, interiorAcc, dem);
         };
 
         // Julia perturbation varies z0 and keeps c fixed: delta' = 2Z*delta + delta^2.
@@ -156,19 +219,28 @@ namespace Mandelbrot
             BigFloat dy = BigFloat::FromMantExp((config.height * 0.5 - py - 0.5) * stepMant, spanExp);
             const BigFloat limit(bailout2);
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
+            detail::InteriorColorAccumulator interiorAcc{ interiorMode };
+            detail::DemDerivativeTracker dem{};
+            if (needDem) dem.Reset(config.fractalType, true);
+            double lastZr = 0.0, lastZi = 0.0;
             for (int iter = 0; iter < config.maxIterations; ++iter)
             {
                 if (canceled()) return -1.0f;
                 if (static_cast<size_t>(iter) >= preciseOrbit.size()) return exactPixel(px, py);
                 const auto& [rx, ry] = preciseOrbit[iter];
                 const auto zr = rx + dx, zi = ry + dy;
-                if (useOrbitColor && iter > 0)
+                const double dzr = zr.ToDouble(), dzi = zi.ToDouble();
+                const double mod2 = dzr * dzr + dzi * dzi;
+                lastZr = dzr;
+                lastZi = dzi;
+                if (iter > 0)
                 {
-                    const double dzr = zr.ToDouble(), dzi = zi.ToDouble();
-                    orbitColor.Sample(dzr, dzi, dzr * dzr + dzi * dzi);
+                    if (useOrbitColor && !useDem) orbitColor.Sample(dzr, dzi, mod2);
+                    if (useInteriorColor) interiorAcc.Sample(iter, mod2);
                 }
                 if (BigFloat::CompareMagnitude(zr.Sqr(limbs) + zi.Sqr(limbs), limit) > 0)
-                    return finish(zr.ToDouble(), zi.ToDouble(), iter, orbitColor);
+                    return finish(dzr, dzi, iter, orbitColor, dem);
+                if (needDem) dem.Step(config.fractalType, dzr, dzi);
                 const auto nextDx = (rx + rx + dx).Mul(dx, limbs) - (ry + ry + dy).Mul(dy, limbs);
                 if (burningShip)
                 {
@@ -184,7 +256,17 @@ namespace Mandelbrot
                 }
                 dx = nextDx;
             }
-            return -1.0f;
+            if (static_cast<size_t>(config.maxIterations) < preciseOrbit.size())
+            {
+                const auto& [rx, ry] = preciseOrbit[static_cast<size_t>(config.maxIterations)];
+                lastZr = (rx + dx).ToDouble();
+                lastZi = (ry + dy).ToDouble();
+                if (useInteriorColor && config.maxIterations > 0)
+                {
+                    interiorAcc.Sample(config.maxIterations, lastZr * lastZr + lastZi * lastZi);
+                }
+            }
+            return finishInterior(lastZr, lastZi, config.maxIterations, 0, interiorAcc, dem);
         };
         outIterations.resize(static_cast<size_t>(config.width) * config.height);
         auto evalPixel = [&](double px, double py) -> float
@@ -197,6 +279,9 @@ namespace Mandelbrot
             const double ox = (px + 0.5 - config.width * 0.5) * step;
             const double oy = (config.height * 0.5 - py - 0.5) * step;
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
+            detail::InteriorColorAccumulator interiorAcc{ interiorMode };
+            detail::DemDerivativeTracker dem{};
+            if (needDem) dem.Reset(config.fractalType, true);
             if (!deep)
             {
                 double zr = centerXD + ox, zi = centerYD + oy;
@@ -206,17 +291,23 @@ namespace Mandelbrot
                 {
                     if ((iter & 63) == 0 && canceled()) return -1.0f;
                     const double mag = zr * zr + zi * zi;
-                    if (useOrbitColor && iter > 0)
+                    if (iter > 0)
                     {
-                        orbitColor.Sample(zr, zi, mag);
+                        if (useOrbitColor && !useDem) orbitColor.Sample(zr, zi, mag);
+                        if (useInteriorColor) interiorAcc.Sample(iter, mag);
                     }
-                    if (!std::isfinite(mag) || mag > bailout2) return finish(zr, zi, iter, orbitColor);
+                    if (!std::isfinite(mag) || mag > bailout2) return finish(zr, zi, iter, orbitColor, dem);
+                    if (needDem) dem.Step(config.fractalType, zr, zi);
                     const double nextR = zr * zr - zi * zi + cx;
                     zi = burningShip ? (-2.0 * std::abs(zr * zi) + cy) : (2.0 * zr * zi + cy);
                     zr = nextR;
                     // Exact repetition proves this floating-point orbit cannot escape.
                     // No tolerance is used, so slowly escaping detail is retained.
-                    if (zr == checkZr && zi == checkZi) return -1.0f;
+                    if (zr == checkZr && zi == checkZi)
+                    {
+                        if (useInteriorColor) interiorAcc.Sample(iter + 1, zr * zr + zi * zi);
+                        return finishInterior(zr, zi, iter + 1, stepsSinceCheck + 1, interiorAcc, dem);
+                    }
                     if (++stepsSinceCheck == checkPeriod)
                     {
                         checkZr = zr; checkZi = zi;
@@ -224,14 +315,19 @@ namespace Mandelbrot
                         if (checkPeriod < 1024) checkPeriod <<= 1;
                     }
                 }
-                return -1.0f;
+                if (useInteriorColor && config.maxIterations > 0)
+                {
+                    interiorAcc.Sample(config.maxIterations, zr * zr + zi * zi);
+                }
+                return finishInterior(zr, zi, config.maxIterations, 0, interiorAcc, dem);
             }
-            if (config.juliaX.IsZero() && config.juliaY.IsZero())
+            if (!useInteriorColor && config.juliaX.IsZero() && config.juliaY.IsZero())
             {
                 const auto [zr, zi] = seed(px, py);
                 if (BigFloat::CompareMagnitude(zr.Sqr(limbs) + zi.Sqr(limbs), BigFloat(1.0)) <= 0) return -1.0f;
             }
             double dx = ox, dy = oy;
+            double lastZr = 0.0, lastZi = 0.0;
             for (int iter = 0; iter < config.maxIterations; ++iter)
             {
                 if (canceled()) return -1.0f;
@@ -239,6 +335,8 @@ namespace Mandelbrot
                 const auto& ref = orbit[iter];
                 const double zr = ref.x + dx, zi = ref.y + dy;
                 const double mag = zr * zr + zi * zi;
+                lastZr = zr;
+                lastZi = zi;
                 if (!std::isfinite(mag)) return exactPixel(px, py);
 
                 bool cancellationRisk = false;
@@ -265,11 +363,13 @@ namespace Mandelbrot
                         (std::abs(zr) < 1e-6 * (std::abs(ref.x) + std::abs(dx)) ||
                          std::abs(zi) < 1e-6 * (std::abs(ref.y) + std::abs(dy)))))
                     return exactPixel(px, py);
-                if (useOrbitColor && iter > 0)
+                if (iter > 0)
                 {
-                    orbitColor.Sample(zr, zi, mag);
+                    if (useOrbitColor && !useDem) orbitColor.Sample(zr, zi, mag);
+                    if (useInteriorColor) interiorAcc.Sample(iter, mag);
                 }
-                if (mag > bailout2) return finish(zr, zi, iter, orbitColor);
+                if (mag > bailout2) return finish(zr, zi, iter, orbitColor, dem);
+                if (needDem) dem.Step(config.fractalType, zr, zi);
                 const double nextDx = (2.0 * ref.x + dx) * dx - (2.0 * ref.y + dy) * dy;
                 double nextDy;
                 if (burningShip)
@@ -288,7 +388,17 @@ namespace Mandelbrot
                 dy = nextDy;
                 dx = nextDx;
             }
-            return -1.0f;
+            if (static_cast<size_t>(config.maxIterations) < orbit.size())
+            {
+                const auto& ref = orbit[static_cast<size_t>(config.maxIterations)];
+                lastZr = ref.x + dx;
+                lastZi = ref.y + dy;
+                if (useInteriorColor && config.maxIterations > 0)
+                {
+                    interiorAcc.Sample(config.maxIterations, lastZr * lastZr + lastZi * lastZi);
+                }
+            }
+            return finishInterior(lastZr, lastZi, config.maxIterations, 0, interiorAcc, dem);
         };
         detail::ExecuteRenderPass(config.width, config.height, config.renderStride, config.edgeRefine,
             config.smooth, config.fractalType, outIterations, cancelToken, evalPixel);

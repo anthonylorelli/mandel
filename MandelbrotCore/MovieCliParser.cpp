@@ -233,6 +233,7 @@ namespace Mandelbrot
             std::optional<bool> autoIterations;
             std::optional<bool> smooth;
             std::optional<ColoringMode> coloringMode;
+            std::optional<InteriorColoringMode> interiorColoringMode;
             std::optional<bool> useGpu;
             std::optional<PresetTheme> themePreset;
             int themeOrder{ 0 };
@@ -683,10 +684,23 @@ namespace Mandelbrot
                     if (!detail::TryWideToAscii(val, ascii) || !detail::TryParseColoringMode(ascii, mode))
                     {
                         throw CliParseError{
-                            L"Unknown --coloring style (expected escape-time, stripe, trap-point, trap-cross, or trap-ring): " + std::wstring(val)
+                            L"Unknown --coloring style (expected escape-time, stripe, trap-point, trap-cross, trap-ring, or dem): " + std::wstring(val)
                         };
                     }
                     flags.coloringMode = mode;
+                }
+                else if (flag == L"--interior" || flag == L"--interior-coloring" || flag == L"--interior-mode")
+                {
+                    std::string ascii;
+                    const auto val = reader.ReadRequiredString("--interior");
+                    InteriorColoringMode mode = InteriorColoringMode::Solid;
+                    if (!detail::TryWideToAscii(val, ascii) || !detail::TryParseInteriorColoringMode(ascii, mode))
+                    {
+                        throw CliParseError{
+                            L"Unknown --interior style (expected solid, atom-domain, min-z, or interior-distance): " + std::wstring(val)
+                        };
+                    }
+                    flags.interiorColoringMode = mode;
                 }
                 else if (flag == L"--gpu")
                 {
@@ -1184,6 +1198,7 @@ namespace Mandelbrot
             if (flags.startZoom) plan.start.zoom = *flags.startZoom;
             if (flags.smooth) plan.start.smooth = *flags.smooth;
             if (flags.coloringMode) plan.start.coloringMode = *flags.coloringMode;
+            if (flags.interiorColoringMode) plan.start.interiorColoringMode = *flags.interiorColoringMode;
 
             // 7. Color & theme overrides.
             const bool applyPaletteFile = flags.paletteFilePath &&

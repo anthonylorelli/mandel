@@ -1105,5 +1105,51 @@ TEST_CASE(ConsoleAscii, M13_EscapeParserAndSessionResetView)
     }
 }
 
+TEST_CASE(ConsoleAscii, TemporalCacheInvalidatesOnInteriorColoringModeChange)
+{
+    // Render the Mandelbrot cardioid with Solid interior (black/spaces) into temporal history,
+    // then switch to InteriorDistance (bright palette) at the same viewport: RenderAsciiFrameStabilized
+    // must NOT blend dark Solid history into the colored interior frame.
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+    AsciiTemporalState temporal{};
+    const int cols = 32;
+    const int rows = 14;
+    const int pxH = ComputeAsciiPixelHeight(rows, 2.0);
+    const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
 
+    PaletteSettings pal{};
+    pal.theme.SetStops({ { 0.0f, 220, 220, 220 }, { 1.0f, 255, 255, 255 } });
+    pal.interiorColor = 0xFF000000u;
 
+    FractalConfig solidCfg;
+    solidCfg.width = cols;
+    solidCfg.height = pxH;
+    solidCfg.SetCenter(-0.15, 0.0);
+    solidCfg.zoom = 10.0; // Entire viewport inside main cardioid
+    solidCfg.maxIterations = 200;
+    solidCfg.interiorColoringMode = InteriorColoringMode::Solid;
+
+    std::vector<float> solidIters;
+    engine.Compute(solidCfg, solidIters);
+    std::vector<uint32_t> solidPixels(solidIters.size());
+    pal.theme.Recolor(solidIters, solidPixels.data(), solidPixels.size(), pal, RecolorContext{ solidCfg.fractalType, cols });
+    const std::string solidFrame = RenderAsciiFrameStabilized(
+        solidIters, solidPixels, solidCfg, cols, rows, ramp, AsciiColorMode::None, &temporal);
+    ASSERT_TRUE(temporal.valid);
+
+    FractalConfig coloredCfg = solidCfg;
+    coloredCfg.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+    std::vector<float> coloredIters;
+    engine.Compute(coloredCfg, coloredIters);
+    std::vector<uint32_t> coloredPixels(coloredIters.size());
+    pal.theme.Recolor(coloredIters, coloredPixels.data(), coloredPixels.size(), pal, RecolorContext{ coloredCfg.fractalType, cols });
+
+    const std::string freshColored = RenderAsciiFrameStabilized(
+        coloredIters, coloredPixels, coloredCfg, cols, rows, ramp, AsciiColorMode::None, nullptr);
+    const std::string afterModeSwitch = RenderAsciiFrameStabilized(
+        coloredIters, coloredPixels, coloredCfg, cols, rows, ramp, AsciiColorMode::None, &temporal);
+
+    ASSERT_FALSE(freshColored == solidFrame);
+    ASSERT_TRUE(afterModeSwitch == freshColored);
+}

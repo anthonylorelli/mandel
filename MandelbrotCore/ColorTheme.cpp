@@ -14,8 +14,13 @@ namespace Mandelbrot
             return std::isnan(position) ? 0.0f : std::clamp(position, 0.0f, 1.0f);
         }
 
-        float HeightFromIter(float value, bool isNewton) noexcept
+        float HeightFromIterInDomain(float value, bool isNewton, bool wantInterior) noexcept
         {
+            if (wantInterior)
+            {
+                if (isNewton || !IsColoredInterior(value)) return -1.0f;
+                return DecodeInteriorPotential(value);
+            }
             if (!std::isfinite(value) || value < 0.0f) return -1.0f;
             float iter = value;
             if (isNewton)
@@ -691,11 +696,17 @@ namespace Mandelbrot
     uint32_t ColorTheme::ColorIteration(float value, float frequency, float phaseOffset, bool invert,
         uint32_t interiorColor, FractalType fractalType, const HistogramCdf* hist) const
     {
-        if (!std::isfinite(value) || value < 0.0f) return interiorColor;
         const float safeFreq = std::isfinite(frequency) ? frequency : 1.0f;
         const float safeOffset = std::isfinite(phaseOffset) ? phaseOffset : 0.0f;
+        const bool isNewton = GetFractalDescriptor(fractalType).isNewtonBasin;
+        if (!isNewton && IsColoredInterior(value))
+        {
+            const float basePhase = DecodeInteriorPotential(value) * safeFreq;
+            return ColorAtPhase(basePhase, safeOffset, invert, 0.0f);
+        }
+        if (!std::isfinite(value) || value < 0.0f) return interiorColor;
         const float lutMax = static_cast<float>(LUT_SIZE - 1);
-        if (GetFractalDescriptor(fractalType).isNewtonBasin)
+        if (isNewton)
         {
             int root = 0;
             float iter = 0.0f;
@@ -822,6 +833,11 @@ namespace Mandelbrot
             }
             return MapIterationToPhase(iter, frequency);
         };
+        auto mapInteriorPhase = [frequency](float encoded) noexcept -> float
+        {
+            const float p = DecodeInteriorPotential(encoded) * frequency;
+            return std::isfinite(p) ? p : 0.0f;
+        };
 
         const float* iterData = iterationBuffer.data();
         const uint32_t* lutData = m_lut.data();
@@ -846,12 +862,21 @@ namespace Mandelbrot
             for (intptr_t idx = 0; idx < totalCount; ++idx)
             {
                 const float iter = iterData[idx];
-                if (!std::isfinite(iter) || iter < 0.0f)
+                float basePhase = 0.0f;
+                if (IsColoredInterior(iter))
+                {
+                    basePhase = mapInteriorPhase(iter);
+                }
+                else if (std::isfinite(iter) && iter >= 0.0f)
+                {
+                    basePhase = mapPhase(iter);
+                }
+                else
                 {
                     pDestPixels[idx] = interiorColor;
                     continue;
                 }
-                const float phase = mapPhase(iter) + phaseOffset;
+                const float phase = basePhase + phaseOffset;
                 float u = std::isfinite(phase) ? (phase - std::floor(phase)) : 0.0f;
                 if (!std::isfinite(u) || u < 0.0f || u >= 1.0f) u = 0.0f;
                 if (invert) u = 1.0f - u;
@@ -865,40 +890,51 @@ namespace Mandelbrot
             for (intptr_t idx = 0; idx < totalCount; ++idx)
             {
                 const float iter = iterData[idx];
-
-                if (!std::isfinite(iter) || iter < 0.0f)
+                const bool coloredInt = IsColoredInterior(iter);
+                const bool escaped = std::isfinite(iter) && iter >= 0.0f;
+                if (!escaped && !coloredInt)
                 {
                     pDestPixels[idx] = interiorColor;
                     continue;
                 }
 
-                const float basePhase = mapPhase(iter);
+                const float basePhase = coloredInt ? mapInteriorPhase(iter) : mapPhase(iter);
 
-                // Estimate 2D screen-space phase gradient max(|dU/dx|, |dU/dy|) for band-limited anti-aliasing
+                // Estimate 2D screen-space phase gradient max(|dU/dx|, |dU/dy|) within the same domain.
                 float deltaU = 0.0f;
+                auto sameDomainPhase = [&](float neighborVal, float& outPhase) noexcept -> bool
+                {
+                    if (coloredInt)
+                    {
+                        if (!IsColoredInterior(neighborVal)) return false;
+                        outPhase = mapInteriorPhase(neighborVal);
+                        return true;
+                    }
+                    if (!std::isfinite(neighborVal) || neighborVal < 0.0f) return false;
+                    outPhase = mapPhase(neighborVal);
+                    return true;
+                };
+
                 // Horizontal neighbors must stay in the same scanline, including partial final rows.
                 const bool hasLeft = idx > 0 && (rowStride <= 0 || idx % rowStride != 0);
                 const bool hasRight = idx + 1 < totalCount &&
                     (rowStride <= 0 || (idx + 1) % rowStride != 0);
-                if (hasRight && std::isfinite(iterData[idx + 1]) && iterData[idx + 1] >= 0.0f)
+                float nPhase = 0.0f;
+                if (hasRight && sameDomainPhase(iterData[idx + 1], nPhase))
                 {
-                    deltaU = std::max(deltaU, std::abs(mapPhase(iterData[idx + 1]) - basePhase));
+                    deltaU = std::max(deltaU, std::abs(nPhase - basePhase));
                 }
-                else if (hasLeft && std::isfinite(iterData[idx - 1]) && iterData[idx - 1] >= 0.0f)
+                else if (hasLeft && sameDomainPhase(iterData[idx - 1], nPhase))
                 {
-                    deltaU = std::max(deltaU, std::abs(basePhase - mapPhase(iterData[idx - 1])));
+                    deltaU = std::max(deltaU, std::abs(basePhase - nPhase));
                 }
 
                 if (rowStride > 0)
                 {
                     const intptr_t ny = (idx + rowStride < totalCount) ? (idx + rowStride) : (idx - rowStride);
-                    if (ny >= 0 && ny < totalCount)
+                    if (ny >= 0 && ny < totalCount && sameDomainPhase(iterData[ny], nPhase))
                     {
-                        const float iterY = iterData[ny];
-                        if (std::isfinite(iterY) && iterY >= 0.0f)
-                        {
-                            deltaU = std::max(deltaU, std::abs(mapPhase(iterY) - basePhase));
-                        }
+                        deltaU = std::max(deltaU, std::abs(nPhase - basePhase));
                     }
                 }
 
@@ -918,8 +954,12 @@ namespace Mandelbrot
                 const uint32_t center = pDestPixels[sample.pixelIndex];
                 const float weight = std::min(sample.weight, 1.0f);
                 auto isEscaped = [](float v) noexcept { return std::isfinite(v) && v >= 0.0f; };
-                if (!isEscaped(sample.iterations[0]) && !isEscaped(sample.iterations[1]) &&
-                    !isEscaped(sample.iterations[2]) && !isEscaped(sample.iterations[3]) &&
+                auto isSolid = [isNewton](float v) noexcept
+                {
+                    return isNewton ? (!std::isfinite(v) || v < 0.0f) : IsSolidInterior(v);
+                };
+                if (isSolid(sample.iterations[0]) && isSolid(sample.iterations[1]) &&
+                    isSolid(sample.iterations[2]) && isSolid(sample.iterations[3]) &&
                     (center == interiorColor || weight >= 1.0f))
                 {
                     pDestPixels[sample.pixelIndex] = interiorColor;
@@ -927,22 +967,44 @@ namespace Mandelbrot
                 }
                 uint32_t colors[4];
                 float phases[4]{};
+                int domains[4]{}; // 0 = solid interior, 1 = escaped exterior, 2 = colored interior
                 if (!isNewton)
+                {
                     for (int s = 0; s < 4; ++s)
-                        if (isEscaped(sample.iterations[s]))
-                            phases[s] = mapPhase(sample.iterations[s]);
+                    {
+                        const float v = sample.iterations[s];
+                        if (isEscaped(v))
+                        {
+                            domains[s] = 1;
+                            phases[s] = mapPhase(v);
+                        }
+                        else if (IsColoredInterior(v))
+                        {
+                            domains[s] = 2;
+                            phases[s] = mapInteriorPhase(v);
+                        }
+                    }
+                }
                 for (int s = 0; s < 4; ++s)
                 {
                     // Each quarter-pixel sample has a half-pixel footprint. Estimate its
-                    // palette filter from adjacent subpixels, excluding interior/basin boundaries.
-                    float deltaU = 0.0f;
-                    if (!isNewton && isEscaped(sample.iterations[s]))
+                    // palette filter from adjacent subpixels within the same domain.
+                    if (!isNewton && domains[s] != 0)
+                    {
+                        float deltaU = 0.0f;
                         for (int neighbor : { s ^ 1, s ^ 2 })
-                            if (isEscaped(sample.iterations[neighbor]))
+                        {
+                            if (domains[neighbor] == domains[s])
+                            {
                                 deltaU = std::max(deltaU, std::abs(phases[s] - phases[neighbor]));
-                    colors[s] = !isNewton && isEscaped(sample.iterations[s])
-                        ? ColorAtPhase(phases[s], phaseOffset, invert, deltaU)
-                        : ColorIteration(sample.iterations[s], frequency, phaseOffset, invert, interiorColor, fractalType, activeHist);
+                            }
+                        }
+                        colors[s] = ColorAtPhase(phases[s], phaseOffset, invert, deltaU);
+                    }
+                    else
+                    {
+                        colors[s] = ColorIteration(sample.iterations[s], frequency, phaseOffset, invert, interiorColor, fractalType, activeHist);
+                    }
                 }
                 if (colors[0] == colors[1] && colors[0] == colors[2] && colors[0] == colors[3] &&
                     (colors[0] == center || weight >= 1.0f))
@@ -991,32 +1053,32 @@ namespace Mandelbrot
             ? static_cast<int>((count + static_cast<size_t>(gridW) - 1) / static_cast<size_t>(gridW))
             : 0;
 
-        auto sampleHeight = [&](int sx, int sy, float fallbackH) noexcept -> float
+        auto sampleHeight = [&](int sx, int sy, float fallbackH, bool wantInterior) noexcept -> float
         {
             const int cx = std::clamp(sx, 0, gridW - 1);
             const int cy = std::clamp(sy, 0, gridH - 1);
             const size_t nIdx = static_cast<size_t>(cy) * static_cast<size_t>(gridW) + static_cast<size_t>(cx);
             if (nIdx >= count) return fallbackH;
-            const float h = HeightFromIter(iterData[nIdx], isNewton);
+            const float h = HeightFromIterInDomain(iterData[nIdx], isNewton, wantInterior);
             return (h >= 0.0f) ? h : fallbackH;
         };
 
-        auto shadePixel = [&](size_t idx, float centerH, float escapedFraction) noexcept
+        auto shadePixel = [&](size_t idx, float centerH, float litFraction, bool wantInterior) noexcept
         {
-            if (!std::isfinite(centerH) || centerH < 0.0f) return;
+            if (!std::isfinite(centerH) || centerH < 0.0f || !(litFraction > 0.0f)) return;
             float nx = 0.0f, ny = 0.0f, nz = 1.0f;
             if (gridW > 0 && gridH > 0)
             {
                 const int x = static_cast<int>(idx % static_cast<size_t>(gridW));
                 const int y = static_cast<int>(idx / static_cast<size_t>(gridW));
-                const float hTL = sampleHeight(x - 1, y - 1, centerH);
-                const float hT  = sampleHeight(x,     y - 1, centerH);
-                const float hTR = sampleHeight(x + 1, y - 1, centerH);
-                const float hL  = sampleHeight(x - 1, y,     centerH);
-                const float hR  = sampleHeight(x + 1, y,     centerH);
-                const float hBL = sampleHeight(x - 1, y + 1, centerH);
-                const float hB  = sampleHeight(x,     y + 1, centerH);
-                const float hBR = sampleHeight(x + 1, y + 1, centerH);
+                const float hTL = sampleHeight(x - 1, y - 1, centerH, wantInterior);
+                const float hT  = sampleHeight(x,     y - 1, centerH, wantInterior);
+                const float hTR = sampleHeight(x + 1, y - 1, centerH, wantInterior);
+                const float hL  = sampleHeight(x - 1, y,     centerH, wantInterior);
+                const float hR  = sampleHeight(x + 1, y,     centerH, wantInterior);
+                const float hBL = sampleHeight(x - 1, y + 1, centerH, wantInterior);
+                const float hB  = sampleHeight(x,     y + 1, centerH, wantInterior);
+                const float hBR = sampleHeight(x + 1, y + 1, centerH, wantInterior);
 
                 const float gx = ((hTR + 2.0f * hR + hBR) - (hTL + 2.0f * hL + hBL)) * 0.125f;
                 const float gy = ((hBL + 2.0f * hB + hBR) - (hTL + 2.0f * hT + hTR)) * 0.125f;
@@ -1041,7 +1103,7 @@ namespace Mandelbrot
             const float p4 = p2 * p2;
             const float p7 = p4 * p2 * ndoth;
             const float p14 = p7 * p7;
-            const float spec = (p14 * p14) * 0.38f * slopeMask * escapedFraction;
+            const float spec = (p14 * p14) * 0.38f * slopeMask * litFraction;
 
             const uint32_t bgra = pDestPixels[idx];
             const float linB = colorSpace.decode[bgra & 0xFF];
@@ -1067,13 +1129,15 @@ namespace Mandelbrot
             pDestPixels[idx] = (bgra & 0xFF000000u) | (r << 16) | (g << 8) | b;
         };
 
-        // Snapshot unlit colors for sparse boundary pixels where center escaped but >= 1 subpixel
-        // is interior, so they are shaded once with their true escaped fraction (no double-shading).
+        // Snapshot unlit colors for sparse boundary pixels where the lit center (escaped or colored interior)
+        // differs in domain from >= 1 subpixel, so they are shaded once with their true domain & lit fraction.
         struct MixedCenterSubpixel
         {
             size_t pixelIndex;
             uint32_t unlitColor;
-            float escapedFrac;
+            float height;
+            float litFrac;
+            bool wantInterior;
         };
         std::vector<MixedCenterSubpixel> mixedCenterSubpixels;
         if (subpixelSamples && !subpixelSamples->empty())
@@ -1082,20 +1146,65 @@ namespace Mandelbrot
             {
                 if (sample.pixelIndex >= count || !std::isfinite(sample.weight) || !(sample.weight > 0.0f)) continue;
                 const float centerIter = iterData[sample.pixelIndex];
-                if (!std::isfinite(centerIter) || centerIter < 0.0f) continue;
+                const bool centerEscaped = std::isfinite(centerIter) && centerIter >= 0.0f;
+                const bool centerColoredInt = !isNewton && IsColoredInterior(centerIter);
+                if (!centerEscaped && !centerColoredInt) continue;
+
                 int escapedCount = 0;
+                int coloredIntCount = 0;
+                float extHSum = 0.0f;
+                float intHSum = 0.0f;
                 for (int s = 0; s < 4; ++s)
                 {
-                    if (std::isfinite(sample.iterations[s]) && sample.iterations[s] >= 0.0f) ++escapedCount;
+                    const float sv = sample.iterations[s];
+                    if (std::isfinite(sv) && sv >= 0.0f)
+                    {
+                        ++escapedCount;
+                        extHSum += HeightFromIterInDomain(sv, isNewton, false);
+                    }
+                    else if (!isNewton && IsColoredInterior(sv))
+                    {
+                        ++coloredIntCount;
+                        intHSum += DecodeInteriorPotential(sv);
+                    }
                 }
-                if (escapedCount < 4)
+                if ((centerEscaped && escapedCount == 4) || (centerColoredInt && coloredIntCount == 4)) continue;
+
+                const float weight = std::min(sample.weight, 1.0f);
+                float h = -1.0f;
+                float litFrac = 0.0f;
+                bool wantInterior = false;
+                if (centerEscaped)
                 {
-                    const float weight = std::min(sample.weight, 1.0f);
-                    const float escapedFrac = (escapedCount == 0 && weight >= 1.0f)
-                        ? 0.0f
-                        : ((1.0f - weight) + (static_cast<float>(escapedCount) * 0.25f) * weight);
-                    mixedCenterSubpixels.push_back({ sample.pixelIndex, pDestPixels[sample.pixelIndex], escapedFrac });
+                    if (escapedCount > 0 || weight < 1.0f)
+                    {
+                        wantInterior = false;
+                        h = HeightFromIterInDomain(centerIter, isNewton, false);
+                        litFrac = (1.0f - weight) + (static_cast<float>(escapedCount) * 0.25f) * weight;
+                    }
+                    else if (coloredIntCount > 0)
+                    {
+                        wantInterior = true;
+                        h = intHSum / static_cast<float>(coloredIntCount);
+                        litFrac = (static_cast<float>(coloredIntCount) * 0.25f) * weight;
+                    }
                 }
+                else
+                {
+                    if (coloredIntCount > 0 || weight < 1.0f)
+                    {
+                        wantInterior = true;
+                        h = DecodeInteriorPotential(centerIter);
+                        litFrac = (1.0f - weight) + (static_cast<float>(coloredIntCount) * 0.25f) * weight;
+                    }
+                    else if (escapedCount > 0)
+                    {
+                        wantInterior = false;
+                        h = extHSum / static_cast<float>(escapedCount);
+                        litFrac = (static_cast<float>(escapedCount) * 0.25f) * weight;
+                    }
+                }
+                mixedCenterSubpixels.push_back({ sample.pixelIndex, pDestPixels[sample.pixelIndex], h, litFrac, wantInterior });
             }
         }
 
@@ -1103,20 +1212,22 @@ namespace Mandelbrot
         for (intptr_t idx = 0; idx < totalCount; ++idx)
         {
             const float iter = iterData[idx];
-            if (!std::isfinite(iter) || iter < 0.0f) continue;
-            shadePixel(static_cast<size_t>(idx), HeightFromIter(iter, isNewton), 1.0f);
+            if (std::isfinite(iter) && iter >= 0.0f)
+            {
+                shadePixel(static_cast<size_t>(idx), HeightFromIterInDomain(iter, isNewton, false), 1.0f, false);
+            }
+            else if (!isNewton && IsColoredInterior(iter))
+            {
+                shadePixel(static_cast<size_t>(idx), DecodeInteriorPotential(iter), 1.0f, true);
+            }
         }
 
         for (const auto& mixed : mixedCenterSubpixels)
         {
-            if (mixed.escapedFrac <= 0.0f)
+            pDestPixels[mixed.pixelIndex] = mixed.unlitColor;
+            if (mixed.litFrac > 0.0f)
             {
-                pDestPixels[mixed.pixelIndex] = interiorColor;
-            }
-            else
-            {
-                pDestPixels[mixed.pixelIndex] = mixed.unlitColor;
-                shadePixel(mixed.pixelIndex, HeightFromIter(iterData[mixed.pixelIndex], isNewton), mixed.escapedFrac);
+                shadePixel(mixed.pixelIndex, mixed.height, mixed.litFrac, mixed.wantInterior);
             }
         }
 
@@ -1129,24 +1240,43 @@ namespace Mandelbrot
                 const auto& sample = (*subpixelSamples)[i];
                 if (sample.pixelIndex >= count || !std::isfinite(sample.weight) || !(sample.weight > 0.0f)) continue;
                 const float centerIter = iterData[sample.pixelIndex];
-                if (std::isfinite(centerIter) && centerIter >= 0.0f) continue;
+                if ((std::isfinite(centerIter) && centerIter >= 0.0f) || (!isNewton && IsColoredInterior(centerIter)))
+                {
+                    continue;
+                }
 
-                float hSum = 0.0f;
+                float extHSum = 0.0f;
                 int escapedCount = 0;
+                float intHSum = 0.0f;
+                int coloredIntCount = 0;
                 for (int s = 0; s < 4; ++s)
                 {
-                    const float h = HeightFromIter(sample.iterations[s], isNewton);
-                    if (h >= 0.0f)
+                    const float sv = sample.iterations[s];
+                    const float extH = HeightFromIterInDomain(sv, isNewton, false);
+                    if (extH >= 0.0f)
                     {
-                        hSum += h;
+                        extHSum += extH;
                         ++escapedCount;
                     }
+                    else if (!isNewton && IsColoredInterior(sv))
+                    {
+                        intHSum += DecodeInteriorPotential(sv);
+                        ++coloredIntCount;
+                    }
                 }
-                if (escapedCount == 0) continue;
-                const float avgH = hSum / static_cast<float>(escapedCount);
                 const float weight = std::min(sample.weight, 1.0f);
-                const float escapedFrac = (static_cast<float>(escapedCount) * 0.25f) * weight;
-                shadePixel(sample.pixelIndex, avgH, escapedFrac);
+                if (escapedCount > 0)
+                {
+                    const float avgH = extHSum / static_cast<float>(escapedCount);
+                    const float litFrac = (static_cast<float>(escapedCount) * 0.25f) * weight;
+                    shadePixel(sample.pixelIndex, avgH, litFrac, false);
+                }
+                else if (coloredIntCount > 0)
+                {
+                    const float avgH = intHSum / static_cast<float>(coloredIntCount);
+                    const float litFrac = (static_cast<float>(coloredIntCount) * 0.25f) * weight;
+                    shadePixel(sample.pixelIndex, avgH, litFrac, true);
+                }
             }
         }
     }

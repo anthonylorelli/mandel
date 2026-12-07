@@ -168,10 +168,10 @@ namespace Mandelbrot::detail
                     return midpointValue;
                 };
 
-                // Case 1: All 4 corners are interior (-1.0f).
+                // Case 1: All 4 corners are solid interior (-2 < v < 0 or non-finite).
                 // When edgeRefine is enabled, also check the 1-ring of already-computed coarse vertices so cells
                 // grazing the interior/exterior boundary never overwrite a 1-pixel exterior indentation with -1.0f.
-                if (v00 < 0.0f && v10 < 0.0f && v01 < 0.0f && v11 < 0.0f)
+                if (IsSolidInterior(v00) && IsSolidInterior(v10) && IsSolidInterior(v01) && IsSolidInterior(v11))
                 {
                     bool interiorSafe = true;
                     if (edgeRefine)
@@ -184,12 +184,14 @@ namespace Mandelbrot::detail
                         const float nBot0 = outIterations[static_cast<size_t>(yNext) * width + x0];
                         const float nTop1 = outIterations[static_cast<size_t>(yPrev) * width + x1];
                         const float nBot1 = outIterations[static_cast<size_t>(yNext) * width + x1];
-                        interiorSafe = (nLeft0 < 0.0f && nRight0 < 0.0f && nLeft1 < 0.0f && nRight1 < 0.0f &&
-                                        nTop0 < 0.0f && nBot0 < 0.0f && nTop1 < 0.0f && nBot1 < 0.0f);
+                        interiorSafe = (IsSolidInterior(nLeft0) && IsSolidInterior(nRight0) &&
+                                        IsSolidInterior(nLeft1) && IsSolidInterior(nRight1) &&
+                                        IsSolidInterior(nTop0) && IsSolidInterior(nBot0) &&
+                                        IsSolidInterior(nTop1) && IsSolidInterior(nBot1));
                         if (interiorSafe)
                         {
                             // Similar corner and neighbor values can still conceal a thin exterior filament.
-                            interiorSafe = sampleMidpoint() < 0.0f;
+                            interiorSafe = IsSolidInterior(sampleMidpoint());
                         }
                     }
 
@@ -207,6 +209,83 @@ namespace Mandelbrot::detail
                             }
                         }
                         continue;
+                    }
+                }
+
+                // Case 1b: All 4 corners are colored interior (v <= -2.0f).
+                if (IsColoredInterior(v00) && IsColoredInterior(v10) && IsColoredInterior(v01) && IsColoredInterior(v11))
+                {
+                    const float p00 = DecodeInteriorPotential(v00);
+                    const float p10 = DecodeInteriorPotential(v10);
+                    const float p01 = DecodeInteriorPotential(v01);
+                    const float p11 = DecodeInteriorPotential(v11);
+                    const float minP = std::min({ p00, p10, p01, p11 });
+                    const float maxP = std::max({ p00, p10, p01, p11 });
+                    const float interiorSmoothThresh = edgeRefine ? (0.25f * static_cast<float>(stride)) : 4.0f;
+
+                    if (minP == maxP)
+                    {
+                        bool canFill = true;
+                        if (edgeRefine)
+                        {
+                            const float nL = outIterations[static_cast<size_t>(y0) * width + xPrev];
+                            const float nR = outIterations[static_cast<size_t>(y0) * width + xNext];
+                            const float nT = outIterations[static_cast<size_t>(yPrev) * width + x0];
+                            const float nB = outIterations[static_cast<size_t>(yNext) * width + x0];
+                            canFill = (nL == v00 && nR == v00 && nT == v00 && nB == v00 && sampleMidpoint() == v00);
+                        }
+                        if (canFill)
+                        {
+                            for (int py = y0; py < writeYEnd; ++py)
+                            {
+                                float* rowPtr = &outIterations[static_cast<size_t>(py) * width];
+                                for (int px = x0; px < writeXEnd; ++px)
+                                {
+                                    if (!isCoarseCorner(px, py)) rowPtr[px] = v00;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    else if (smooth && (maxP - minP <= interiorSmoothThresh || (!edgeRefine && stride <= 2)))
+                    {
+                        const float invDx = 1.0f / static_cast<float>(x1 - x0);
+                        bool canInterpolate = true;
+                        if (edgeRefine)
+                        {
+                            const float vm = sampleMidpoint();
+                            if (!IsColoredInterior(vm))
+                            {
+                                canInterpolate = false;
+                            }
+                            else
+                            {
+                                const float pm = DecodeInteriorPotential(vm);
+                                const float tx = static_cast<float>(xm - x0) * invDx;
+                                const float ty = static_cast<float>(ym - y0) * invDy;
+                                const float top = p00 + tx * (p10 - p00);
+                                const float bot = p01 + tx * (p11 - p01);
+                                const float interpolated = top + ty * (bot - top);
+                                canInterpolate = std::abs(pm - interpolated) <= 0.12f;
+                            }
+                        }
+                        if (canInterpolate)
+                        {
+                            for (int py = y0; py < writeYEnd; ++py)
+                            {
+                                const float ty = static_cast<float>(py - y0) * invDy;
+                                float* rowPtr = &outIterations[static_cast<size_t>(py) * width];
+                                for (int px = x0; px < writeXEnd; ++px)
+                                {
+                                    if (isCoarseCorner(px, py)) continue;
+                                    const float tx = static_cast<float>(px - x0) * invDx;
+                                    const float top = p00 + tx * (p10 - p00);
+                                    const float bot = p01 + tx * (p11 - p01);
+                                    rowPtr[px] = EncodeInteriorPotential(std::max(0.0f, top + ty * (bot - top)));
+                                }
+                            }
+                            continue;
+                        }
                     }
                 }
 
@@ -418,17 +497,41 @@ namespace Mandelbrot::detail
                 const size_t index = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
                 const float center = centers[index];
                 const int x0 = std::max(0, x - 1), x1 = std::min(width - 1, x + 1);
-                if (center < 0.0f)
+                if (IsSolidInterior(center))
                 {
                     bool boundary = false;
                     for (int ny = y0; ny <= y1 && !boundary; ++ny)
                     {
                         const float* nRow = centers.data() + static_cast<size_t>(ny) * static_cast<size_t>(width);
                         for (int nx = x0; nx <= x1; ++nx)
-                            if (nRow[nx] >= 0.0f) { boundary = true; break; }
+                            if (!IsSolidInterior(nRow[nx])) { boundary = true; break; }
                     }
                     weights[index] = boundary ? 1.0f : 0.0f;
                     if (boundary) ++selected;
+                    continue;
+                }
+                if (IsColoredInterior(center))
+                {
+                    float variation = 0.0f;
+                    bool boundary = false;
+                    const float a = DecodeInteriorPotential(center);
+                    for (int ny = y0; ny <= y1; ++ny)
+                    {
+                        const float* nRow = centers.data() + static_cast<size_t>(ny) * static_cast<size_t>(width);
+                        for (int nx = x0; nx <= x1; ++nx)
+                        {
+                            if (nx == x && ny == y) continue;
+                            const float neighbor = nRow[nx];
+                            if (!IsColoredInterior(neighbor)) { boundary = true; continue; }
+                            if (!smooth && center != neighbor) boundary = true;
+                            const float b = DecodeInteriorPotential(neighbor);
+                            variation = std::max(variation, std::abs(a - b) / (1.0f + 0.15f * std::min(a, b)));
+                        }
+                    }
+                    const float t = std::clamp((variation - 0.015f) / 0.065f, 0.0f, 1.0f);
+                    const float weight = boundary ? 1.0f : t * t * (3.0f - 2.0f * t);
+                    weights[index] = weight;
+                    if (weight > 0.0f) ++selected;
                     continue;
                 }
                 float variation = 0.0f;

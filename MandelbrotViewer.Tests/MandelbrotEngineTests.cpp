@@ -779,7 +779,7 @@ TEST_CASE(MandelbrotEngine, ColoringModes_StripeAndOrbitTrapsProduceDistinctFini
 {
     MandelbrotEngine engine(ExecutionMode::Automatic);
     const auto modes = GetAllColoringModes();
-    ASSERT_EQ(static_cast<size_t>(5), modes.size());
+    ASSERT_EQ(static_cast<size_t>(6), modes.size());
 
     auto verifyAllModesDistinct = [&](FractalConfig baseCfg)
     {
@@ -804,7 +804,7 @@ TEST_CASE(MandelbrotEngine, ColoringModes_StripeAndOrbitTrapsProduceDistinctFini
         }
 
         // Every coloring mode must produce distinct exterior values while keeping interior (-1) consistent
-        // for the orbit trap modes (which share the same bailout as EscapeTime).
+        // for the orbit trap modes (indices 2..4, which share the same bailout as EscapeTime).
         for (size_t i = 0; i < modes.size(); ++i)
         {
             for (size_t j = i + 1; j < modes.size(); ++j)
@@ -812,7 +812,7 @@ TEST_CASE(MandelbrotEngine, ColoringModes_StripeAndOrbitTrapsProduceDistinctFini
                 ASSERT_FALSE(outputs[i] == outputs[j]);
             }
         }
-        for (size_t m = 2; m < modes.size(); ++m)
+        for (size_t m = 2; m <= 4; ++m)
         {
             for (size_t k = 0; k < outputs[0].size(); ++k)
             {
@@ -1211,6 +1211,29 @@ TEST_CASE(FractalCatalog, DescriptorTables_CompletenessAndAliasUniqueness)
         }
     }
 
+    // 2b. InteriorColoringModeDescriptor table covers every InteriorColoringMode with unique aliases.
+    const auto& interiorDescs = GetAllInteriorColoringModeDescriptors();
+    const auto allInteriorModes = GetAllInteriorColoringModes();
+    ASSERT_EQ(interiorDescs.size(), allInteriorModes.size());
+    ASSERT_EQ(static_cast<size_t>(4), allInteriorModes.size());
+    std::set<std::string> seenInteriorAliases;
+    for (size_t i = 0; i < interiorDescs.size(); ++i)
+    {
+        const auto& d = interiorDescs[i];
+        ASSERT_TRUE(d.mode == allInteriorModes[i]);
+        ASSERT_TRUE(GetInteriorColoringModeDescriptor(d.mode).mode == d.mode);
+        ASSERT_TRUE(d.displayName != nullptr && d.displayName[0] != L'\0');
+        ASSERT_FALSE(d.cliAliases.empty());
+        for (const char* alias : d.cliAliases)
+        {
+            ASSERT_TRUE(alias != nullptr && alias[0] != '\0');
+            ASSERT_TRUE(seenInteriorAliases.insert(alias).second);
+            InteriorColoringMode parsed{};
+            ASSERT_TRUE(detail::TryParseInteriorColoringMode(alias, parsed));
+            ASSERT_TRUE(parsed == d.mode);
+        }
+    }
+
     // 3. PresetThemeDescriptor table covers all non-Custom presets plus Custom, with unique aliases.
     const auto& presetDescs = GetAllPresetThemeDescriptors();
     const auto& allPresets = GetAllPresets();
@@ -1235,6 +1258,326 @@ TEST_CASE(FractalCatalog, DescriptorTables_CompletenessAndAliasUniqueness)
     }
 }
 
+TEST_CASE(MandelbrotEngine, DistanceEstimate_MonotonicMultiFractalDeepZoomAndResolutionIndependent)
+{
+    MandelbrotEngine engine(ExecutionMode::Automatic);
 
+    // 1. Strict monotonicity approaching Mandelbrot cardioid cusp (c = 0.25 + eps) and antenna (c = -2.0 - eps).
+    {
+        FractalConfig refCfg;
+        refCfg.zoom = 1.0;
+        const double logRef = ComputeDemLogRefStep(refCfg);
 
+        float prevCusp = -1.0f;
+        for (double eps : { 0.5, 0.1, 0.01, 0.001 })
+        {
+            const float v = detail::EvalStandardPoint(
+                FractalType::Mandelbrot, 0.25 + eps, 0.0, 1000, true,
+                ColoringMode::DistanceEstimate, InteriorColoringMode::Solid, logRef);
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_GE(v, 0.0f);
+            if (prevCusp >= 0.0f) ASSERT_GT(v, prevCusp);
+            prevCusp = v;
+        }
 
+        float prevAntenna = -1.0f;
+        for (double eps : { 0.5, 0.1, 0.01, 0.001 })
+        {
+            const float v = detail::EvalStandardPoint(
+                FractalType::Mandelbrot, -2.0 - eps, 0.0, 1000, true,
+                ColoringMode::DistanceEstimate, InteriorColoringMode::Solid, logRef);
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_GE(v, 0.0f);
+            if (prevAntenna >= 0.0f) ASSERT_GT(v, prevAntenna);
+            prevAntenna = v;
+        }
+    }
+
+    // 2. All 7 escape-time fractals produce finite, non-degenerate DEM potentials with strong contrast.
+    for (FractalType type : { FractalType::Mandelbrot, FractalType::BurningShip, FractalType::Tricorn,
+                              FractalType::Celtic, FractalType::Buffalo, FractalType::CubicMultibrot,
+                              FractalType::Phoenix })
+    {
+        FractalConfig cfg;
+        cfg.fractalType = type;
+        cfg.width = 48;
+        cfg.height = 36;
+        cfg.SetCenter(-0.4, 0.0);
+        cfg.zoom = 0.85;
+        cfg.maxIterations = 250;
+        cfg.coloringMode = ColoringMode::DistanceEstimate;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+
+        float minEsc = std::numeric_limits<float>::infinity();
+        float maxEsc = -1.0f;
+        int escaped = 0;
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f)
+            {
+                ++escaped;
+                minEsc = std::min(minEsc, v);
+                maxEsc = std::max(maxEsc, v);
+            }
+        }
+        ASSERT_GT(escaped, 20);
+        ASSERT_GT(maxEsc - minEsc, 1.0f);
+    }
+
+    // 3. Resolution independence: canonical-1024px scale ensures identical DEM potential at width 33 vs 99 vs 15360.
+    {
+        FractalConfig smallCfg;
+        smallCfg.width = 33;
+        smallCfg.height = 25;
+        smallCfg.SetCenter(-0.745, 0.132);
+        smallCfg.zoom = 150.0;
+        smallCfg.maxIterations = 400;
+        smallCfg.coloringMode = ColoringMode::DistanceEstimate;
+
+        FractalConfig largeCfg = smallCfg;
+        largeCfg.width = 99;
+        largeCfg.height = 75;
+
+        FractalConfig sixteenK = smallCfg;
+        sixteenK.width = 15360;
+        sixteenK.height = 8640;
+
+        ASSERT_NEAR(ComputeDemLogRefStep(smallCfg), ComputeDemLogRefStep(largeCfg), 1e-12);
+        ASSERT_NEAR(ComputeDemLogRefStep(smallCfg), ComputeDemLogRefStep(sixteenK), 1e-12);
+
+        std::vector<float> smallIters, largeIters;
+        engine.Compute(smallCfg, smallIters);
+        engine.Compute(largeCfg, largeIters);
+        const float smallCenter = smallIters[static_cast<size_t>(smallCfg.height / 2) * smallCfg.width + (smallCfg.width / 2)];
+        const float largeCenter = largeIters[static_cast<size_t>(largeCfg.height / 2) * largeCfg.width + (largeCfg.width / 2)];
+        ASSERT_GE(smallCenter, 0.0f);
+        ASSERT_NEAR(smallCenter, largeCenter, 1e-4f);
+    }
+
+    // 4. Continuity across DeepZoomThreshold (shallow vs deep double perturbation) and ultra-deep useDeepExpCpu (1e285).
+    {
+        const BigFloat cx("-0.75");
+        const BigFloat cy("0.1");
+
+        FractalConfig shallowCfg;
+        shallowCfg.width = 25;
+        shallowCfg.height = 19;
+        shallowCfg.SetCenter(cx, cy);
+        shallowCfg.zoom = 9.99e10; // Just below DeepZoomThreshold
+        shallowCfg.maxIterations = 600;
+        shallowCfg.coloringMode = ColoringMode::DistanceEstimate;
+
+        FractalConfig deepCfg = shallowCfg;
+        deepCfg.zoom = 1.001e11; // Just above DeepZoomThreshold (perturbation)
+
+        std::vector<float> shallowIters, deepIters;
+        engine.Compute(shallowCfg, shallowIters);
+        engine.Compute(deepCfg, deepIters);
+        int bothEscaped = 0;
+        double absPhaseDiffSum = 0.0;
+        for (size_t i = 0; i < shallowIters.size(); ++i)
+        {
+            ASSERT_TRUE(std::isfinite(shallowIters[i]));
+            ASSERT_TRUE(std::isfinite(deepIters[i]));
+            if (shallowIters[i] >= 0.0f && deepIters[i] >= 0.0f)
+            {
+                ++bothEscaped;
+                const double p0 = ColorTheme::MapIterationToPhase(shallowIters[i], 1.0f);
+                const double p1 = ColorTheme::MapIterationToPhase(deepIters[i], 1.0f);
+                absPhaseDiffSum += std::abs(p0 - p1);
+            }
+        }
+        ASSERT_GT(bothEscaped, 50);
+        ASSERT_LT(absPhaseDiffSum / static_cast<double>(bothEscaped), 0.15);
+
+        // Deep perturbation at zoom = 1e14 and ultra-deep CpuComplexExp at zoom = 1e285.
+        for (double z : { 1e14, 1e285 })
+        {
+            FractalConfig ultraCfg;
+            ultraCfg.width = 24;
+            ultraCfg.height = 18;
+            ultraCfg.SetCenter(
+                BigFloat("-1.999999999999999999999999999999999999999999999999999999999999"),
+                BigFloat("0.00000000000001"));
+            if (z < 1e20) ultraCfg.SetCenter(cx, cy);
+            ultraCfg.zoom = z;
+            ultraCfg.maxIterations = (z < 1e20) ? 600 : 400;
+            ultraCfg.coloringMode = ColoringMode::DistanceEstimate;
+
+            std::vector<float> iters;
+            engine.Compute(ultraCfg, iters);
+            int escCount = 0;
+            for (float v : iters)
+            {
+                ASSERT_TRUE(std::isfinite(v));
+                if (v >= 0.0f) ++escCount;
+            }
+            ASSERT_GT(escCount, 10);
+        }
+    }
+}
+
+TEST_CASE(MandelbrotEngine, InteriorColoring_AtomDomainMinOrbitInteriorDistanceAndNewtonInvariance)
+{
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+    const double logRef = ComputeDemLogRefStep(FractalConfig{});
+
+    // 1. Solid interior emits -1.0f (not colored interior).
+    for (auto [cx, cy] : std::array<std::pair<double, double>, 3>{{ { 0.0, 0.0 }, { -1.0, 0.0 }, { -0.12, 0.74 } }})
+    {
+        const float v = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, cx, cy, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::Solid, logRef);
+        ASSERT_EQ(-1.0f, v);
+        ASSERT_TRUE(IsSolidInterior(v));
+        ASSERT_FALSE(IsColoredInterior(v));
+    }
+
+    // 2. AtomDomain distinguishes main cardioid (p=1), period-2 bulb (p=2), and period-3 bulb (p=3).
+    {
+        const float v1 = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.0, 0.0, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::AtomDomain, logRef);
+        const float v2 = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, -1.0, 0.0, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::AtomDomain, logRef);
+        const float v3 = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, -0.12, 0.74, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::AtomDomain, logRef);
+        ASSERT_TRUE(IsColoredInterior(v1));
+        ASSERT_TRUE(IsColoredInterior(v2));
+        ASSERT_TRUE(IsColoredInterior(v3));
+
+        const float p1 = DecodeInteriorPotential(v1);
+        const float p2 = DecodeInteriorPotential(v2);
+        const float p3 = DecodeInteriorPotential(v3);
+        ASSERT_NEAR(static_cast<float>(1.2 * std::log(2.0)), p1, 1e-4f);
+        ASSERT_NEAR(static_cast<float>(1.2 * std::log(3.0)), p2, 1e-4f);
+        ASSERT_NEAR(static_cast<float>(1.2 * std::log(4.0)), p3, 1e-4f);
+        ASSERT_LT(p1, p2);
+        ASSERT_LT(p2, p3);
+    }
+
+    // 3. MinOrbit peaks at bulb nuclei (larger phase = smaller min|z|) and decreases toward bulb rims.
+    {
+        const float nearCenter = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.001, 0.0, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::MinOrbit, logRef);
+        const float midBulb = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.12, 0.0, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::MinOrbit, logRef);
+        const float nearRim = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.23, 0.0, 300, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::MinOrbit, logRef);
+        ASSERT_TRUE(IsColoredInterior(nearCenter));
+        ASSERT_TRUE(IsColoredInterior(midBulb));
+        ASSERT_TRUE(IsColoredInterior(nearRim));
+        ASSERT_GT(DecodeInteriorPotential(nearCenter), DecodeInteriorPotential(midBulb));
+        ASSERT_GT(DecodeInteriorPotential(midBulb), DecodeInteriorPotential(nearRim));
+    }
+
+    // 4. InteriorDistance has smallest phase at bulb centers (|mu| ~ 0) and climbs toward bulb boundaries (|mu| -> 1).
+    {
+        const float centerCardioid = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.0, 0.0, 400, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::InteriorDistance, logRef);
+        const float midCardioid = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.15, 0.0, 400, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::InteriorDistance, logRef);
+        const float rimCardioid = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, 0.24, 0.0, 400, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::InteriorDistance, logRef);
+        ASSERT_TRUE(IsColoredInterior(centerCardioid));
+        ASSERT_TRUE(IsColoredInterior(midCardioid));
+        ASSERT_TRUE(IsColoredInterior(rimCardioid));
+        ASSERT_LT(DecodeInteriorPotential(centerCardioid), DecodeInteriorPotential(midCardioid));
+        ASSERT_LT(DecodeInteriorPotential(midCardioid), DecodeInteriorPotential(rimCardioid));
+
+        // Period-2 bulb: c = -1 is superattracting (|mu| = 0), c = -0.80 approaches the neck (|mu| -> 1).
+        const float centerP2 = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, -1.0, 0.0, 400, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::InteriorDistance, logRef);
+        const float rimP2 = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, -0.78, 0.0, 400, true,
+            ColoringMode::EscapeTime, InteriorColoringMode::InteriorDistance, logRef);
+        ASSERT_TRUE(IsColoredInterior(centerP2));
+        ASSERT_TRUE(IsColoredInterior(rimP2));
+        ASSERT_LT(DecodeInteriorPotential(centerP2), DecodeInteriorPotential(rimP2));
+    }
+
+    // 5. All 7 escape-time fractals + deep-zoom perturbation (1e14 & 1e285) produce valid colored interiors.
+    for (InteriorColoringMode imode : { InteriorColoringMode::AtomDomain,
+                                        InteriorColoringMode::MinOrbit,
+                                        InteriorColoringMode::InteriorDistance })
+    {
+        for (FractalType type : { FractalType::Mandelbrot, FractalType::BurningShip, FractalType::Tricorn,
+                                  FractalType::Celtic, FractalType::Buffalo, FractalType::CubicMultibrot,
+                                  FractalType::Phoenix })
+        {
+            FractalConfig cfg;
+            cfg.fractalType = type;
+            cfg.width = 32;
+            cfg.height = 24;
+            cfg.SetCenter(-0.25, 0.0);
+            cfg.zoom = 0.9;
+            cfg.maxIterations = 200;
+            cfg.interiorColoringMode = imode;
+
+            std::vector<float> iters;
+            engine.Compute(cfg, iters);
+            int coloredInt = 0;
+            for (float v : iters)
+            {
+                ASSERT_TRUE(std::isfinite(v));
+                ASSERT_FALSE(IsSolidInterior(v));
+                if (IsColoredInterior(v)) ++coloredInt;
+            }
+            ASSERT_GT(coloredInt, 10);
+        }
+
+        // Deep-zoom perturbation inside main cardioid (1e14 and ultra-deep 1e285 useDeepExpCpu).
+        for (double z : { 1e14, 1e285 })
+        {
+            FractalConfig deepInt;
+            deepInt.width = 16;
+            deepInt.height = 12;
+            deepInt.SetCenter(BigFloat("-0.125"), BigFloat("0.05"));
+            deepInt.zoom = z;
+            deepInt.maxIterations = 120;
+            deepInt.interiorColoringMode = imode;
+
+            std::vector<float> iters;
+            engine.Compute(deepInt, iters);
+            ASSERT_EQ(static_cast<size_t>(deepInt.width * deepInt.height), iters.size());
+            for (float v : iters)
+            {
+                ASSERT_TRUE(std::isfinite(v));
+                ASSERT_TRUE(IsColoredInterior(v));
+            }
+        }
+    }
+
+    // 6. Newton multi-basin encoding remains bit-identical regardless of DEM or interior coloring mode.
+    {
+        FractalConfig n0;
+        n0.fractalType = FractalType::Newton;
+        n0.width = 32;
+        n0.height = 24;
+        n0.SetCenter(0.0, 0.0);
+        n0.zoom = 1.0;
+        n0.maxIterations = 128;
+
+        FractalConfig n1 = n0;
+        n1.coloringMode = ColoringMode::DistanceEstimate;
+        n1.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> out0, out1;
+        engine.Compute(n0, out0);
+        engine.Compute(n1, out1);
+        ASSERT_TRUE(out0 == out1);
+    }
+}

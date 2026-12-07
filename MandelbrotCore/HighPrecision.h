@@ -478,9 +478,15 @@ namespace Mandelbrot
             res.sign = (sign != rhs.sign);
             res.isZero = false;
 
+            const int64_t rawExp = static_cast<int64_t>(exp) + static_cast<int64_t>(rhs.exp) - ((prod[0] != 0) ? 0LL : 1LL);
+            if (rawExp < -1000000000LL)
+            {
+                return BigFloat(); // Exact underflow to zero (prevents int32 wrap to +exp)
+            }
+            res.exp = (rawExp > 1000000000LL) ? 1000000000 : static_cast<int>(rawExp);
+
             if (prod[0] != 0)
             {
-                res.exp = exp + rhs.exp;
                 for (int i = 0; i < wLimit; ++i)
                 {
                     res.limbs[i] = prod[i];
@@ -488,7 +494,6 @@ namespace Mandelbrot
             }
             else
             {
-                res.exp = exp + rhs.exp - 1;
                 for (int i = 0; i < wLimit; ++i)
                 {
                     res.limbs[i] = prod[i + 1];
@@ -592,9 +597,15 @@ namespace Mandelbrot
             res.sign = false;
             res.isZero = false;
 
+            const int64_t rawExp = static_cast<int64_t>(exp) + static_cast<int64_t>(exp) - ((prod[0] != 0) ? 0LL : 1LL);
+            if (rawExp < -1000000000LL)
+            {
+                return BigFloat(); // Exact underflow to zero (prevents int32 wrap to +exp)
+            }
+            res.exp = (rawExp > 1000000000LL) ? 1000000000 : static_cast<int>(rawExp);
+
             if (prod[0] != 0)
             {
-                res.exp = exp + exp;
                 for (int i = 0; i < wLimit; ++i)
                 {
                     res.limbs[i] = prod[i];
@@ -602,7 +613,6 @@ namespace Mandelbrot
             }
             else
             {
-                res.exp = exp + exp - 1;
                 for (int i = 0; i < wLimit; ++i)
                 {
                     res.limbs[i] = prod[i + 1];

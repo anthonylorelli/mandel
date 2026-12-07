@@ -167,12 +167,53 @@ TEST_CASE(ViewState, ColoringModeSerializesOnlyWhenNonDefault)
     const auto stdJson = SerializeViewState(config, theme, 1.0f, 0.0f, false, 0xFF000000);
     ASSERT_TRUE(stdJson.find(L"coloringMode") == std::wstring::npos);
 
-    for (ColoringMode mode : { ColoringMode::StripeAverage, ColoringMode::OrbitTrapPoint, ColoringMode::OrbitTrapCross, ColoringMode::OrbitTrapRing })
+    for (ColoringMode mode : { ColoringMode::StripeAverage, ColoringMode::OrbitTrapPoint,
+                                ColoringMode::OrbitTrapCross, ColoringMode::OrbitTrapRing,
+                                ColoringMode::DistanceEstimate })
     {
         config.coloringMode = mode;
         const auto json = SerializeViewState(config, theme, 1.0f, 0.0f, false, 0xFF000000);
         ASSERT_TRUE(JsonValue(json, L"coloringMode") == GetColoringModeName(mode));
     }
+}
+
+TEST_CASE(ViewState, InteriorColoringModeSerializesOnlyWhenNonDefaultAndRoundTrips)
+{
+    ViewState defState{};
+    ASSERT_TRUE(defState.config.interiorColoringMode == InteriorColoringMode::Solid);
+    const auto solidJson = SerializeViewState(defState);
+    ASSERT_TRUE(solidJson.find(L"interiorColoringMode") == std::wstring::npos);
+
+    // Legacy JSON without interiorColoringMode defaults cleanly to Solid.
+    ViewState legacy{};
+    bool legacyIters = false;
+    ApplyViewStateJson(R"({"fractalType":"Mandelbrot","centerX":"-0.75","centerY":"0","zoom":1.0})", legacy, legacyIters);
+    ASSERT_TRUE(legacy.config.interiorColoringMode == InteriorColoringMode::Solid);
+
+    for (InteriorColoringMode mode : { InteriorColoringMode::AtomDomain,
+                                       InteriorColoringMode::MinOrbit,
+                                       InteriorColoringMode::InteriorDistance })
+    {
+        ViewState vs{};
+        vs.config.coloringMode = ColoringMode::DistanceEstimate;
+        vs.config.interiorColoringMode = mode;
+        const auto wideJson = SerializeViewState(vs);
+        ASSERT_TRUE(JsonValue(wideJson, L"coloringMode") == GetColoringModeName(ColoringMode::DistanceEstimate));
+        ASSERT_TRUE(JsonValue(wideJson, L"interiorColoringMode") == GetInteriorColoringModeName(mode));
+
+        ViewState restored{};
+        bool loadedIters = false;
+        ApplyViewStateJson(SerializeViewStateUtf8(vs), restored, loadedIters);
+        ASSERT_TRUE(restored.config.coloringMode == ColoringMode::DistanceEstimate);
+        ASSERT_TRUE(restored.config.interiorColoringMode == mode);
+    }
+
+    // Invalid interiorColoringMode string throws std::invalid_argument.
+    ViewState bad{};
+    bool dummy = false;
+    ASSERT_THROWS(
+        ApplyViewStateJson(R"({"interiorColoringMode":"unknown-mode"})", bad, dummy),
+        std::invalid_argument);
 }
 
 TEST_CASE(ViewState, EscapeJsonStringEscapesQuotesBackslashesAndControlChars)

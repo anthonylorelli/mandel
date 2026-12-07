@@ -1048,3 +1048,59 @@ TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissin
         ASSERT_TRUE(loadedJson == sampleJson);
     }
 }
+
+TEST_CASE(ImageExport, BandedDemAndInteriorColoringMatchFullFrameAndRoundTripPngMetadata)
+{
+    std::atomic<bool> cancel{ false };
+
+    // 1. Banded rendering with DEM + InteriorDistance + 3D Directional Relief Lighting
+    //    must match full-frame rendering without horizontal band seams (validates MakeSubRectCamera
+    //    demSpanOverride propagation and domain-isolated Sobel halo rows).
+    ImagePlan plan;
+    plan.width = 128;
+    plan.height = 84;
+    plan.view.fractalType = FractalType::Mandelbrot;
+    plan.view.SetCenter(-0.75, 0.0);
+    plan.view.zoom = 1.2;
+    plan.view.maxIterations = 300;
+    plan.view.coloringMode = ColoringMode::DistanceEstimate;
+    plan.view.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+    plan.palette.theme.SetPreset(PresetTheme::Inferno);
+    plan.palette.lighting.enabled = true;
+    plan.palette.lighting.azimuthDeg = 135.0f;
+    plan.palette.lighting.elevationDeg = 40.0f;
+    plan.palette.lighting.strength = 1.25f;
+    plan.useGpu = false;
+
+    // Verify MakeSubRectCamera propagates full-frame DEM span into cropped sub-rectangles.
+    {
+        FractalConfig fullCam = plan.view;
+        fullCam.width = plan.width;
+        fullCam.height = plan.height;
+        const FractalConfig subCam = detail::MakeSubRectCamera(fullCam, 16, 12, 48, 30);
+        ASSERT_GT(subCam.demSpanOverride, 0.0);
+        ASSERT_NEAR(ComputeDemLogRefStep(fullCam), ComputeDemLogRefStep(subCam), 1e-12);
+    }
+
+    const auto fullPixels = RenderStillImage(plan, cancel, {}, plan.height);
+    const auto bandedPixels = RenderStillImage(plan, cancel, {}, 19);
+    ASSERT_EQ(fullPixels.size(), bandedPixels.size());
+    for (size_t i = 0; i < fullPixels.size(); ++i)
+    {
+        ASSERT_LE(MaxChannelDiff(fullPixels[i], bandedPixels[i]), 1);
+    }
+
+    // 2. Embedded PNG iTXt metadata round-trips DistanceEstimate and InteriorDistance identically.
+    TempFile outPng(L".png");
+    ExportStillImageToPng(plan, outPng.path.wstring(), cancel);
+    bool wasPng = false;
+    const std::string extracted = LoadViewStateJsonFromFile(outPng.path, &wasPng);
+    ASSERT_TRUE(wasPng);
+
+    ViewState restored{};
+    bool loadedIters = false;
+    ApplyViewStateJson(extracted, restored, loadedIters);
+    ASSERT_TRUE(restored.config.coloringMode == ColoringMode::DistanceEstimate);
+    ASSERT_TRUE(restored.config.interiorColoringMode == InteriorColoringMode::InteriorDistance);
+}
+

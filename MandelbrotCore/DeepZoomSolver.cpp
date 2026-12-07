@@ -710,9 +710,11 @@ namespace Mandelbrot
         // cross-frame reference orbit caching, and fast sample-grid reference search when the center escapes early.
         const ColoringMode coloringMode = config.coloringMode;
         const bool useOrbitColor = (coloringMode != ColoringMode::EscapeTime);
-        const double bailoutRadius2 = (coloringMode == ColoringMode::StripeAverage)
-            ? detail::kStripeBailoutRadius2
-            : 16.0;
+        const bool useDem = (coloringMode == ColoringMode::DistanceEstimate);
+        const InteriorColoringMode interiorMode = config.interiorColoringMode;
+        const bool useInteriorColor = (interiorMode != InteriorColoringMode::Solid);
+        const double logDemRefStep = ComputeDemLogRefStep(config);
+        const double bailoutRadius2 = detail::EffectiveBailoutRadius2(coloringMode);
         DeepReferenceState refState{};
         if (!referenceCache.Ensure(config, centerX, centerY, executionMode, refState, cancelToken))
         {
@@ -726,6 +728,88 @@ namespace Mandelbrot
         const double refCxDouble = refState.refCxDouble;
         const double refCyDouble = refState.refCyDouble;
         const detail::BlaTable& bla = *refState.mandelbrotBla;
+
+        auto stepDeepExpDelta = [&](int& m, CpuComplexExp& d, const CpuComplexExp& dc,
+                                    double& outZx, double& outZy) noexcept
+        {
+            double rx = orbitPtr[m].x;
+            double ry = orbitPtr[m].y;
+            CpuComplexExp refZ = MakeComplexExp(rx, ry, 0);
+            const CpuComplexExp z = AddExp(refZ, d);
+            ToDoubleExp(z, outZx, outZy);
+
+            if (m == refLen || (m > 0 && Mod2LessExp(z, d)))
+            {
+                d = z;
+                m = 0;
+                rx = 0.0;
+                ry = 0.0;
+                refZ = {};
+            }
+
+            switch (type)
+            {
+            case FractalType::Mandelbrot:
+                d = AddExp(MulExp(AddExp(refZ, z), d), dc);
+                break;
+            case FractalType::Tricorn:
+            {
+                CpuComplexExp prod = MulExp(AddExp(refZ, z), d);
+                prod.my = -prod.my;
+                d = AddExp(prod, dc);
+                break;
+            }
+            case FractalType::CubicMultibrot:
+            {
+                const CpuComplexExp quad = AddExp(MulExp(refZ, refZ), AddExp(MulExp(refZ, z), MulExp(z, z)));
+                d = AddExp(MulExp(d, quad), dc);
+                break;
+            }
+            case FractalType::BurningShip:
+            {
+                const CpuComplexExp sumZ = AddExp(refZ, z);
+                const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
+                const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
+                const int prodE = sumZ.e + d.e;
+                double dyM = 0.0;
+                int dyE = 0;
+                DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
+                d = AddExp(CombineRealExp(prodX, prodE, -dyM, dyE), dc);
+                break;
+            }
+            case FractalType::Celtic:
+            {
+                const CpuComplexExp sumZ = AddExp(refZ, z);
+                const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
+                const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
+                const int prodE = sumZ.e + d.e;
+                double dxM = 0.0;
+                int dxE = 0;
+                DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
+                d = AddExp(CombineRealExp(dxM, dxE, prodY, prodE), dc);
+                break;
+            }
+            case FractalType::Buffalo:
+            {
+                const CpuComplexExp sumZ = AddExp(refZ, z);
+                const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
+                const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
+                const int prodE = sumZ.e + d.e;
+                double dxM = 0.0;
+                double dyM = 0.0;
+                int dxE = 0;
+                int dyE = 0;
+                DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
+                DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
+                d = AddExp(CombineRealExp(dxM, dxE, -dyM, dyE), dc);
+                break;
+            }
+            case FractalType::Phoenix:
+            case FractalType::Newton:
+                break;
+            }
+            ++m;
+        };
 
         auto evalDeepPixel = [&](double px, double py) -> float
         {
@@ -743,6 +827,14 @@ namespace Mandelbrot
             double escapedPrevZx = 0.0;
             double escapedPrevZy = 0.0;
             detail::OrbitColorAccumulator orbitColor{ coloringMode };
+            detail::InteriorColorAccumulator interiorAcc{ interiorMode };
+            detail::DemDerivativeTracker dem{};
+            if (useDem)
+            {
+                dem.Reset(type, false);
+            }
+            double interiorLogMult = 0.0;
+            bool hasInteriorLogMult = false;
 
             if (useDeepExpCpu && !desc.hasDualMemory)
             {
@@ -753,17 +845,22 @@ namespace Mandelbrot
                 CpuComplexExp d{};
                 while (iter < maxIter)
                 {
-                    double rx = orbitPtr[m].x;
-                    double ry = orbitPtr[m].y;
-                    CpuComplexExp refZ = MakeComplexExp(rx, ry, 0);
+                    const double rx = orbitPtr[m].x;
+                    const double ry = orbitPtr[m].y;
+                    const CpuComplexExp refZ = MakeComplexExp(rx, ry, 0);
                     const CpuComplexExp z = AddExp(refZ, d);
 
-                    if (useOrbitColor && iter > 0)
+                    double zxD = 0.0;
+                    double zyD = 0.0;
+                    if (useOrbitColor || useInteriorColor)
                     {
-                        double zxD = 0.0;
-                        double zyD = 0.0;
                         ToDoubleExp(z, zxD, zyD);
-                        orbitColor.Sample(zxD, zyD, zxD * zxD + zyD * zyD);
+                        const double mod2D = zxD * zxD + zyD * zyD;
+                        if (iter > 0)
+                        {
+                            if (useOrbitColor && !useDem) orbitColor.Sample(zxD, zyD, mod2D);
+                            if (useInteriorColor) interiorAcc.Sample(iter, mod2D);
+                        }
                     }
 
                     if (ExceedsBailoutExp(z, bailoutRadius2, escapedZx, escapedZy))
@@ -771,82 +868,36 @@ namespace Mandelbrot
                         break;
                     }
 
-                    if (m == refLen || (m > 0 && Mod2LessExp(z, d)))
+                    if (useDem)
                     {
-                        d = z;
-                        m = 0;
-                        rx = 0.0;
-                        ry = 0.0;
-                        refZ = {};
+                        dem.Step(type, zxD, zyD);
                     }
-
-                    switch (type)
-                    {
-                    case FractalType::Mandelbrot:
-                        d = AddExp(MulExp(AddExp(refZ, z), d), dc);
-                        break;
-                    case FractalType::Tricorn:
-                    {
-                        CpuComplexExp prod = MulExp(AddExp(refZ, z), d);
-                        prod.my = -prod.my;
-                        d = AddExp(prod, dc);
-                        break;
-                    }
-                    case FractalType::CubicMultibrot:
-                    {
-                        const CpuComplexExp quad = AddExp(MulExp(refZ, refZ), AddExp(MulExp(refZ, z), MulExp(z, z)));
-                        d = AddExp(MulExp(d, quad), dc);
-                        break;
-                    }
-                    case FractalType::BurningShip:
-                    {
-                        const CpuComplexExp sumZ = AddExp(refZ, z);
-                        const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
-                        const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
-                        const int prodE = sumZ.e + d.e;
-                        double dyM = 0.0;
-                        int dyE = 0;
-                        DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
-                        d = AddExp(CombineRealExp(prodX, prodE, -dyM, dyE), dc);
-                        break;
-                    }
-                    case FractalType::Celtic:
-                    {
-                        const CpuComplexExp sumZ = AddExp(refZ, z);
-                        const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
-                        const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
-                        const int prodE = sumZ.e + d.e;
-                        double dxM = 0.0;
-                        int dxE = 0;
-                        DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
-                        d = AddExp(CombineRealExp(dxM, dxE, prodY, prodE), dc);
-                        break;
-                    }
-                    case FractalType::Buffalo:
-                    {
-                        const CpuComplexExp sumZ = AddExp(refZ, z);
-                        const double prodX = sumZ.mx * d.mx - sumZ.my * d.my;
-                        const double prodY = sumZ.mx * d.my + sumZ.my * d.mx;
-                        const int prodE = sumZ.e + d.e;
-                        double dxM = 0.0;
-                        double dyM = 0.0;
-                        int dxE = 0;
-                        int dyE = 0;
-                        DiffAbsRealExp(rx * rx - ry * ry, prodX, prodE, dxM, dxE);
-                        DiffAbsRealExp(2.0 * rx * ry, prodY, prodE, dyM, dyE);
-                        d = AddExp(CombineRealExp(dxM, dxE, -dyM, dyE), dc);
-                        break;
-                    }
-                    case FractalType::Phoenix:
-                    case FractalType::Newton:
-                        break;
-                    }
-
-                    ++m;
+                    double unusedX = 0.0, unusedY = 0.0;
+                    stepDeepExpDelta(m, d, dc, unusedX, unusedY);
                     ++iter;
                 }
+
+                if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance && refLen > 0)
+                {
+                    const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                    for (int step = 0; step < p; ++step)
+                    {
+                        double zxD = 0.0, zyD = 0.0;
+                        stepDeepExpDelta(m, d, dc, zxD, zyD);
+                        const double mod2D = zxD * zxD + zyD * zyD;
+                        if (!std::isfinite(mod2D))
+                        {
+                            interiorLogMult = 0.0;
+                            break;
+                        }
+                        interiorLogMult += (type == FractalType::CubicMultibrot)
+                            ? std::log(std::max(3.0 * mod2D, 1e-60))
+                            : (0.5 * std::log(std::max(4.0 * mod2D, 1e-60)));
+                    }
+                    hasInteriorLogMult = true;
+                }
             }
-            else if (desc.supportsBla && !useOrbitColor)
+            else if (desc.supportsBla && !useOrbitColor && !useInteriorColor)
             {
                 auto result = bla.Enabled()
                     ? detail::EvalMandelbrotPerturbation<true>(orbitPtr, refLen, maxIter, dcx, dcy, bla)
@@ -884,7 +935,7 @@ namespace Mandelbrot
 
                             if (ExceedsBailoutExp(z, bailoutRadius2, escapedZx, escapedZy))
                             {
-                                if (useOrbitColor && iter > 0)
+                                if (useOrbitColor && !useDem && iter > 0)
                                 {
                                     orbitColor.Sample(escapedZx, escapedZy, escapedZx * escapedZx + escapedZy * escapedZy);
                                 }
@@ -920,13 +971,19 @@ namespace Mandelbrot
                                 continue;
                             }
 
-                            if (useOrbitColor && iter > 0)
+                            double zxD = 0.0;
+                            double zyD = 0.0;
+                            if (useOrbitColor || useInteriorColor)
                             {
-                                double zxD = 0.0;
-                                double zyD = 0.0;
                                 ToDoubleExp(z, zxD, zyD);
-                                orbitColor.Sample(zxD, zyD, zxD * zxD + zyD * zyD);
+                                const double mod2D = zxD * zxD + zyD * zyD;
+                                if (iter > 0)
+                                {
+                                    if (useOrbitColor && !useDem) orbitColor.Sample(zxD, zyD, mod2D);
+                                    if (useInteriorColor) interiorAcc.Sample(iter, mod2D);
+                                }
                             }
+                            if (useDem) dem.Step(FractalType::Phoenix, zxD, zyD);
 
                             const CpuComplexExp nextD = SubExp(MulExp(AddExp(refZ, z), d), ScaleExp(prevD, 0.5));
                             prevD = d;
@@ -937,9 +994,10 @@ namespace Mandelbrot
                         else
                         {
                             const double mod2 = zr * zr + zi * zi;
-                            if (useOrbitColor && iter > 0)
+                            if (iter > 0)
                             {
-                                orbitColor.Sample(zr, zi, mod2);
+                                if (useOrbitColor && !useDem) orbitColor.Sample(zr, zi, mod2);
+                                if (useInteriorColor) interiorAcc.Sample(iter, mod2);
                             }
                             if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
                             {
@@ -949,6 +1007,7 @@ namespace Mandelbrot
                                 escapedPrevZy = prevZi;
                                 break;
                             }
+                            if (useDem) dem.Step(FractalType::Phoenix, zr, zi);
                             const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
                             const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
                             prevZr = zr;
@@ -957,6 +1016,30 @@ namespace Mandelbrot
                             zi = nextZi;
                             ++iter;
                         }
+                    }
+
+                    if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance)
+                    {
+                        if (inPerturbation)
+                        {
+                            const int cm = std::min(m, refLen);
+                            ToDoubleExp(AddExp(MakeComplexExp(orbitPtr[cm].x, orbitPtr[cm].y, 0), d), zr, zi);
+                            if (cm > 0)
+                            {
+                                ToDoubleExp(
+                                    AddExp(MakeComplexExp(orbitPtr[cm - 1].x, orbitPtr[cm - 1].y, 0), prevD),
+                                    prevZr, prevZi);
+                            }
+                            else
+                            {
+                                prevZr = 0.0;
+                                prevZi = 0.0;
+                            }
+                        }
+                        const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                        interiorLogMult = detail::ComputeStandardCycleLogMultiplier(
+                            FractalType::Phoenix, zr, zi, prevZr, prevZi, 0.0, 0.0, p);
+                        hasInteriorLogMult = true;
                     }
                 }
                 else
@@ -978,7 +1061,7 @@ namespace Mandelbrot
 
                             if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
                             {
-                                if (useOrbitColor && iter > 0)
+                                if (useOrbitColor && !useDem && iter > 0)
                                 {
                                     orbitColor.Sample(zx, zy, mod2);
                                 }
@@ -999,10 +1082,12 @@ namespace Mandelbrot
                                 continue;
                             }
 
-                            if (useOrbitColor && iter > 0)
+                            if (iter > 0)
                             {
-                                orbitColor.Sample(zx, zy, mod2);
+                                if (useOrbitColor && !useDem) orbitColor.Sample(zx, zy, mod2);
+                                if (useInteriorColor) interiorAcc.Sample(iter, mod2);
                             }
+                            if (useDem) dem.Step(FractalType::Phoenix, zx, zy);
 
                             detail::StepPerturbationDelta(
                                 FractalType::Phoenix, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
@@ -1012,9 +1097,10 @@ namespace Mandelbrot
                         else
                         {
                             const double mod2 = zr * zr + zi * zi;
-                            if (useOrbitColor && iter > 0)
+                            if (iter > 0)
                             {
-                                orbitColor.Sample(zr, zi, mod2);
+                                if (useOrbitColor && !useDem) orbitColor.Sample(zr, zi, mod2);
+                                if (useInteriorColor) interiorAcc.Sample(iter, mod2);
                             }
                             if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
                             {
@@ -1024,6 +1110,7 @@ namespace Mandelbrot
                                 escapedPrevZy = prevZi;
                                 break;
                             }
+                            if (useDem) dem.Step(FractalType::Phoenix, zr, zi);
                             const double nextZr = zr * zr - zi * zi + 0.5667 - 0.5 * prevZr;
                             const double nextZi = 2.0 * zr * zi - 0.5 * prevZi;
                             prevZr = zr;
@@ -1032,6 +1119,22 @@ namespace Mandelbrot
                             zi = nextZi;
                             iter++;
                         }
+                    }
+
+                    if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance)
+                    {
+                        if (inPerturbation)
+                        {
+                            const int cm = std::min(m, refLen);
+                            zr = orbitPtr[cm].x + dx;
+                            zi = orbitPtr[cm].y + dy;
+                            prevZr = (cm > 0) ? (orbitPtr[cm - 1].x + prevDx) : 0.0;
+                            prevZi = (cm > 0) ? (orbitPtr[cm - 1].y + prevDy) : 0.0;
+                        }
+                        const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                        interiorLogMult = detail::ComputeStandardCycleLogMultiplier(
+                            FractalType::Phoenix, zr, zi, prevZr, prevZi, 0.0, 0.0, p);
+                        hasInteriorLogMult = true;
                     }
                 }
             }
@@ -1045,9 +1148,10 @@ namespace Mandelbrot
                     const double zy = ry + dy;
                     const double mod2 = zx * zx + zy * zy;
 
-                    if (useOrbitColor && iter > 0)
+                    if (iter > 0)
                     {
-                        orbitColor.Sample(zx, zy, mod2);
+                        if (useOrbitColor && !useDem) orbitColor.Sample(zx, zy, mod2);
+                        if (useInteriorColor) interiorAcc.Sample(iter, mod2);
                     }
 
                     if (!std::isfinite(mod2) || mod2 > bailoutRadius2)
@@ -1055,6 +1159,11 @@ namespace Mandelbrot
                         escapedZx = zx;
                         escapedZy = zy;
                         break;
+                    }
+
+                    if (useDem)
+                    {
+                        dem.Step(type, zx, zy);
                     }
 
                     if (m == refLen || (m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy)))
@@ -1071,11 +1180,62 @@ namespace Mandelbrot
                     m++;
                     iter++;
                 }
+
+                if (iter >= maxIter && interiorMode == InteriorColoringMode::InteriorDistance && refLen > 0)
+                {
+                    const int p = std::clamp(interiorAcc.atomPeriod, 1, 256);
+                    for (int step = 0; step < p; ++step)
+                    {
+                        double rx = orbitPtr[m].x;
+                        double ry = orbitPtr[m].y;
+                        const double zx = rx + dx;
+                        const double zy = ry + dy;
+                        const double mod2 = zx * zx + zy * zy;
+                        if (!std::isfinite(mod2))
+                        {
+                            interiorLogMult = 0.0;
+                            break;
+                        }
+                        interiorLogMult += (type == FractalType::CubicMultibrot)
+                            ? std::log(std::max(3.0 * mod2, 1e-60))
+                            : (0.5 * std::log(std::max(4.0 * mod2, 1e-60)));
+                        if (m == refLen || (m > 0 && detail::ShouldRebaseScaled(rx, ry, dx, dy)))
+                        {
+                            dx = zx;
+                            dy = zy;
+                            m = 0;
+                            rx = 0.0;
+                            ry = 0.0;
+                        }
+                        detail::StepPerturbationDelta(
+                            type, rx, ry, zx, zy, dcx, dcy, dx, dy, prevDx, prevDy);
+                        ++m;
+                    }
+                    hasInteriorLogMult = true;
+                }
             }
 
             if (iter >= maxIter)
             {
-                return -1.0f;
+                if (!useInteriorColor) return -1.0f;
+                switch (interiorMode)
+                {
+                case InteriorColoringMode::AtomDomain:
+                    return interiorAcc.FinishAtomDomain();
+                case InteriorColoringMode::MinOrbit:
+                    return interiorAcc.FinishMinOrbit();
+                case InteriorColoringMode::InteriorDistance:
+                    return detail::InteriorColorAccumulator::FinishInteriorDistanceFromLogMult(
+                        hasInteriorLogMult ? interiorLogMult : 0.0);
+                case InteriorColoringMode::Solid:
+                default:
+                    return -1.0f;
+                }
+            }
+
+            if (useDem)
+            {
+                return dem.FinishDem(type, escapedZx, escapedZy, logDemRefStep);
             }
 
             if (useOrbitColor)
@@ -1211,6 +1371,7 @@ namespace Mandelbrot
         if (executionMode == ExecutionMode::Automatic &&
             type == FractalType::Mandelbrot &&
             !useOrbitColor &&
+            !useInteriorColor &&
             !useDeepExpCpu &&
             (config.renderStride <= 1 || width < 8 || height < 8))
         {
@@ -1311,7 +1472,11 @@ namespace Mandelbrot
         }
 
 #if defined(_M_ARM64)
-        if (executionMode == ExecutionMode::Automatic && type == FractalType::Mandelbrot && !useOrbitColor && !useDeepExpCpu)
+        if (executionMode == ExecutionMode::Automatic &&
+            type == FractalType::Mandelbrot &&
+            !useOrbitColor &&
+            !useInteriorColor &&
+            !useDeepExpCpu)
         {
             detail::RefineSubpixelsQuads(width, height, smooth, type, outIterations, sampleWeights,
                 subpixelSamples, cancelToken,

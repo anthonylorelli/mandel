@@ -33,7 +33,7 @@ void main(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
         uint y0 = (y > 0u) ? (y - 1u) : 0u;
         uint y1 = min(bandHeight - 1u, y + 1u);
 
-        if (!IsFiniteF(center) || center < 0.0f)
+        if (IsSolidInteriorF(center))
         {
             bool boundary = false;
             [loop]
@@ -44,10 +44,36 @@ void main(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
                 for (uint nx = x0; nx <= x1; ++nx)
                 {
                     float nVal = InIters[rowBase + nx];
-                    if (IsFiniteF(nVal) && nVal >= 0.0f) { boundary = true; break; }
+                    if (!IsSolidInteriorF(nVal)) { boundary = true; break; }
                 }
             }
             weight = boundary ? 1.0f : 0.0f;
+        }
+        else if (IsColoredInteriorF(center))
+        {
+            float variation = 0.0f;
+            bool boundary = false;
+            float a = DecodeInteriorPotentialGpu(center);
+            [loop]
+            for (uint ny = y0; ny <= y1; ++ny)
+            {
+                uint rowBase = ny * width;
+                [loop]
+                for (uint nx = x0; nx <= x1; ++nx)
+                {
+                    if (nx == x && ny == y) continue;
+                    float neighbor = InIters[rowBase + nx];
+                    if (!IsColoredInteriorF(neighbor)) { boundary = true; continue; }
+                    if (smoothFlag == 0u && center != neighbor) { boundary = true; }
+                    float b = DecodeInteriorPotentialGpu(neighbor);
+                    variation = max(variation, abs(a - b) / (1.0f + 0.15f * min(a, b)));
+                }
+            }
+            float freqScale = max(frequency, 1.0f);
+            float varMin = (keyframeOversampled != 0u) ? max(0.015f, 0.12f / freqScale) : 0.015f;
+            float varSpan = (keyframeOversampled != 0u) ? max(0.065f, 0.18f / freqScale) : 0.065f;
+            float t = saturate((variation - varMin) / varSpan);
+            weight = boundary ? 1.0f : (t * t * (3.0f - 2.0f * t));
         }
         else
         {

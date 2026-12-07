@@ -452,8 +452,11 @@
                                       IsOn="True"
                                       Toggled="OnSmoothToggleChanged"/>
 
-                        <ComboBox x:Name="ColoringModeComboBox" Header="Orbit Coloring Style" HorizontalAlignment="Stretch"
+                        <ComboBox x:Name="ColoringModeComboBox" Header="Exterior Coloring Style" HorizontalAlignment="Stretch"
                                   SelectionChanged="OnColoringModeSelectionChanged"/>
+
+                        <ComboBox x:Name="InteriorColoringComboBox" Header="Interior Coloring Style" HorizontalAlignment="Stretch"
+                                  SelectionChanged="OnInteriorColoringSelectionChanged"/>
                     </StackPanel>
 
                     <MenuFlyoutSeparator />

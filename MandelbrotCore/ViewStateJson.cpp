@@ -285,6 +285,24 @@ namespace Mandelbrot
             }
             return false;
         }
+
+        bool TryParseInteriorColoringMode(std::string_view text, InteriorColoringMode& outMode)
+        {
+            const std::string key = NormalizeToken(text);
+            if (key.empty()) return false;
+            for (const auto& desc : GetAllInteriorColoringModeDescriptors())
+            {
+                for (const char* alias : desc.cliAliases)
+                {
+                    if (key == alias)
+                    {
+                        outMode = desc.mode;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
         bool TryParseGradientInterpolation(std::string_view text, GradientInterpolation& outMode)
         {
             const std::string key = NormalizeToken(text);
@@ -453,6 +471,16 @@ namespace Mandelbrot
             if (!detail::TryParseColoringMode(*name, mode))
                 throw std::invalid_argument("Unknown 'coloringMode' in config JSON: " + *name);
             cfg.coloringMode = mode;
+        }
+
+        if (const auto it = obj->find("interiorColoringMode"); it != obj->end())
+        {
+            const auto* name = std::get_if<std::string>(&it->second.data);
+            if (!name) throw std::invalid_argument("Config JSON 'interiorColoringMode' must be a string.");
+            InteriorColoringMode mode = InteriorColoringMode::Solid;
+            if (!detail::TryParseInteriorColoringMode(*name, mode))
+                throw std::invalid_argument("Unknown 'interiorColoringMode' in config JSON: " + *name);
+            cfg.interiorColoringMode = mode;
         }
 
         if (const auto it = obj->find("frequency"); it != obj->end())

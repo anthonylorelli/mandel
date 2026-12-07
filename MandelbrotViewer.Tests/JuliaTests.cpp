@@ -303,3 +303,151 @@ TEST_CASE(Julia, BurningShipJuliaMatchesFoldedOrbitsAndDeepZoom)
     const auto json = SerializeViewState(deepConfig, theme, 1, 0, false, 0xFF000000);
     ASSERT_TRUE(json.find(L"\"fractalType\": \"Burning Ship Julia Set\"") != std::wstring::npos);
 }
+
+TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMandelbrotAndBurningShip)
+{
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+
+    // 1. Superattracting c = 0 unit disk: DEM rises monotonically toward |z| = 1 from outside,
+    //    and InteriorDistance rises monotonically from |z| = 0 toward |z| = 1 inside (unit-disk fast skip bypassed).
+    {
+        auto cfg = JuliaConfig(0.0, 0.0);
+        cfg.width = 41;
+        cfg.height = 31;
+        cfg.zoom = 1.0;
+        cfg.maxIterations = 200;
+        cfg.coloringMode = ColoringMode::DistanceEstimate;
+        cfg.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> iters;
+        engine.Compute(cfg, iters);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+
+        const int cy = cfg.height / 2;
+        const int cx = cfg.width / 2; // z = (0, 0)
+        // Center |z|=0 -> smallest interior phase; mid-disk |z|~0.5 -> medium; near rim |z|~0.85 -> larger.
+        const float vCenter = iters[static_cast<size_t>(cy) * cfg.width + cx];
+        const float vMid = iters[static_cast<size_t>(cy) * cfg.width + (cx + 7)];
+        const float vNearRim = iters[static_cast<size_t>(cy) * cfg.width + (cx + 12)];
+        ASSERT_TRUE(IsColoredInterior(vCenter));
+        ASSERT_TRUE(IsColoredInterior(vMid));
+        ASSERT_TRUE(IsColoredInterior(vNearRim));
+        ASSERT_LT(DecodeInteriorPotential(vCenter), DecodeInteriorPotential(vMid));
+        ASSERT_LT(DecodeInteriorPotential(vMid), DecodeInteriorPotential(vNearRim));
+
+        // Exterior right of unit circle: closer to |z|=1 must have larger DEM potential than far out.
+        const float vExtNear = iters[static_cast<size_t>(cy) * cfg.width + (cx + 15)];
+        const float vExtFar = iters[static_cast<size_t>(cy) * cfg.width + (cfg.width - 1)];
+        ASSERT_GE(vExtNear, 0.0f);
+        ASSERT_GE(vExtFar, 0.0f);
+        ASSERT_GT(vExtNear, vExtFar);
+    }
+
+    // 2. Basilica (c = -1, period-2) and attracting c = -0.5 + 0.1i across all 3 non-solid interior modes + DEM
+    //    for both shallow (zoom = 1.0) and deep perturbation (zoom = 1e14) and ultra-deep (zoom = 1e25).
+    for (auto [jx, jy] : std::array<std::pair<double, double>, 2>{{ { -1.0, 0.0 }, { -0.5, 0.1 } }})
+    {
+        for (InteriorColoringMode imode : { InteriorColoringMode::AtomDomain,
+                                            InteriorColoringMode::MinOrbit,
+                                            InteriorColoringMode::InteriorDistance })
+        {
+            auto cfg = JuliaConfig(jx, jy);
+            cfg.width = 36;
+            cfg.height = 28;
+            cfg.zoom = 1.0;
+            cfg.maxIterations = 250;
+            cfg.coloringMode = ColoringMode::DistanceEstimate;
+            cfg.interiorColoringMode = imode;
+
+            std::vector<float> iters;
+            engine.Compute(cfg, iters);
+            int escaped = 0, coloredInt = 0;
+            for (float v : iters)
+            {
+                ASSERT_TRUE(std::isfinite(v));
+                ASSERT_FALSE(IsSolidInterior(v));
+                if (v >= 0.0f) ++escaped;
+                else if (IsColoredInterior(v)) ++coloredInt;
+            }
+            ASSERT_GT(escaped, 20);
+            ASSERT_GT(coloredInt, 20);
+        }
+
+        // Deep perturbation (zoom = 1e14) and extended/exact (zoom = 1e25) at an interior/boundary point.
+        for (double z : { 1e14, 1e25 })
+        {
+            auto deep = JuliaConfig(jx, jy);
+            deep.width = 16;
+            deep.height = 12;
+            deep.SetCenter(0.0, 0.0);
+            deep.zoom = z;
+            deep.maxIterations = 250;
+            deep.coloringMode = ColoringMode::DistanceEstimate;
+            deep.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+            std::vector<float> iters;
+            engine.Compute(deep, iters);
+            int coloredInt = 0;
+            for (float v : iters)
+            {
+                ASSERT_TRUE(std::isfinite(v));
+                if (IsColoredInterior(v)) ++coloredInt;
+            }
+            ASSERT_GT(coloredInt, 10);
+        }
+    }
+
+    // 3. Burning Ship Julia with DEM and all 3 non-solid interior modes (shallow & deep).
+    for (InteriorColoringMode imode : { InteriorColoringMode::AtomDomain,
+                                        InteriorColoringMode::MinOrbit,
+                                        InteriorColoringMode::InteriorDistance })
+    {
+        auto bs = JuliaConfig(-0.45, 0.5);
+        bs.fractalType = FractalType::BurningShip;
+        bs.width = 36;
+        bs.height = 28;
+        bs.zoom = 1.0;
+        bs.maxIterations = 250;
+        bs.coloringMode = ColoringMode::DistanceEstimate;
+        bs.interiorColoringMode = imode;
+
+        std::vector<float> iters;
+        engine.Compute(bs, iters);
+        int escaped = 0, coloredInt = 0;
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_FALSE(IsSolidInterior(v));
+            if (v >= 0.0f) ++escaped;
+            else if (IsColoredInterior(v)) ++coloredInt;
+        }
+        ASSERT_GT(escaped, 20);
+        ASSERT_GT(coloredInt, 10);
+    }
+
+    // Deep Burning Ship Julia at unit circle boundary (c = 0, center = (1, 0), zoom = 1e25)
+    {
+        auto deepBs = JuliaConfig(0.0, 0.0);
+        deepBs.fractalType = FractalType::BurningShip;
+        deepBs.SetCenter(1.0, 0.0);
+        deepBs.zoom = 1e25;
+        deepBs.width = 12;
+        deepBs.height = 8;
+        deepBs.maxIterations = 250;
+        deepBs.coloringMode = ColoringMode::DistanceEstimate;
+        deepBs.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> iters;
+        engine.Compute(deepBs, iters);
+        int escaped = 0, coloredInt = 0;
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f) ++escaped;
+            else if (IsColoredInterior(v)) ++coloredInt;
+        }
+        ASSERT_GT(escaped, 10);
+        ASSERT_GT(coloredInt, 10);
+    }
+}
+

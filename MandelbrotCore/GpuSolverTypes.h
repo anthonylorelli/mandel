@@ -108,8 +108,8 @@ namespace Mandelbrot::detail
     {
         uint32_t width, height, maxIter, smoothFlag;
         uint32_t fractalType, juliaFlag, rowOffset, subpixelTotal;
-        float juliaCx, juliaCy, bailout2, pad0;
-        uint32_t outRowOffset, coloringMode, pad3, pad4;
+        float juliaCx, juliaCy, bailout2, logDemRefStep;
+        uint32_t outRowOffset, coloringMode, interiorMode, pad4;
         uint32_t skipX0, skipY0, skipX1, skipY1;
     };
     static_assert(sizeof(ShallowCb) == 80 && sizeof(ShallowCb) <= kGpuConstantBufferBytes);
@@ -120,7 +120,8 @@ namespace Mandelbrot::detail
         uint32_t fractalType, smoothFlag, checkCardioid, needScaleCheck;
         uint32_t rowOffset, subpixelTotal;
         float refCx, refCy;
-        uint32_t outRowOffset, coloringMode, pad2, pad3;
+        uint32_t outRowOffset, coloringMode, interiorMode;
+        float logDemRefStep;
         uint32_t skipX0, skipY0, skipX1, skipY1;
     };
     static_assert(sizeof(PerturbLdsCb) == 80 && sizeof(PerturbLdsCb) <= kGpuConstantBufferBytes);

@@ -486,12 +486,18 @@ namespace winrt::MandelbrotViewer::implementation
             // Populate Landmark Bookmarks
             PopulateBookmarks();
 
-            // Populate Orbit Coloring Styles
+            // Populate Exterior & Interior Coloring Styles
             for (const auto mode : Mandelbrot::GetAllColoringModes())
             {
                 ColoringModeComboBox().Items().Append(box_value(Mandelbrot::GetColoringModeName(mode)));
             }
             ColoringModeComboBox().SelectedIndex(0);
+
+            for (const auto mode : Mandelbrot::GetAllInteriorColoringModes())
+            {
+                InteriorColoringComboBox().Items().Append(box_value(Mandelbrot::GetInteriorColoringModeName(mode)));
+            }
+            InteriorColoringComboBox().SelectedIndex(0);
 
             m_paletteController->Initialize();
             m_zoomController->SyncTargetInputsFromCenter();
@@ -781,7 +787,15 @@ namespace winrt::MandelbrotViewer::implementation
             const bool supportsOrbitColoring = desc.supportsOrbitColoring;
             ColoringModeComboBox().IsEnabled(supportsOrbitColoring);
             ColoringModeComboBox().Header(box_value(
-                supportsOrbitColoring ? L"Orbit Coloring Style" : L"Orbit Coloring Style (N/A for Newton)"));
+                supportsOrbitColoring ? L"Exterior Coloring Style" : L"Exterior Coloring Style (N/A for Newton)"));
+        }
+
+        if (InteriorColoringComboBox())
+        {
+            const bool supportsOrbitColoring = desc.supportsOrbitColoring;
+            InteriorColoringComboBox().IsEnabled(supportsOrbitColoring);
+            InteriorColoringComboBox().Header(box_value(
+                supportsOrbitColoring ? L"Interior Coloring Style" : L"Interior Coloring Style (N/A for Newton)"));
         }
 
         const auto typeName = Mandelbrot::GetFractalTypeName(type);
@@ -828,6 +842,7 @@ namespace winrt::MandelbrotViewer::implementation
             m_config.fractalType = targetType;
             m_config.smooth = state.config.smooth;
             m_config.coloringMode = state.config.coloringMode;
+            m_config.interiorColoringMode = state.config.interiorColoringMode;
             m_config.renderStride = 1;
             m_config.edgeRefine = true;
             m_config.juliaSet = false;
@@ -845,6 +860,18 @@ namespace winrt::MandelbrotViewer::implementation
                         if (modes[i] == m_config.coloringMode)
                         {
                             ColoringModeComboBox().SelectedIndex(static_cast<int>(i));
+                            break;
+                        }
+                    }
+                }
+                if (InteriorColoringComboBox())
+                {
+                    const auto interiorModes = Mandelbrot::GetAllInteriorColoringModes();
+                    for (size_t i = 0; i < interiorModes.size(); ++i)
+                    {
+                        if (interiorModes[i] == m_config.interiorColoringMode)
+                        {
+                            InteriorColoringComboBox().SelectedIndex(static_cast<int>(i));
                             break;
                         }
                     }
@@ -1078,6 +1105,19 @@ namespace winrt::MandelbrotViewer::implementation
         if (index < 0 || index >= static_cast<int>(modes.size())) return;
         if (m_config.coloringMode == modes[static_cast<size_t>(index)]) return;
         m_config.coloringMode = modes[static_cast<size_t>(index)];
+        if (!Mandelbrot::GetFractalDescriptor(m_config.fractalType).supportsOrbitColoring) return;
+        RenderFractal();
+        m_juliaController->RefreshSettings();
+    }
+
+    void MainWindow::OnInteriorColoringSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (IsSuppressingEvents() || !InteriorColoringComboBox()) return;
+        const int index = InteriorColoringComboBox().SelectedIndex();
+        const auto modes = Mandelbrot::GetAllInteriorColoringModes();
+        if (index < 0 || index >= static_cast<int>(modes.size())) return;
+        if (m_config.interiorColoringMode == modes[static_cast<size_t>(index)]) return;
+        m_config.interiorColoringMode = modes[static_cast<size_t>(index)];
         if (!Mandelbrot::GetFractalDescriptor(m_config.fractalType).supportsOrbitColoring) return;
         RenderFractal();
         m_juliaController->RefreshSettings();
