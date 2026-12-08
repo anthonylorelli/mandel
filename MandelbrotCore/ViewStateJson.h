@@ -1,5 +1,6 @@
 #pragma once
 #include "PaletteSettings.h"
+#include "SimpleJson.h"
 
 #include <cstdint>
 #include <optional>
@@ -29,5 +30,8 @@ namespace Mandelbrot
         bool TryParseFractalType(std::string_view text, FractalType& outType, std::optional<bool>& outJulia);
         bool TryParsePresetTheme(std::string_view text, PresetTheme& outTheme);
         bool TryParseColoringMode(std::string_view text, ColoringMode& outMode);
+        bool TryParseInteriorColoringMode(std::string_view text, InteriorColoringMode& outMode);
+        bool TryParseGradientInterpolation(std::string_view text, GradientInterpolation& outMode);
+        void ApplyViewStateJsonObject(const JsonValue::Object& obj, ViewState& outState, bool& outLoadedIterations);
     }
 }

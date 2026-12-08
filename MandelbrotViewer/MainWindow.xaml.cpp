@@ -37,6 +37,12 @@ namespace winrt::MandelbrotViewer::implementation
         return m_accessibilitySettings && m_accessibilitySettings.HighContrast();
     }
 
+    bool MainWindow::IsModalDialogOpen() const noexcept
+    {
+        return (m_exportController && m_exportController->IsExportDialogOpen()) ||
+               (m_libraryController && m_libraryController->IsDialogOpen());
+    }
+
     HWND MainWindow::RequireWindowHandle()
     {
         if (m_hwnd) return m_hwnd;
@@ -229,6 +235,7 @@ namespace winrt::MandelbrotViewer::implementation
             L"Start Random Julia Tour", L"Stop Random Julia Tour",
             L"Start random Julia tour", L"Stop random Julia tour");
         if (m_exportController) m_exportController->SyncActiveDialogTheme();
+        if (m_libraryController) m_libraryController->SyncActiveDialogTheme();
     }
 
     double MainWindow::QueryRasterizationScale()
@@ -331,6 +338,7 @@ namespace winrt::MandelbrotViewer::implementation
         m_zoomController = std::make_unique<ZoomAnimationController>(*this);
         m_juliaController = std::make_unique<JuliaCompanionController>(*this);
         m_exportController = std::make_unique<ExportDialogController>(*this);
+        m_libraryController = std::make_unique<UserLibraryController>(*this);
 
         {
             ScopedEventSuppress suppress(m_suppressEventDepth);
@@ -430,6 +438,7 @@ namespace winrt::MandelbrotViewer::implementation
             self->m_colorValuesChangedRevoker.revoke();
             self->m_highContrastChangedRevoker.revoke();
             self->m_xamlRootChangedRevoker.revoke();
+            if (self->m_libraryController) self->m_libraryController->Shutdown();
             if (self->m_exportController) self->m_exportController->Shutdown();
             if (self->m_juliaController) self->m_juliaController->Shutdown();
             if (self->m_zoomController) self->m_zoomController->Shutdown();
@@ -444,6 +453,7 @@ namespace winrt::MandelbrotViewer::implementation
         m_colorValuesChangedRevoker.revoke();
         m_highContrastChangedRevoker.revoke();
         m_xamlRootChangedRevoker.revoke();
+        if (m_libraryController) m_libraryController->Shutdown();
         if (m_exportController) m_exportController->Shutdown();
         if (m_juliaController) m_juliaController->Shutdown();
         if (m_zoomController) m_zoomController->Shutdown();
@@ -455,6 +465,9 @@ namespace winrt::MandelbrotViewer::implementation
     {
         {
             ScopedEventSuppress suppress(m_suppressEventDepth);
+
+            // Load persisted user bookmarks and palettes before populating selectors
+            m_libraryController->Initialize();
 
             // Populate App Appearance Themes (System Default selected on launch)
             for (const auto theme : Mandelbrot::GetAllAppThemes())
@@ -473,12 +486,18 @@ namespace winrt::MandelbrotViewer::implementation
             // Populate Landmark Bookmarks
             PopulateBookmarks();
 
-            // Populate Orbit Coloring Styles
+            // Populate Exterior & Interior Coloring Styles
             for (const auto mode : Mandelbrot::GetAllColoringModes())
             {
                 ColoringModeComboBox().Items().Append(box_value(Mandelbrot::GetColoringModeName(mode)));
             }
             ColoringModeComboBox().SelectedIndex(0);
+
+            for (const auto mode : Mandelbrot::GetAllInteriorColoringModes())
+            {
+                InteriorColoringComboBox().Items().Append(box_value(Mandelbrot::GetInteriorColoringModeName(mode)));
+            }
+            InteriorColoringComboBox().SelectedIndex(0);
 
             m_paletteController->Initialize();
             m_zoomController->SyncTargetInputsFromCenter();
@@ -491,16 +510,9 @@ namespace winrt::MandelbrotViewer::implementation
 
     void MainWindow::PopulateBookmarks()
     {
-        ScopedEventSuppress suppress(m_suppressEventDepth);
-        BookmarksComboBox().Items().Clear();
-        const auto& bookmarks = Mandelbrot::GetBookmarks(m_config.fractalType);
-        for (const auto& bm : bookmarks)
+        if (m_libraryController)
         {
-            BookmarksComboBox().Items().Append(box_value(bm.name));
-        }
-        if (!bookmarks.empty())
-        {
-            BookmarksComboBox().SelectedIndex(0);
+            m_libraryController->PopulateBookmarks(true);
         }
     }
 
@@ -775,7 +787,15 @@ namespace winrt::MandelbrotViewer::implementation
             const bool supportsOrbitColoring = desc.supportsOrbitColoring;
             ColoringModeComboBox().IsEnabled(supportsOrbitColoring);
             ColoringModeComboBox().Header(box_value(
-                supportsOrbitColoring ? L"Orbit Coloring Style" : L"Orbit Coloring Style (N/A for Newton)"));
+                supportsOrbitColoring ? L"Exterior Coloring Style" : L"Exterior Coloring Style (N/A for Newton)"));
+        }
+
+        if (InteriorColoringComboBox())
+        {
+            const bool supportsOrbitColoring = desc.supportsOrbitColoring;
+            InteriorColoringComboBox().IsEnabled(supportsOrbitColoring);
+            InteriorColoringComboBox().Header(box_value(
+                supportsOrbitColoring ? L"Interior Coloring Style" : L"Interior Coloring Style (N/A for Newton)"));
         }
 
         const auto typeName = Mandelbrot::GetFractalTypeName(type);
@@ -788,7 +808,8 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::ApplyImportedViewState(
         const Mandelbrot::ViewState& state,
         bool loadedIterations,
-        wchar_t const* successMessage)
+        wchar_t const* successMessage,
+        bool applyPalette)
     {
         if (m_isClosed || (m_exportController && m_exportController->IsBlockingExportActive())) return;
 
@@ -811,13 +832,17 @@ namespace winrt::MandelbrotViewer::implementation
             if (m_juliaController) m_juliaController->CancelRender();
             ResetMainDrag();
 
-            m_paletteController->ApplySettings(state.palette, false);
+            if (applyPalette)
+            {
+                m_paletteController->ApplySettings(state.palette, false);
+            }
 
             const auto targetType = state.config.fractalType;
             const bool typeChanged = (m_config.fractalType != targetType);
             m_config.fractalType = targetType;
             m_config.smooth = state.config.smooth;
             m_config.coloringMode = state.config.coloringMode;
+            m_config.interiorColoringMode = state.config.interiorColoringMode;
             m_config.renderStride = 1;
             m_config.edgeRefine = true;
             m_config.juliaSet = false;
@@ -835,6 +860,18 @@ namespace winrt::MandelbrotViewer::implementation
                         if (modes[i] == m_config.coloringMode)
                         {
                             ColoringModeComboBox().SelectedIndex(static_cast<int>(i));
+                            break;
+                        }
+                    }
+                }
+                if (InteriorColoringComboBox())
+                {
+                    const auto interiorModes = Mandelbrot::GetAllInteriorColoringModes();
+                    for (size_t i = 0; i < interiorModes.size(); ++i)
+                    {
+                        if (interiorModes[i] == m_config.interiorColoringMode)
+                        {
+                            InteriorColoringComboBox().SelectedIndex(static_cast<int>(i));
                             break;
                         }
                     }
@@ -1005,24 +1042,22 @@ namespace winrt::MandelbrotViewer::implementation
         }
     }
 
-    void MainWindow::OnBookmarkSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    void MainWindow::ApplyBuiltInBookmarkSelection(const Mandelbrot::BookmarkLocation& bookmark)
     {
-        if (IsSuppressingEvents()) return;
-
         if (m_zoomController->IsAnimating())
         {
             m_zoomController->Stop(false);
         }
 
-        const int index = BookmarksComboBox().SelectedIndex();
-        const auto& bookmarks = Mandelbrot::GetBookmarks(m_config.fractalType);
-        if (index >= 0 && index < static_cast<int>(bookmarks.size()))
-        {
-            ApplyBookmark(bookmarks[static_cast<size_t>(index)]);
-            m_zoomController->SyncTargetInputsFromCenter();
-            RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
-            RenderFractal();
-        }
+        ApplyBookmark(bookmark);
+        m_zoomController->SyncTargetInputsFromCenter();
+        RecordNavigationPoint(Mandelbrot::NavigationCommitKind::Discrete);
+        RenderFractal();
+    }
+
+    void MainWindow::OnBookmarkSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (m_libraryController) m_libraryController->OnBookmarkSelectionChanged();
     }
 
     void MainWindow::OnIterationsSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e)
@@ -1075,6 +1110,19 @@ namespace winrt::MandelbrotViewer::implementation
         m_juliaController->RefreshSettings();
     }
 
+    void MainWindow::OnInteriorColoringSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (IsSuppressingEvents() || !InteriorColoringComboBox()) return;
+        const int index = InteriorColoringComboBox().SelectedIndex();
+        const auto modes = Mandelbrot::GetAllInteriorColoringModes();
+        if (index < 0 || index >= static_cast<int>(modes.size())) return;
+        if (m_config.interiorColoringMode == modes[static_cast<size_t>(index)]) return;
+        m_config.interiorColoringMode = modes[static_cast<size_t>(index)];
+        if (!Mandelbrot::GetFractalDescriptor(m_config.fractalType).supportsOrbitColoring) return;
+        RenderFractal();
+        m_juliaController->RefreshSettings();
+    }
+
     // Thin XAML event forwarders to controllers
 
     void MainWindow::OnJuliaViewToggled(IInspectable const&, RoutedEventArgs const&) { m_juliaController->OnViewToggled(); }
@@ -1114,7 +1162,16 @@ namespace winrt::MandelbrotViewer::implementation
     void MainWindow::OnStartZoomClick(IInspectable const&, RoutedEventArgs const&) { if (!IsSuppressingEvents()) m_zoomController->Start(); }
     void MainWindow::OnStopZoomClick(IInspectable const&, RoutedEventArgs const&) { if (!IsSuppressingEvents()) m_zoomController->Stop(); }
 
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnSaveBookmarkClick(IInspectable const&, RoutedEventArgs const&) { return m_libraryController->SaveCurrentBookmarkAsync(); }
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnManageBookmarksClick(IInspectable const&, RoutedEventArgs const&) { return m_libraryController->ShowManageBookmarksDialogAsync(); }
+
     void MainWindow::OnThemePresetSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_paletteController->OnThemePresetSelectionChanged(); }
+    void MainWindow::OnGradientInterpolationSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_paletteController->OnGradientInterpolationSelectionChanged(); }
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnSavePaletteClick(IInspectable const&, RoutedEventArgs const&) { return m_libraryController->SaveCurrentPaletteAsync(); }
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnManagePalettesClick(IInspectable const&, RoutedEventArgs const&) { return m_libraryController->ShowManagePalettesDialogAsync(); }
+    void MainWindow::OnRandomizePaletteClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnRandomizePaletteClick(); }
+    winrt::Windows::Foundation::IAsyncAction MainWindow::OnImportPaletteClick(IInspectable const&, RoutedEventArgs const&) { return m_libraryController->ImportExternalPaletteDialogAsync(); }
+    void MainWindow::OnApplyCosinePresetClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnApplyCosinePresetClick(); }
     void MainWindow::OnFrequencySliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnFrequencySliderChanged(e.NewValue()); }
     void MainWindow::OnPhaseSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnPhaseSliderChanged(e.NewValue()); }
     void MainWindow::OnAnimateToggleClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnAnimateToggleClick(); }

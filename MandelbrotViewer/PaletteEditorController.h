@@ -11,6 +11,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace winrt::MandelbrotViewer::implementation
@@ -30,6 +32,11 @@ namespace winrt::MandelbrotViewer::implementation
         uint64_t PaletteVersion() const noexcept { return m_paletteVersion; }
         Mandelbrot::PaletteSettings SnapshotSettings() const;
         void ApplySettings(const Mandelbrot::PaletteSettings& settings, bool recolorNow = false);
+        void ApplyCustomPalette(
+            const std::vector<Mandelbrot::GradientStop>& stops,
+            Mandelbrot::GradientInterpolation interpolation,
+            std::string activeUserPaletteId = {});
+        void RebuildPresetComboBox(std::string_view selectUserPaletteId = {});
         std::shared_ptr<const Mandelbrot::RenderColorRequest> GetLiveColorRequest();
 
         void SyncPhaseSliderFromOffset();
@@ -44,6 +51,9 @@ namespace winrt::MandelbrotViewer::implementation
         // Timer & XAML event handlers
         void OnAnimateTick();
         void OnThemePresetSelectionChanged();
+        void OnGradientInterpolationSelectionChanged();
+        void OnRandomizePaletteClick();
+        void OnApplyCosinePresetClick();
         void OnFrequencySliderChanged(double newValue);
         void OnPhaseSliderChanged(double newValue);
         void OnAnimateToggleClick();
@@ -60,14 +70,27 @@ namespace winrt::MandelbrotViewer::implementation
         void OnStopColorChanged();
 
     private:
+        struct PresetComboEntry
+        {
+            enum class Kind { BuiltIn, UserPalette, Custom };
+            Kind kind{ Kind::BuiltIn };
+            Mandelbrot::PresetTheme preset{ Mandelbrot::PresetTheme::ElectricBlue };
+            std::string userPaletteId;
+        };
+
         void PopulateStopSelector();
         void UpdateStopControlsFromSelected();
         void SyncPresetComboToCurrentPreset();
+        void SyncInterpolationCombo();
 
         MainWindow& m_window;
         Mandelbrot::ColorTheme m_theme;
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_previewBitmap{ nullptr };
+        winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap m_customSwatchBitmap{ nullptr };
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_animateTimer{ nullptr };
+        std::vector<PresetComboEntry> m_presetEntries;
+        std::string m_activeUserPaletteId;
+        uint64_t m_randomSeedCounter{ 0 };
         uint64_t m_paletteVersion{ 1 };
         std::shared_ptr<const Mandelbrot::RenderColorRequest> m_cachedLiveColorRequest;
         uint64_t m_cachedLiveColorVersion{ 0 };

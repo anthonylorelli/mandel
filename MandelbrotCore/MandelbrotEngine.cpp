@@ -134,18 +134,21 @@ namespace Mandelbrot
         const double halfH = static_cast<double>(height) * 0.5;
 
         const ColoringMode coloringMode = config.coloringMode;
+        const InteriorColoringMode interiorMode = config.interiorColoringMode;
+        const double logDemRefStep = ComputeDemLogRefStep(config);
 
         auto evalStandardPixel = [&](double px, double py) -> float
         {
             if (cancelToken && cancelToken->load(std::memory_order_relaxed)) return -1.0f;
             const double cy = centerY + (halfH - (static_cast<double>(py) + 0.5)) * dy;
             const double cx = centerX + ((static_cast<double>(px) + 0.5) - halfW) * dx;
-            return detail::EvalStandardPoint(type, cx, cy, maxIter, smooth, coloringMode);
+            return detail::EvalStandardPoint(type, cx, cy, maxIter, smooth, coloringMode, interiorMode, logDemRefStep);
         };
 
         if (cpuMode == ExecutionMode::Automatic &&
             type == FractalType::Mandelbrot &&
             coloringMode == ColoringMode::EscapeTime &&
+            interiorMode == InteriorColoringMode::Solid &&
             config.renderStride <= 1)
         {
             constexpr int kSegmentWidth = 64;
@@ -247,7 +250,8 @@ namespace Mandelbrot
 #if defined(_M_ARM64)
         if (cpuMode == ExecutionMode::Automatic &&
             type == FractalType::Mandelbrot &&
-            coloringMode == ColoringMode::EscapeTime)
+            coloringMode == ColoringMode::EscapeTime &&
+            interiorMode == InteriorColoringMode::Solid)
         {
             detail::RefineSubpixelsQuads(width, height, smooth, type, outIterations, m_sampleWeights,
                 subpixelSamples, cancelToken,

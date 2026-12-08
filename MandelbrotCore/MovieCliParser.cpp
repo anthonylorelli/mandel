@@ -1,5 +1,7 @@
 #include "MovieCli.h"
+#include "PaletteTools.h"
 #include "PngMetadata.h"
+#include "UserLibrary.h"
 #include "ViewStateJson.h"
 #include "JuliaView.h"
 #include "ViewportNavigation.h"
@@ -7,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -230,8 +233,13 @@ namespace Mandelbrot
             std::optional<bool> autoIterations;
             std::optional<bool> smooth;
             std::optional<ColoringMode> coloringMode;
+            std::optional<InteriorColoringMode> interiorColoringMode;
             std::optional<bool> useGpu;
             std::optional<PresetTheme> themePreset;
+            int themeOrder{ 0 };
+            std::optional<std::wstring> paletteFilePath;
+            int paletteFileOrder{ 0 };
+            std::optional<GradientInterpolation> interpolation;
             std::optional<float> frequency;
             std::optional<float> phase;
             std::optional<float> cycleSpeed;
@@ -676,10 +684,23 @@ namespace Mandelbrot
                     if (!detail::TryWideToAscii(val, ascii) || !detail::TryParseColoringMode(ascii, mode))
                     {
                         throw CliParseError{
-                            L"Unknown --coloring style (expected escape-time, stripe, trap-point, trap-cross, or trap-ring): " + std::wstring(val)
+                            L"Unknown --coloring style (expected escape-time, stripe, trap-point, trap-cross, trap-ring, or dem): " + std::wstring(val)
                         };
                     }
                     flags.coloringMode = mode;
+                }
+                else if (flag == L"--interior" || flag == L"--interior-coloring" || flag == L"--interior-mode")
+                {
+                    std::string ascii;
+                    const auto val = reader.ReadRequiredString("--interior");
+                    InteriorColoringMode mode = InteriorColoringMode::Solid;
+                    if (!detail::TryWideToAscii(val, ascii) || !detail::TryParseInteriorColoringMode(ascii, mode))
+                    {
+                        throw CliParseError{
+                            L"Unknown --interior style (expected solid, atom-domain, min-z, or interior-distance): " + std::wstring(val)
+                        };
+                    }
+                    flags.interiorColoringMode = mode;
                 }
                 else if (flag == L"--gpu")
                 {
@@ -701,6 +722,25 @@ namespace Mandelbrot
                         throw CliParseError{ L"Unknown color theme: " + std::wstring(val) };
                     }
                     flags.themePreset = preset;
+                    flags.themeOrder = ++flags.argOrder;
+                }
+                else if (flag == L"--palette-file" || flag == L"--palette")
+                {
+                    flags.paletteFilePath = std::wstring(reader.ReadRequiredString("--palette-file"));
+                    flags.paletteFileOrder = ++flags.argOrder;
+                }
+                else if (flag == L"--interpolation")
+                {
+                    std::string ascii;
+                    const auto val = reader.ReadRequiredString("--interpolation");
+                    GradientInterpolation mode = GradientInterpolation::Srgb;
+                    if (!detail::TryWideToAscii(val, ascii) || !detail::TryParseGradientInterpolation(ascii, mode))
+                    {
+                        throw CliParseError{
+                            L"Unknown --interpolation mode (expected srgb, oklab, or oklch): " + std::wstring(val)
+                        };
+                    }
+                    flags.interpolation = mode;
                 }
                 else if (flag == L"--frequency")
                 {
@@ -1158,9 +1198,55 @@ namespace Mandelbrot
             if (flags.startZoom) plan.start.zoom = *flags.startZoom;
             if (flags.smooth) plan.start.smooth = *flags.smooth;
             if (flags.coloringMode) plan.start.coloringMode = *flags.coloringMode;
+            if (flags.interiorColoringMode) plan.start.interiorColoringMode = *flags.interiorColoringMode;
 
             // 7. Color & theme overrides.
-            if (flags.themePreset) plan.palette.theme.SetPreset(*flags.themePreset);
+            const bool applyPaletteFile = flags.paletteFilePath &&
+                (!flags.themePreset || flags.paletteFileOrder >= flags.themeOrder);
+            if (flags.themePreset && !applyPaletteFile)
+            {
+                plan.palette.theme.SetPreset(*flags.themePreset);
+            }
+            else if (applyPaletteFile)
+            {
+                try
+                {
+                    const std::filesystem::path palPath(*flags.paletteFilePath);
+                    std::wstring ext = palPath.extension().wstring();
+                    for (wchar_t& wc : ext) wc = static_cast<wchar_t>(std::towlower(wc));
+                    if (ext == L".json")
+                    {
+                        std::ifstream in(palPath, std::ios::binary);
+                        if (!in) throw std::runtime_error("Cannot open palette JSON file.");
+                        in.seekg(0, std::ios::end);
+                        const std::streamoff sz = in.tellg();
+                        if (sz <= 0 || static_cast<uint64_t>(sz) > static_cast<uint64_t>(kMaxUserLibraryFileBytes))
+                            throw std::invalid_argument("Palette JSON file is empty or too large.");
+                        std::string bytes(static_cast<size_t>(sz), '\0');
+                        in.seekg(0, std::ios::beg);
+                        if (!in.read(bytes.data(), static_cast<std::streamsize>(sz)))
+                            throw std::runtime_error("Failed reading palette JSON file.");
+                        const auto parsedPals = UserLibraryStore::ParsePalettesJson(bytes);
+                        if (parsedPals.empty())
+                            throw std::invalid_argument("No palettes found in JSON file.");
+                        plan.palette.theme.SetInterpolation(parsedPals[0].interpolation);
+                        plan.palette.theme.SetStops(parsedPals[0].stops);
+                    }
+                    else
+                    {
+                        const auto parsedPals = LoadExternalPalettesFromFile(palPath);
+                        if (parsedPals.empty())
+                            throw std::invalid_argument("No palettes found in external palette file.");
+                        plan.palette.theme.SetInterpolation(parsedPals[0].interpolation);
+                        plan.palette.theme.SetStops(parsedPals[0].stops);
+                    }
+                }
+                catch (const std::exception& ex)
+                {
+                    throw CliParseError{ detail::Utf8ToWide(ex.what()) + L" (" + *flags.paletteFilePath + L")" };
+                }
+            }
+            if (flags.interpolation) plan.palette.theme.SetInterpolation(*flags.interpolation);
             if (flags.frequency) plan.palette.frequency = *flags.frequency;
             if (flags.phase) plan.palette.phaseOffset = *flags.phase;
             if (flags.invert) plan.palette.invert = *flags.invert;

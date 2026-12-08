@@ -1,4 +1,5 @@
 #include "GpuFractalSolverImpl.h"
+#include "FractalFormulas.h"
 #include "ViewportTransform.h"
 
 #include <algorithm>
@@ -54,8 +55,12 @@ namespace Mandelbrot
             perturb.uploadedType = config.fractalType;
         }
 
-        if (config.fractalType == FractalType::Mandelbrot &&
-            config.coloringMode == ColoringMode::EscapeTime)
+        const bool blaEligible =
+            config.fractalType == FractalType::Mandelbrot &&
+            config.coloringMode == ColoringMode::EscapeTime &&
+            config.interiorColoringMode == InteriorColoringMode::Solid;
+
+        if (blaEligible)
         {
             if (cacheKey != perturb.uploadedBlaCachePtr ||
                 refState.orbitVersion != perturb.uploadedBlaOrbitVersion ||
@@ -120,9 +125,7 @@ namespace Mandelbrot
             perturb.uploadedHasBlaExp = false;
         }
 
-        const bool hasBla = (config.fractalType == FractalType::Mandelbrot &&
-            config.coloringMode == ColoringMode::EscapeTime &&
-            perturb.blaBuilder.numLevels >= 3);
+        const bool hasBla = blaEligible && (perturb.blaBuilder.numLevels >= 3);
         outRunDeepExp = zoomDeepExp || (hasBla && !perturb.blaBuilder.fitsFloat32);
 
         if (outRunDeepExp && !perturb.uploadedHasDeepExpOrbit)
@@ -231,7 +234,7 @@ namespace Mandelbrot
             {
                 outJuliaCx = config.juliaX.ToDouble();
                 outJuliaCy = config.juliaY.ToDouble();
-                const double baseBailout2 = (config.coloringMode == ColoringMode::StripeAverage) ? 1e6 : 16.0;
+                const double baseBailout2 = EffectiveBailoutRadius2(config.coloringMode);
                 outJuliaBailout2 = std::max(baseBailout2, 4.0 * std::hypot(outJuliaCx, outJuliaCy));
             }
 
@@ -374,6 +377,7 @@ namespace Mandelbrot
         {
             const bool hasBla = (config.fractalType == FractalType::Mandelbrot &&
                 config.coloringMode == ColoringMode::EscapeTime &&
+                config.interiorColoringMode == InteriorColoringMode::Solid &&
                 perturb.blaBuilder.numLevels >= 3);
             outMode = hasBla ? GpuShaderMode::PerturbLdsBla : GpuShaderMode::PerturbLds;
 
@@ -464,6 +468,9 @@ namespace Mandelbrot
             }
         }
 
+        const float logDemRefStepF = static_cast<float>(ComputeDemLogRefStep(config));
+        const uint32_t interiorModeU = static_cast<uint32_t>(config.interiorColoringMode);
+
         switch (mode)
         {
         case GpuShaderMode::Shallow:
@@ -480,8 +487,10 @@ namespace Mandelbrot
             cb.juliaCx = static_cast<float>(juliaCx);
             cb.juliaCy = static_cast<float>(juliaCy);
             cb.bailout2 = static_cast<float>(juliaBailout2);
+            cb.logDemRefStep = logDemRefStepF;
             cb.outRowOffset = outRowOffset;
             cb.coloringMode = static_cast<uint32_t>(config.coloringMode);
+            cb.interiorMode = interiorModeU;
             cb.skipX0 = skipX0;
             cb.skipY0 = skipY0;
             cb.skipX1 = skipX1;
@@ -497,7 +506,9 @@ namespace Mandelbrot
             cb.refLen = static_cast<uint32_t>(refState.refLen);
             cb.fractalType = static_cast<uint32_t>(config.fractalType);
             cb.smoothFlag = config.smooth ? 1u : 0u;
-            cb.checkCardioid = (config.fractalType == FractalType::Mandelbrot && config.zoom < 1e6) ? 1u : 0u;
+            cb.checkCardioid = (config.fractalType == FractalType::Mandelbrot &&
+                                config.interiorColoringMode == InteriorColoringMode::Solid &&
+                                config.zoom < 1e6) ? 1u : 0u;
             const double clampedZoom = ClampRenderZoom(config.zoom);
             const double step = (config.width > 0) ? ((3.0 / clampedZoom) / static_cast<double>(config.width)) : 0.0;
             cb.needScaleCheck = (step < 1e-16 || config.zoom >= 1e13) ? 1u : 0u;
@@ -507,6 +518,8 @@ namespace Mandelbrot
             cb.refCy = static_cast<float>(refState.refCyDouble);
             cb.outRowOffset = outRowOffset;
             cb.coloringMode = static_cast<uint32_t>(config.coloringMode);
+            cb.interiorMode = interiorModeU;
+            cb.logDemRefStep = logDemRefStepF;
             cb.skipX0 = skipX0;
             cb.skipY0 = skipY0;
             cb.skipX1 = skipX1;

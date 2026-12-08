@@ -1077,6 +1077,15 @@ TEST_CASE(Movie, PaletteFlowAdvancesPhaseDisablesZoomPyramidAndRendersPerFrame)
     ASSERT_NEAR(0.75f, p.PhaseAt(15.0), 1e-6f);
     ASSERT_FALSE(PlanZoomKeyframes(p).enabled);
 
+    // DistanceEstimate depends on per-frame zoom scale and must bypass the zoom pyramid to avoid keyframe seams.
+    {
+        MoviePlan demPlan = p;
+        demPlan.cycleSpeed = 0.0f;
+        demPlan.start.coloringMode = ColoringMode::DistanceEstimate;
+        demPlan.Validate();
+        ASSERT_FALSE(PlanZoomKeyframes(demPlan).enabled);
+    }
+
     // Long movies keep full float LUT precision by reducing phase modulo 1.0 in double.
     {
         MoviePlan longMovie = p;

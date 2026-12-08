@@ -511,7 +511,8 @@ namespace Mandelbrot
         switch (config.fractalType)
         {
         case FractalType::Mandelbrot:
-            if (config.coloringMode != ColoringMode::EscapeTime)
+            if (config.coloringMode != ColoringMode::EscapeTime ||
+                config.interiorColoringMode != InteriorColoringMode::Solid)
                 return !NeedsGpuDeepExp(config.zoom, config.width);
             return config.zoom <= MaxZoom;
         case FractalType::Tricorn:

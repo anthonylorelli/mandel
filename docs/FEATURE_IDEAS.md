@@ -1,53 +1,41 @@
 # Feature Ideas — `anthonylorelli/mandel`
 
-Backlog of candidate features and architectural enhancements for `MandelbrotViewer`, grounded in the current WinUI 3 / DirectCompute / C++20 codebase as of `dev` (post PR #69: Phase 1–3 audit, media/GPU hardening, build-time HLSL shader precompilation, `MandelbrotCore` extraction, and modular UI controllers).
+Backlog of candidate features and architectural enhancements for `MandelbrotViewer`, grounded in the current WinUI 3 / DirectCompute / C++20 codebase (including PR #73 config round-trip & navigation history, plus Features 1.2 & 4.3 persistent user library and perceptual/external palette tooling).
 
 ---
 
 ## Current Architecture Baseline
 
-- **Core Library (`MandelbrotCore`)**: C++20 static library shared by the GUI app (`MandelbrotViewer`), CLI console launcher (`MandelbrotViewer.Cli` → `MandelbrotViewer.com`), and unit tests (`241` tests in `MandelbrotViewer.Tests`).
+- **Core Library (`MandelbrotCore`)**: C++20 static library shared by the GUI app (`MandelbrotViewer`), CLI console launcher (`MandelbrotViewer.Cli` → `MandelbrotViewer.com`), and unit tests (`255` tests in `MandelbrotViewer.Tests`).
 - **Supported Fractals (8)**: Mandelbrot, Burning Ship, Tricorn, Celtic, Buffalo, Cubic Multibrot, Phoenix, Newton ($z^3 - 1 = 0$), driven by unified descriptor tables (`MandelbrotCore/FractalCatalog.h/.cpp`).
 - **Compute Backends**:
   - **DirectCompute HLSL (`MandelbrotCore/Shaders/*.hlsl`, `*.hlsli`)**: Build-time FXC-precompiled shaders (`Shallow*`, `Lds*`, `LdsBla*` + multi-pass `Stage0`/`Resume`, `DeepExp*` + multi-pass `Stage0`/`Resume`, and fused `Post*` / `GpuMoviePipeline`), orchestrated by `GpuComputeContext.cpp`, `GpuFractalSolver.cpp`, `GpuSolverPrep.cpp`, and `GpuMandelbrotBla.cpp` with automatic device-lost recovery.
   - **CPU & High Precision**: x64 AVX2/AVX-512 & ARM64 NEON SIMD (`MandelbrotSimd.h`), CPU deep perturbation + guarded BLA (`MandelbrotBla.h`, `DeepZoomSolver.cpp`, `DeepReferenceCache.cpp`), and arbitrary-precision 1088-bit `BigFloat` (`HighPrecision.h`).
-- **Coloring & Effects**: Continuous smooth potential, Orbit Traps (`Point`, `Cross`, `Ring`), Stripe Average, Auto-Contrast Histogram Equalization (`HistogramCdf`), 3D Directional Relief Lighting (Sobel), 8 preset themes, custom gradient stop editor (`PaletteEditorController`), live 40 FPS palette cycling, and unified `PaletteSettings`.
-- **UI & Exploration**: Modular WinUI 3 controllers (`PaletteEditorController`, `ZoomAnimationController`, `JuliaCompanionController`, `ExportDialogController`, `ViewportInteractionHelper`, `MainWindow.Navigation.cpp`), unified `ViewportTransform` & `FramePresentation`, side-by-side Julia companion (Mandelbrot & Burning Ship) + random Julia tour (`JuliaTour.h`), and VSync-paced live zoom animation + auto-pick target (`AutoExplore.cpp`).
-- **Export, Video & CLI**: Hardware-accelerated (with software fallback) Media Foundation **H.264 / HEVC** MP4 zoom movies up to 8K (`MfEncoderSession.cpp`, `MovieWriter.cpp`, `Mp4Muxer.cpp`, `VideoBitstream.cpp`, `MovieExport.cpp`, `MovieZoomPyramid.cpp`, `MovieZoomResampler.cpp`) with BT.709 color metadata and `co64` offsets; streaming banded PNG stills up to 16K UHD (`ImageExport.cpp`, `BandRenderer.h`); headless CLI (`--export-image`, `--export-movie`, `--ascii`) with modular console renderer (`ConsoleAscii.cpp`, `ConsoleAsciiSession.cpp`, `AsciiRasterizer.cpp`, `ConsoleTerminal.cpp`); and `SerializeViewState` / `ApplyViewStateJson` JSON support (`ViewState.h`, `ViewStateJson.cpp`).
+- **Coloring & Effects**: Continuous smooth potential, **Exterior Distance Estimation (DEM)** (holomorphic derivative + exact 2×2 real Jacobian for Burning Ship/Tricorn/Celtic/Buffalo with canonical-1024px resolution-independent scale), **Orthogonal Interior Coloring** (`Solid`, `Atom-Domain (Period)`, `Orbit Trap (Min |z|)`, and conformal `Interior Distance` + Julia Koenigs/Böttcher distance), Orbit Traps (`Point`, `Cross`, `Ring`), Stripe Average, Auto-Contrast Histogram Equalization (`HistogramCdf`), domain-isolated 3D Directional Relief Lighting (Sobel), 8 preset themes with swatch previews, **sRGB / OKLab / OKLCh** gradient interpolation, IQ cosine presets & OKLCh harmonious palette randomizer (`PaletteTools.h/.cpp`), external `.map`/`.ugr`/`.kfr` palette import, custom gradient stop editor (`PaletteEditorController`), live 40 FPS palette cycling, and unified `PaletteSettings`.
+- **UI & Exploration**: Modular WinUI 3 controllers (`PaletteEditorController`, `ZoomAnimationController`, `JuliaCompanionController`, `ExportDialogController`, `UserLibraryController`, `ViewportInteractionHelper`, `MainWindow.Navigation.cpp`), persistent `%LOCALAPPDATA%\MandelbrotViewer\` bookmarks & custom palette library (`UserLibrary.h/.cpp`), Back/Forward viewport navigation history (`NavigationHistory.h/.cpp`), PNG embedded metadata & JSON config import/drag-and-drop (`PngMetadata.h/.cpp`), unified `ViewportTransform` & `FramePresentation`, side-by-side Julia companion (Mandelbrot & Burning Ship) + random Julia tour (`JuliaTour.h`), and VSync-paced live zoom animation + auto-pick target (`AutoExplore.cpp`).
+- **Export, Video & CLI**: Hardware-accelerated (with software fallback) Media Foundation **H.264 / HEVC** MP4 zoom movies up to 8K (`MfEncoderSession.cpp`, `MovieWriter.cpp`, `Mp4Muxer.cpp`, `VideoBitstream.cpp`, `MovieExport.cpp`, `MovieZoomPyramid.cpp`, `MovieZoomResampler.cpp`) with BT.709 color metadata and `co64` offsets; streaming banded PNG stills up to 16K UHD with embedded `iTXt` ViewState metadata (`ImageExport.cpp`, `BandRenderer.h`, `PngMetadata.cpp`); headless CLI (`--export-image`, `--export-movie`, `--ascii`, `--config <json|png>`, `--palette-file`, `--interpolation`, `--coloring dem`, `--interior <style>`) with modular console renderer (`ConsoleAscii.cpp`, `ConsoleAsciiSession.cpp`, `AsciiRasterizer.cpp`, `ConsoleTerminal.cpp`); and `SerializeViewState` / `ApplyViewStateJson` JSON support (`ViewState.h`, `ViewStateJson.cpp`, `SimpleJson.h`).
 
 ---
 
 ## 1. Import, Persistence & Shareability
 
-### 1.1 GUI Config Import & PNG Embedded Metadata Round-Trip
-- **Idea**: Add **Import / Paste Coordinates & Config** (from clipboard or `.json` file) directly in the GUI, embed the `SerializeViewState` JSON payload inside exported PNGs via standard `iTXt`/`tEXt` chunks, and support **drag-and-drop** of `.json` or previously exported `.png` files onto the window (and optionally `--config <image.png>` in the CLI) to instantly restore exact coordinates, zoom, formula, Julia parameters, palette, lighting, and histogram state.
-- **Why it fits**: `ViewState.h` and `ApplyViewStateJson()` already serialize/deserialize 308-digit `BigFloat` state for CLI `--config`; bringing a unified `ApplyViewState(...)` path to the GUI closes the one-way export loop and turns every exported PNG into a reloadable fractal save file.
-- **Touchpoints**: `MandelbrotCore/ImageExport.cpp` (`IWICMetadataQueryWriter` in `StreamingPngWriter` + WIC metadata reader), `MandelbrotCore/ViewState.h`, `MandelbrotCore/ViewStateJson.h/.cpp`, `MandelbrotCore/MovieCliParser.cpp`, `MandelbrotViewer/ExportDialogController.h/.cpp`, `MandelbrotViewer/PaletteEditorController.h/.cpp`, `MandelbrotViewer/MainWindow.xaml` (`AllowDrop="True"`), `MandelbrotViewer/MainWindow.xaml.cpp`.
-- **Scope**: Small–Medium.
+### 1.1 GUI Config Import & PNG Embedded Metadata Round-Trip — ✅ Implemented
+- **Shipped (PR #73)**: Exported PNGs embed `ViewState` JSON via standard PNG `iTXt` chunks (`MandelbrotCore/PngMetadata.h/.cpp`), GUI supports Paste Config (`Ctrl+V`), Import File (`Ctrl+O`), and drag-and-drop for `.json` and exported `.png` files (`ExportDialogController`, `MainWindow::ApplyImportedViewState`), and CLI `--config` accepts exported `.png` files directly.
 
-### 1.2 Persistent User Bookmarks & Custom Palette Library
-- **Idea**: Let users save, rename, reorder, delete, and import/export their own named **bookmarks** and **custom color palettes** (persisted as JSON in `%LOCALAPPDATA%\MandelbrotViewer\`), displayed alongside the built-in curated landmarks and preset palettes with thumbnail swatches.
-- **Why it fits**: Right now custom gradient stops and discovered deep locations are lost when the app closes unless manually copied to JSON; layers cleanly on top of the `ApplyViewState(...)` hook from 1.1.
-- **Touchpoints**: `MandelbrotCore/FractalCatalog.h/.cpp`, `MandelbrotCore/ColorTheme.h/.cpp`, `MandelbrotCore/ViewState.h`, `MandelbrotCore/ViewStateJson.cpp`, `MandelbrotViewer/PaletteEditorController.h/.cpp`, `MandelbrotViewer/MainWindow.xaml`, `MandelbrotViewer/MainWindow.xaml.cpp`.
-- **Scope**: Medium.
+### 1.2 Persistent User Bookmarks & Custom Palette Library — ✅ Implemented
+- **Shipped (PR #77)**: Users can save (`Ctrl+D`), rename, reorder, delete, and import/export portable JSON bundles of named **bookmarks** (with optional palette/lighting capture) and **custom color palettes**, atomically persisted in `%LOCALAPPDATA%\MandelbrotViewer\` (`MandelbrotCore/UserLibrary.h/.cpp`, `MandelbrotViewer/UserLibraryController.h/.cpp`). Saved bookmarks appear above built-in landmarks for the active fractal (`★ Name`), and saved palettes appear with gradient thumbnail swatches inside `ThemePresetComboBox`.
 
-### 1.3 Viewport Navigation History (Back / Forward)
-- **Idea**: Maintain a bounded navigation stack of visited `(fractal, center, zoom, julia)` snapshots so users can step **Back / Forward** with toolbar buttons, `Alt+Left` / `Alt+Right`, or mouse side buttons (`XButton1` / `XButton2`).
-- **Why it fits**: Deep manual exploration frequently overshoots a spiral or mini-brot; instant undo/redo navigation makes hunting much faster.
-- **Touchpoints**: `MandelbrotCore/ViewportNavigation.h/.cpp`, `MandelbrotViewer/ViewportInteractionHelper.h/.cpp`, `MandelbrotViewer/MainWindow.Navigation.cpp`, `MandelbrotViewer/MainWindow.xaml`.
-- **Scope**: Small.
+### 1.3 Viewport Navigation History (Back / Forward) — ✅ Implemented
+- **Shipped (PR #73)**: Bounded navigation stack (`MandelbrotCore/NavigationHistory.h/.cpp`) of `(fractal, center, zoom, julia)` snapshots with zoom coalescing, HUD toolbar Back/Forward buttons, `Alt+Left` / `Alt+Right` shortcuts, and mouse `XButton1` / `XButton2` support.
 
 ---
 
 ## 2. Fractals, Math & Deep-Zoom Engine
 
-### 2.1 Distance Estimation (DEM) & Interior Coloring Modes
-- **Idea**:
-  - **Exterior Distance Estimator (DEM)**: Compute analytic derivative $dz_n/dc$ alongside the orbit so thin filaments remain razor-sharp at arbitrary zoom without aliasing or turning noisy, and offer DEM shading as an `Orbit Coloring Style` (plus optional relief height input for 3D lighting).
-  - **Interior Coloring**: Replace flat solid interiors with optional **Period / Atom-Domain**, **Interior Distance Estimate**, or **Min-|z| / Orbit-Trap Interior** shading so interior bulbs reveal rich mathematical structure.
-- **Why it fits**: Extends the descriptor-driven `ColoringMode` enum (`FractalConfig.h`), modular `.hlsli` shader helpers (`OrbitColor.hlsli`, `ShallowCommon.hlsli`, `Perturb*.hlsli`), and decoupled iteration/post-process pipeline cleanly.
-- **Touchpoints**: `MandelbrotCore/FractalConfig.h`, `MandelbrotCore/FractalFormulas.h`, `MandelbrotCore/DeepZoomSolver.cpp`, `MandelbrotCore/Shaders/ShallowCommon.hlsli`, `MandelbrotCore/Shaders/OrbitColor.hlsli`, `MandelbrotCore/Shaders/PerturbLdsCommon.hlsli`, `MandelbrotCore/Shaders/PerturbLdsBlaCommon.hlsli`, `MandelbrotCore/ColorTheme.cpp`.
-- **Scope**: Medium–Large.
+### 2.1 Distance Estimation (DEM) & Interior Coloring Modes — ✅ Implemented
+- **Shipped**:
+  - **Exterior Distance Estimator (DEM)**: Overflow-free analytic complex derivative (Mandelbrot, Cubic Multibrot, Phoenix, Mandelbrot Julia) and exact 2×2 real Jacobian directional gradient (Burning Ship, Tricorn, Celtic, Buffalo, Burning Ship Julia) across CPU shallow, CPU deep/extended-exponent perturbation, and DirectCompute HLSL (`Shallow` + `PerturbLds`), with canonical-1024px resolution-independent scale (`ComputeDemLogRefStep`, propagated by `MakeSubRectCamera` for seam-free 16K/8K bands) and automatic 3D relief height coupling.
+  - **Orthogonal Interior Coloring (`InteriorColoringMode`)**: Single-float three-zone encoding (`v <= -2.0f`) supporting `Solid`, `Atom-Domain (Period)`, `Orbit Trap (Min |z|)`, and conformal `Interior Distance` ($1 - |\mu|$ cycle multiplier + Julia Koenigs/Böttcher smooth distance), with full-vibrancy palette mapping, domain-isolated Sobel 3D lighting (zero coastline cliff halo), 4× AA interior edge refinement, JSON/PNG/bookmark persistence, CLI `--coloring dem` / `--interior <style>`, and GUI `Exterior Coloring Style` / `Interior Coloring Style` selectors (synced with Julia companion).
 
 ### 2.2 Viewport Rotation (Camera Angle & Rotational Movies)
 - **Idea**: Add a continuous camera rotation angle (`0°–360°`, `Q`/`E` or `Ctrl+Wheel` or slider) for framing compositions, plus optional smooth rotation interpolation during zoom movies and `--rotation <deg>` CLI support.
@@ -120,14 +108,11 @@ Backlog of candidate features and architectural enhancements for `MandelbrotView
 - **Touchpoints**: `MandelbrotViewer/MainWindow.xaml`, `MandelbrotViewer/MainWindow.xaml.cpp`, `MandelbrotViewer/JuliaCompanionController.cpp`, `MandelbrotCore/ViewportTransform.h`.
 - **Scope**: Small–Medium.
 
-### 4.3 Palette Editor & Coloring Polish
-- **Idea**:
-  - **Perceptual Interpolation (OKLab / CIE LCh)** toggle alongside sRGB gradient interpolation to avoid muddy midtones between complementary colors.
-  - **External Palette Import**: Load `.map` (Fractint), `.ugr` (Ultra Fractal), and `.kfr` (Kalles Fraktaler) palettes.
-  - **Procedural Palette Generator**: Cosine palette presets (Inigo Quilez formula) and one-click harmonious palette randomizer.
-- **Why it fits**: `ColorTheme` already builds a 4096-entry LUT shared identically across CPU, GPU (`paletteLutSrv`), 16K stills, 8K movies, CLI, and ASCII, so any new gradient interpolation or importer automatically works everywhere.
-- **Touchpoints**: `MandelbrotCore/ColorTheme.h/.cpp`, `MandelbrotCore/PaletteSettings.h`, `MandelbrotCore/ViewState.h`, `MandelbrotCore/ViewStateJson.cpp`, `MandelbrotViewer/PaletteEditorController.h/.cpp`.
-- **Scope**: Small–Medium.
+### 4.3 Palette Editor & Coloring Polish — ✅ Implemented
+- **Shipped**:
+  - **Perceptual Interpolation (`sRGB`, `OKLab`, `OKLCh`)** selector in `ColorTheme` and `PaletteEditorController` (with JSON/PNG/CLI `--interpolation` persistence and gamut-preserving OKLab chroma clamping), sharing the 4096-entry LUT across CPU, GPU, stills, movies, and ASCII.
+  - **External Palette Import**: Parses `.map` (Fractint), `.ugr`/`.upr` (Ultra Fractal, including multi-gradient collections), and `.kfr`/`.kfp` (Kalles Fraktaler) via toolbar button, drag-and-drop, palette manager, and CLI `--palette-file`.
+  - **Procedural Palette Generator**: 8 curated Inigo Quilez cosine palette presets (in the Custom Gradient Stops expander) and a one-click harmonious OKLCh palette randomizer.
 
 ### 4.4 Side-by-Side Comparison Split View
 - **Idea**: Add a draggable vertical wipe divider to compare two coloring modes, palettes, smooth vs. 3D lighting, or auto-contrast on/off live over the exact same cached iteration buffer.
@@ -163,6 +148,6 @@ Backlog of candidate features and architectural enhancements for `MandelbrotView
 
 ## Suggested Next Sequence
 
-1. **Round-Trip & Navigation Polish (`1.1` + `1.3`)**: PNG embedded metadata + GUI paste/drop config import + Back/Forward navigation history. Establishes the unified GUI `ApplyViewState(...)` path.
-2. **User Library & Color Upgrade (`1.2` + `4.3`)**: Persistent user bookmarks & custom palettes in `%LOCALAPPDATA%`, plus OKLab interpolation, cosine generator, and `.map`/`.ugr`/`.kfr` import.
-3. **Flagship Rendering Upgrade (`2.1` or `2.2`)**: Distance Estimation (DEM) & Interior Coloring — or Viewport Rotation & Rotational Movies.
+1. **Flagship Rendering Upgrade (`2.1` or `2.2`)**: Distance Estimation (DEM) & Interior Coloring — or Viewport Rotation & Rotational Movies.
+2. **Interactive Visualization Polish (`4.1`, `4.2`, or `4.4`)**: Live Orbit & Period Inspector Overlay, Deep-Zoom Minimap Inset, or Side-by-Side Comparison Split View.
+3. **Export & Power-User Workflows (`3.1`, `3.3`, or `5.3`)**: 16-bit PNG Still Export, Batch Render Queue (`--export-batch`), or `Ctrl+K` Command Palette.

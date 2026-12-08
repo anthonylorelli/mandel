@@ -31,11 +31,17 @@ float MapIterToPhase(float iterVal)
     return result;
 }
 
-float SampleHeightGpu(int sx, int sy, float fallbackH)
+float MapInteriorPhaseGpu(float encoded)
+{
+    float p = DecodeInteriorPotentialGpu(encoded) * frequency;
+    return IsFiniteF(p) ? p : 0.0f;
+}
+
+float SampleHeightGpu(int sx, int sy, float fallbackH, bool wantInterior)
 {
     uint cx = uint(clamp(sx, 0, int(width) - 1));
     uint cy = uint(clamp(sy, 0, int(bandHeight) - 1));
-    float h = HeightFromIterGpu(InIters[cy * width + cx], fractalType);
+    float h = HeightFromIterDomainGpu(InIters[cy * width + cx], fractalType, wantInterior);
     return (h >= 0.0f) ? h : fallbackH;
 }
 
@@ -86,7 +92,11 @@ uint ColorAtPhaseGpu(float basePhase, float deltaU)
 uint ColorIterationGpu(float value)
 {
     uint result = interiorColor;
-    if (IsFiniteF(value) && value >= 0.0f)
+    if (fractalType != 7u && IsColoredInteriorF(value))
+    {
+        result = SamplePaletteLut(MapInteriorPhaseGpu(value) + phaseOffset);
+    }
+    else if (IsFiniteF(value) && value >= 0.0f)
     {
         if (fractalType == 7u)
         {
@@ -140,26 +150,37 @@ void main(uint3 tid : SV_DispatchThreadID)
     uint yRow = tid.y + topHalo;
     uint fullIdx = yRow * width + tid.x;
     float centerIter = InIters[fullIdx];
+    bool centerEscaped = IsFiniteF(centerIter) && centerIter >= 0.0f;
+    bool centerColoredInt = (fractalType != 7u) && IsColoredInteriorF(centerIter);
     uint centerColor;
-    if (filterPaletteFlag != 0u && fractalType != 7u && IsFiniteF(centerIter) && centerIter >= 0.0f)
+    if (filterPaletteFlag != 0u && fractalType != 7u && (centerEscaped || centerColoredInt))
     {
-        float basePhase = MapIterToPhase(centerIter);
+        float basePhase = centerColoredInt ? MapInteriorPhaseGpu(centerIter) : MapIterToPhase(centerIter);
         float deltaU = 0.0f;
         float rIter = (tid.x + 1u < width) ? InIters[fullIdx + 1u] : -1.0f;
-        if (IsFiniteF(rIter) && rIter >= 0.0f)
+        if (centerColoredInt ? IsColoredInteriorF(rIter) : (IsFiniteF(rIter) && rIter >= 0.0f))
         {
-            deltaU = max(deltaU, abs(MapIterToPhase(rIter) - basePhase));
+            float rPhase = centerColoredInt ? MapInteriorPhaseGpu(rIter) : MapIterToPhase(rIter);
+            deltaU = max(deltaU, abs(rPhase - basePhase));
         }
         else if (tid.x > 0u)
         {
             float lIter = InIters[fullIdx - 1u];
-            if (IsFiniteF(lIter) && lIter >= 0.0f) deltaU = max(deltaU, abs(basePhase - MapIterToPhase(lIter)));
+            if (centerColoredInt ? IsColoredInteriorF(lIter) : (IsFiniteF(lIter) && lIter >= 0.0f))
+            {
+                float lPhase = centerColoredInt ? MapInteriorPhaseGpu(lIter) : MapIterToPhase(lIter);
+                deltaU = max(deltaU, abs(basePhase - lPhase));
+            }
         }
         uint nyRow = (yRow + 1u < bandHeight) ? (yRow + 1u) : ((yRow > 0u) ? (yRow - 1u) : yRow);
         if (nyRow != yRow)
         {
             float vIter = InIters[nyRow * width + tid.x];
-            if (IsFiniteF(vIter) && vIter >= 0.0f) deltaU = max(deltaU, abs(MapIterToPhase(vIter) - basePhase));
+            if (centerColoredInt ? IsColoredInteriorF(vIter) : (IsFiniteF(vIter) && vIter >= 0.0f))
+            {
+                float vPhase = centerColoredInt ? MapInteriorPhaseGpu(vIter) : MapIterToPhase(vIter);
+                deltaU = max(deltaU, abs(vPhase - basePhase));
+            }
         }
         centerColor = ColorAtPhaseGpu(basePhase, deltaU);
     }
@@ -169,10 +190,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
 
     uint resolvedColor = centerColor;
-    bool centerEscaped = IsFiniteF(centerIter) && centerIter >= 0.0f;
     float safeLightStrength = IsFiniteF(lightStrength) ? clamp(lightStrength, 0.0f, 2.5f) : 0.0f;
-    float lightCenterH = (safeLightStrength > 0.0f) ? HeightFromIterGpu(centerIter, fractalType) : -1.0f;
-    float lightEscapedFrac = centerEscaped ? 1.0f : 0.0f;
+    bool lightWantInterior = (!centerEscaped && centerColoredInt);
+    float lightCenterH = (safeLightStrength > 0.0f)
+        ? HeightFromIterDomainGpu(centerIter, fractalType, lightWantInterior)
+        : -1.0f;
+    float lightLitFrac = (centerEscaped || centerColoredInt) ? 1.0f : 0.0f;
 
     GpuPixelSubInfo info = InPixelSubInfo[tid.y * width + tid.x];
     if (info.slot != 0xFFFFFFFFu && info.weight > 0.0f)
@@ -191,63 +214,122 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         float weight = min(info.weight, 1.0f);
 
-        if (sIter[0] < 0.0f && sIter[1] < 0.0f && sIter[2] < 0.0f && sIter[3] < 0.0f &&
-            (centerColor == interiorColor || weight >= 1.0f))
+        bool allSolid = (fractalType == 7u)
+            ? (sIter[0] < 0.0f && sIter[1] < 0.0f && sIter[2] < 0.0f && sIter[3] < 0.0f)
+            : (IsSolidInteriorF(sIter[0]) && IsSolidInteriorF(sIter[1]) &&
+               IsSolidInteriorF(sIter[2]) && IsSolidInteriorF(sIter[3]));
+
+        if (allSolid && (centerColor == interiorColor || weight >= 1.0f))
         {
             resolvedColor = interiorColor;
-            lightEscapedFrac = (!centerEscaped || weight >= 1.0f) ? 0.0f : (1.0f - weight);
+            lightLitFrac = (!(centerEscaped || centerColoredInt) || weight >= 1.0f) ? 0.0f : (1.0f - weight);
         }
         else
         {
             if (safeLightStrength > 0.0f)
             {
-                float hSum = 0.0f;
+                float extHSum = 0.0f;
                 uint escapedCount = 0u;
+                float intHSum = 0.0f;
+                uint coloredIntCount = 0u;
                 [unroll]
                 for (uint s = 0u; s < 4u; ++s)
                 {
                     if (sIter[s] >= 0.0f)
                     {
-                        if (!centerEscaped) hSum += HeightFromIterGpu(sIter[s], fractalType);
+                        extHSum += HeightFromIterGpu(sIter[s], fractalType);
                         ++escapedCount;
                     }
-                }
-                if (!centerEscaped)
-                {
-                    if (escapedCount > 0u)
+                    else if (fractalType != 7u && IsColoredInteriorF(sIter[s]))
                     {
-                        lightCenterH = hSum / float(escapedCount);
-                        lightEscapedFrac = (float(escapedCount) * 0.25f) * weight;
+                        intHSum += DecodeInteriorPotentialGpu(sIter[s]);
+                        ++coloredIntCount;
+                    }
+                }
+                if (centerEscaped)
+                {
+                    if (escapedCount > 0u || weight < 1.0f)
+                    {
+                        lightWantInterior = false;
+                        lightLitFrac = (1.0f - weight) + (float(escapedCount) * 0.25f) * weight;
+                    }
+                    else if (coloredIntCount > 0u)
+                    {
+                        lightWantInterior = true;
+                        lightCenterH = intHSum / float(coloredIntCount);
+                        lightLitFrac = (float(coloredIntCount) * 0.25f) * weight;
+                    }
+                    else
+                    {
+                        lightLitFrac = 0.0f;
+                    }
+                }
+                else if (centerColoredInt)
+                {
+                    if (coloredIntCount > 0u || weight < 1.0f)
+                    {
+                        lightWantInterior = true;
+                        lightLitFrac = (1.0f - weight) + (float(coloredIntCount) * 0.25f) * weight;
+                    }
+                    else if (escapedCount > 0u)
+                    {
+                        lightWantInterior = false;
+                        lightCenterH = extHSum / float(escapedCount);
+                        lightLitFrac = (float(escapedCount) * 0.25f) * weight;
+                    }
+                    else
+                    {
+                        lightLitFrac = 0.0f;
                     }
                 }
                 else
                 {
-                    lightEscapedFrac = (escapedCount == 0u && weight >= 1.0f)
-                        ? 0.0f
-                        : ((1.0f - weight) + (float(escapedCount) * 0.25f) * weight);
+                    if (escapedCount > 0u)
+                    {
+                        lightWantInterior = false;
+                        lightCenterH = extHSum / float(escapedCount);
+                        lightLitFrac = (float(escapedCount) * 0.25f) * weight;
+                    }
+                    else if (coloredIntCount > 0u)
+                    {
+                        lightWantInterior = true;
+                        lightCenterH = intHSum / float(coloredIntCount);
+                        lightLitFrac = (float(coloredIntCount) * 0.25f) * weight;
+                    }
                 }
             }
 
             float phases[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            uint domains[4] = { 0u, 0u, 0u, 0u }; // 0 = solid, 1 = escaped, 2 = colored interior
             if (fractalType != 7u)
             {
                 [unroll]
                 for (uint s = 0u; s < 4u; ++s)
+                {
                     if (sIter[s] >= 0.0f)
+                    {
+                        domains[s] = 1u;
                         phases[s] = MapIterToPhase(sIter[s]);
+                    }
+                    else if (IsColoredInteriorF(sIter[s]))
+                    {
+                        domains[s] = 2u;
+                        phases[s] = MapInteriorPhaseGpu(sIter[s]);
+                    }
+                }
             }
 
             uint colors[4];
             [unroll]
             for (uint s = 0u; s < 4u; ++s)
             {
-                if (fractalType != 7u && sIter[s] >= 0.0f)
+                if (fractalType != 7u && domains[s] != 0u)
                 {
                     float deltaU = 0.0f;
                     uint n0 = s ^ 1u;
                     uint n1 = s ^ 2u;
-                    if (sIter[n0] >= 0.0f) deltaU = max(deltaU, abs(phases[s] - phases[n0]));
-                    if (sIter[n1] >= 0.0f) deltaU = max(deltaU, abs(phases[s] - phases[n1]));
+                    if (domains[n0] == domains[s]) deltaU = max(deltaU, abs(phases[s] - phases[n0]));
+                    if (domains[n1] == domains[s]) deltaU = max(deltaU, abs(phases[s] - phases[n1]));
                     colors[s] = ColorAtPhaseGpu(phases[s], deltaU);
                 }
                 else
@@ -286,18 +368,18 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    if (safeLightStrength > 0.0f && lightEscapedFrac > 0.0f)
+    if (safeLightStrength > 0.0f && lightLitFrac > 0.0f && lightCenterH >= 0.0f)
     {
         int x = int(tid.x);
         int y = int(yRow);
-        float hTL = SampleHeightGpu(x - 1, y - 1, lightCenterH);
-        float hT  = SampleHeightGpu(x,     y - 1, lightCenterH);
-        float hTR = SampleHeightGpu(x + 1, y - 1, lightCenterH);
-        float hL  = SampleHeightGpu(x - 1, y,     lightCenterH);
-        float hR  = SampleHeightGpu(x + 1, y,     lightCenterH);
-        float hBL = SampleHeightGpu(x - 1, y + 1, lightCenterH);
-        float hB  = SampleHeightGpu(x,     y + 1, lightCenterH);
-        float hBR = SampleHeightGpu(x + 1, y + 1, lightCenterH);
+        float hTL = SampleHeightGpu(x - 1, y - 1, lightCenterH, lightWantInterior);
+        float hT  = SampleHeightGpu(x,     y - 1, lightCenterH, lightWantInterior);
+        float hTR = SampleHeightGpu(x + 1, y - 1, lightCenterH, lightWantInterior);
+        float hL  = SampleHeightGpu(x - 1, y,     lightCenterH, lightWantInterior);
+        float hR  = SampleHeightGpu(x + 1, y,     lightCenterH, lightWantInterior);
+        float hBL = SampleHeightGpu(x - 1, y + 1, lightCenterH, lightWantInterior);
+        float hB  = SampleHeightGpu(x,     y + 1, lightCenterH, lightWantInterior);
+        float hBR = SampleHeightGpu(x + 1, y + 1, lightCenterH, lightWantInterior);
 
         float gx = ((hTR + 2.0f * hR + hBR) - (hTL + 2.0f * hL + hBL)) * 0.125f;
         float gy = ((hBL + 2.0f * hB + hBR) - (hTL + 2.0f * hT + hTR)) * 0.125f;
@@ -321,7 +403,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         float p4 = p2 * p2;
         float p7 = p4 * p2 * ndoth;
         float p14 = p7 * p7;
-        float spec = (p14 * p14) * 0.38f * slopeMask * lightEscapedFrac;
+        float spec = (p14 * p14) * 0.38f * slopeMask * lightLitFrac;
 
         float linB = SrgbByteToLinear(resolvedColor & 255u);
         float linG = SrgbByteToLinear((resolvedColor >> 8) & 255u);

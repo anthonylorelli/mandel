@@ -36,6 +36,8 @@ namespace Mandelbrot::detail
         const bool gpuMultiPassEligible =
             (cam.fractalType == FractalType::Mandelbrot &&
              !cam.juliaSet &&
+             cam.coloringMode == ColoringMode::EscapeTime &&
+             cam.interiorColoringMode == InteriorColoringMode::Solid &&
              cam.zoom >= GpuPerturbationThreshold);
         const uint64_t effectiveDispatchIters = static_cast<uint64_t>(
             gpuMultiPassEligible
@@ -154,6 +156,15 @@ namespace Mandelbrot::detail
         spec.subCamera.zoom = spec.fullWidthDirect
             ? fullCamera.zoom
             : (fullCamera.zoom * (static_cast<double>(fullCamera.width) / static_cast<double>(spec.subWidth)));
+        if (!spec.fullWidthDirect)
+        {
+            const double safeFullZoom = (!std::isfinite(fullCamera.zoom) || fullCamera.zoom < 1e-12)
+                ? 1e-12
+                : std::min(fullCamera.zoom, MaxZoom);
+            spec.subCamera.demSpanOverride = (fullCamera.demSpanOverride > 0.0 && std::isfinite(fullCamera.demSpanOverride))
+                ? fullCamera.demSpanOverride
+                : (3.0 / safeFullZoom);
+        }
         const BigFloat subCenterX = spec.fullWidthDirect
             ? fullCamera.hpCenterX
             : (fullCamera.hpCenterX + spec.step.Mul(BigFloat(

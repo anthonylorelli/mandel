@@ -162,6 +162,8 @@ namespace Mandelbrot
            << L"  \"smooth\": " << (config.smooth ? L"true" : L"false") << L",\n";
         if (config.coloringMode != ColoringMode::EscapeTime)
             ss << L"  \"coloringMode\": \"" << EscapeJsonString(GetColoringModeName(config.coloringMode)) << L"\",\n";
+        if (config.interiorColoringMode != InteriorColoringMode::Solid)
+            ss << L"  \"interiorColoringMode\": \"" << EscapeJsonString(GetInteriorColoringModeName(config.interiorColoringMode)) << L"\",\n";
         ss << L"  \"frequency\": " << safeFreq << L",\n"
            << L"  \"phaseOffset\": " << safePhase << L",\n"
            << L"  \"invert\": " << (palette.invert ? L"true" : L"false") << L",\n"
@@ -173,8 +175,14 @@ namespace Mandelbrot
                << L"  \"lightAzimuth\": " << safeAzimuth << L",\n"
                << L"  \"lightElevation\": " << safeElevation << L",\n"
                << L"  \"lightStrength\": " << safeStrength << L",\n";
-        ss << L"  \"theme\": \"" << EscapeJsonString(GetPresetName(palette.theme.CurrentPreset())) << L"\",\n"
-           << L"  \"gradientStops\": [";
+        ss << L"  \"theme\": \"" << EscapeJsonString(GetPresetName(palette.theme.CurrentPreset())) << L"\",\n";
+        if (palette.theme.Interpolation() != GradientInterpolation::Srgb)
+        {
+            const std::string_view token(GetGradientInterpolationToken(palette.theme.Interpolation()));
+            std::wstring wideToken(token.begin(), token.end());
+            ss << L"  \"interpolation\": \"" << EscapeJsonString(wideToken) << L"\",\n";
+        }
+        ss << L"  \"gradientStops\": [";
         bool first = true;
         for (const auto& stop : palette.theme.Stops())
         {

@@ -31,6 +31,12 @@ namespace Mandelbrot
         frame.width += 2 * static_cast<int>(std::ceil(viewport.width * AnimationGuardBandRatio));
         frame.height += 2 * static_cast<int>(std::ceil(viewport.height * AnimationGuardBandRatio));
         frame.zoom *= static_cast<double>(viewport.width) / frame.width;
+        const double safeViewZoom = (!std::isfinite(viewport.zoom) || viewport.zoom < 1e-12)
+            ? 1e-12
+            : std::min(viewport.zoom, MaxZoom);
+        frame.demSpanOverride = (viewport.demSpanOverride > 0.0 && std::isfinite(viewport.demSpanOverride))
+            ? viewport.demSpanOverride
+            : (3.0 / safeViewZoom);
         return frame;
     }
 
@@ -39,6 +45,7 @@ namespace Mandelbrot
         auto view = frame;
         view.width = width;
         view.height = height;
+        view.demSpanOverride = 0.0;
         if (width > 0 && frame.width > 0)
         {
             view.zoom *= static_cast<double>(frame.width) / width;

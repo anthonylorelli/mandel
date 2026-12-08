@@ -21,7 +21,8 @@ cbuffer Params : register(b0)
     uint subpixelTotal;
     float refCx;
     float refCy;
-    uint outRowOffset, coloringMode, pad2, pad3;
+    uint outRowOffset, coloringMode, interiorMode;
+    float logDemRefStep;
     uint skipX0, skipY0, skipX1, skipY1;
 };
 
@@ -45,7 +46,7 @@ uint LoadLdsOrbit512(uint gi)
 
 float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
 {
-    if (checkCardioid != 0u && IsInMandelbrotCardioidOrBulbPerturb(refCx + dcx, refCy + dcy))
+    if (checkCardioid != 0u && interiorMode == 0u && IsInMandelbrotCardioidOrBulbPerturb(refCx + dcx, refCy + dcy))
         return -1.0f;
 
     float dx = 0.0f, dy = 0.0f;
@@ -53,16 +54,25 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
     uint iter = 0u;
     float escZx = 0.0f, escZy = 0.0f;
     uint ldsStop = min(refLen, LDS_ORBIT_SIZE);
-    float effBailout2 = (coloringMode == 1u) ? 1e6f : 16.0f;
+    bool useDem = (coloringMode == 5u);
+    bool useInterior = (interiorMode != 0u);
+    float effBailout2 = (coloringMode == 1u) ? 1e6f : (useDem ? 65536.0f : 16.0f);
     float stripeSum = 0.0f, prevStripeSum = 0.0f, minDist = 1e30f;
     uint stripeCount = 0u;
+    float dzr = 0.0f, dzi = 0.0f, prevDzr = 0.0f, prevDzi = 0.0f;
+    float4 jac = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    int dzExp = 0;
+    float intMinMod2 = 1e30f;
+    uint atomPeriod = 0u;
+    float superConvPhase = -1.0f;
+    float interiorLogMult = 0.0f;
 
     if (fractalType == 0u)
     {
         [loop]
         while (iter < maxIter)
         {
-            if (coloringMode == 0u && needScaleCheck == 0u && m > 0u && m < ldsStop)
+            if (coloringMode == 0u && interiorMode == 0u && needScaleCheck == 0u && m > 0u && m < ldsStop)
             {
                 uint endIter = iter + min(maxIter - iter, ldsStop - m);
                 [loop]
@@ -90,11 +100,23 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             float zx = rx + dx;
             float zy = ry + dy;
             float mod2 = zx * zx + zy * zy;
-            if (coloringMode != 0u && iter > 0u)
+            if (iter > 0u)
             {
-                SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+                if (coloringMode != 0u && !useDem)
+                {
+                    SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+                }
+                if (useInterior)
+                {
+                    SampleInteriorGpu(interiorMode, iter, mod2, intMinMod2, atomPeriod, superConvPhase);
+                }
             }
             if (!IsFiniteF(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+
+            if (useDem)
+            {
+                StepDemComplexGpu(0u, false, zx, zy, dzr, dzi, prevDzr, prevDzi, dzExp);
+            }
 
             bool doRebase = (m == refLen);
             if (!doRebase && m > 0u)
@@ -115,13 +137,111 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             ++m;
             ++iter;
         }
+
+        if (iter >= maxIter && useInterior && maxIter > 0u && refLen > 0u)
+        {
+            uint cm = min(m, refLen);
+            float2 rFin = (cm < sharedLim) ? s_orbit[cm] : OrbitFast[cm];
+            float fzx = rFin.x + dx;
+            float fzy = rFin.y + dy;
+            SampleInteriorGpu(interiorMode, maxIter, fzx * fzx + fzy * fzy, intMinMod2, atomPeriod, superConvPhase);
+        }
+
+        if (iter >= maxIter && interiorMode == 3u && refLen > 0u)
+        {
+            uint pFallback = clamp(atomPeriod, 1u, 256u);
+            uint maxSteps = max(pFallback, 64u);
+            float z0x = 0.0f, z0y = 0.0f;
+            float runningLogMult = 0.0f;
+            float bestD2 = 1e30f;
+            float bestLogMult = 0.0f;
+            float fallbackLogMult = 0.0f;
+            [loop]
+            for (uint step = 0u; step <= maxSteps; ++step)
+            {
+                float2 r = (m < sharedLim) ? s_orbit[m] : OrbitFast[m];
+                float rx = r.x, ry = r.y;
+                float zx = rx + dx;
+                float zy = ry + dy;
+                float mod2 = zx * zx + zy * zy;
+                if (!IsFiniteF(mod2))
+                {
+                    interiorLogMult = 0.0f;
+                    break;
+                }
+                if (step == 0u)
+                {
+                    z0x = zx;
+                    z0y = zy;
+                }
+                else
+                {
+                    float dzx = zx - z0x;
+                    float dzy = zy - z0y;
+                    float d2 = dzx * dzx + dzy * dzy;
+                    if (step <= 64u)
+                    {
+                        if (d2 < 1e-8f)
+                        {
+                            interiorLogMult = runningLogMult;
+                            break;
+                        }
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bestLogMult = runningLogMult;
+                        }
+                    }
+                    if (step == pFallback)
+                    {
+                        fallbackLogMult = runningLogMult;
+                    }
+                    if (step == 64u)
+                    {
+                        if (bestD2 < 1e-4f)
+                        {
+                            interiorLogMult = bestLogMult;
+                            break;
+                        }
+                        if (pFallback <= 64u)
+                        {
+                            interiorLogMult = fallbackLogMult;
+                            break;
+                        }
+                    }
+                    if (step == maxSteps)
+                    {
+                        interiorLogMult = runningLogMult;
+                        break;
+                    }
+                }
+                runningLogMult += 0.5f * log(max(4.0f * mod2, 1e-30f));
+                bool doRebase = (m == refLen);
+                if (!doRebase && m > 0u)
+                {
+                    doRebase = (needScaleCheck != 0u)
+                        ? ShouldRebaseScaled(rx, ry, dx, dy)
+                        : (mod2 < (dx * dx + dy * dy));
+                }
+                if (doRebase)
+                {
+                    dx = zx; dy = zy; m = 0u; rx = 0.0f; ry = 0.0f;
+                }
+                float sx = rx + zx;
+                float sy = ry + zy;
+                float nextDx = sx * dx - sy * dy + dcx;
+                dy = sx * dy + sy * dx + dcy;
+                dx = nextDx;
+                ++m;
+            }
+        }
     }
     else
     {
         [loop]
         while (iter < maxIter)
         {
-            if (coloringMode == 0u && needScaleCheck == 0u && m > 0u && m < ldsStop)
+            if (coloringMode == 0u && interiorMode == 0u && needScaleCheck == 0u && m > 0u && m < ldsStop)
             {
                 uint endIter = iter + min(maxIter - iter, ldsStop - m);
                 if (fractalType == 1u)
@@ -182,11 +302,23 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             float zx = rx + dx;
             float zy = ry + dy;
             float mod2 = zx * zx + zy * zy;
-            if (coloringMode != 0u && iter > 0u)
+            if (iter > 0u)
             {
-                SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+                if (coloringMode != 0u && !useDem)
+                {
+                    SampleOrbitColor(coloringMode, zx, zy, mod2, stripeSum, prevStripeSum, stripeCount, minDist);
+                }
+                if (useInterior)
+                {
+                    SampleInteriorGpu(interiorMode, iter, mod2, intMinMod2, atomPeriod, superConvPhase);
+                }
             }
             if (!IsFiniteF(mod2) || mod2 > effBailout2) { escZx = zx; escZy = zy; break; }
+
+            if (useDem)
+            {
+                StepDemJacobianGpu(fractalType, false, zx, zy, jac, dzExp);
+            }
 
             bool doRebase = (m == refLen);
             if (!doRebase && m > 0u)
@@ -227,9 +359,134 @@ float EvalPerturbLds(float dcx, float dcy, uint sharedLim)
             ++m;
             ++iter;
         }
+
+        if (iter >= maxIter && useInterior && maxIter > 0u && refLen > 0u)
+        {
+            uint cm = min(m, refLen);
+            float2 rFin = (cm < sharedLim) ? s_orbit[cm] : OrbitFast[cm];
+            float fzx = rFin.x + dx;
+            float fzy = rFin.y + dy;
+            SampleInteriorGpu(interiorMode, maxIter, fzx * fzx + fzy * fzy, intMinMod2, atomPeriod, superConvPhase);
+        }
+
+        if (iter >= maxIter && interiorMode == 3u && refLen > 0u)
+        {
+            uint pFallback = clamp(atomPeriod, 1u, 256u);
+            uint maxSteps = max(pFallback, 64u);
+            float z0x = 0.0f, z0y = 0.0f;
+            float runningLogMult = 0.0f;
+            float bestD2 = 1e30f;
+            float bestLogMult = 0.0f;
+            float fallbackLogMult = 0.0f;
+            [loop]
+            for (uint step = 0u; step <= maxSteps; ++step)
+            {
+                float2 r = (m < sharedLim) ? s_orbit[m] : OrbitFast[m];
+                float rx = r.x, ry = r.y;
+                float zx = rx + dx;
+                float zy = ry + dy;
+                float mod2 = zx * zx + zy * zy;
+                if (!IsFiniteF(mod2))
+                {
+                    interiorLogMult = 0.0f;
+                    break;
+                }
+                if (step == 0u)
+                {
+                    z0x = zx;
+                    z0y = zy;
+                }
+                else
+                {
+                    float dzx = zx - z0x;
+                    float dzy = zy - z0y;
+                    float d2 = dzx * dzx + dzy * dzy;
+                    if (step <= 64u)
+                    {
+                        if (d2 < 1e-8f)
+                        {
+                            interiorLogMult = runningLogMult;
+                            break;
+                        }
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bestLogMult = runningLogMult;
+                        }
+                    }
+                    if (step == pFallback)
+                    {
+                        fallbackLogMult = runningLogMult;
+                    }
+                    if (step == 64u)
+                    {
+                        if (bestD2 < 1e-4f)
+                        {
+                            interiorLogMult = bestLogMult;
+                            break;
+                        }
+                        if (pFallback <= 64u)
+                        {
+                            interiorLogMult = fallbackLogMult;
+                            break;
+                        }
+                    }
+                    if (step == maxSteps)
+                    {
+                        interiorLogMult = runningLogMult;
+                        break;
+                    }
+                }
+                runningLogMult += 0.5f * log(max(4.0f * mod2, 1e-30f));
+                bool doRebase = (m == refLen);
+                if (!doRebase && m > 0u)
+                {
+                    doRebase = (needScaleCheck != 0u)
+                        ? ShouldRebaseScaled(rx, ry, dx, dy)
+                        : (mod2 < (dx * dx + dy * dy));
+                }
+                if (doRebase)
+                {
+                    dx = zx; dy = zy; m = 0u; rx = 0.0f; ry = 0.0f;
+                }
+                float sx = rx + zx;
+                float sy = ry + zy;
+                if (fractalType == 1u)
+                {
+                    float daX = DiffAbsF(rx, dx);
+                    float daY = DiffAbsF(ry, dy);
+                    float nextDx = sx * dx - sy * dy + dcx;
+                    dy = -2.0f * (abs(rx) * daY + abs(ry) * daX + daX * daY) + dcy;
+                    dx = nextDx;
+                }
+                else if (fractalType == 2u)
+                {
+                    float nextDx = sx * dx - sy * dy + dcx;
+                    dy = -(sx * dy + sy * dx) + dcy;
+                    dx = nextDx;
+                }
+                else
+                {
+                    float daX = DiffAbsF(rx, dx);
+                    float daY = DiffAbsF(ry, dy);
+                    float nextDx = DiffAbsF((rx - ry) * (rx + ry), sx * dx - sy * dy) + dcx;
+                    dy = -2.0f * (abs(rx) * daY + abs(ry) * daX + daX * daY) + dcy;
+                    dx = nextDx;
+                }
+                ++m;
+            }
+        }
     }
 
-    if (iter >= maxIter) return -1.0f;
+    if (iter >= maxIter)
+    {
+        if (interiorMode == 1u) return FinishInteriorAtomDomainGpu(atomPeriod);
+        if (interiorMode == 2u) return FinishInteriorMinOrbitGpu(intMinMod2);
+        if (interiorMode == 3u) return FinishInteriorDistanceFromLogMultGpu(interiorLogMult);
+        return -1.0f;
+    }
+    if (useDem)
+        return FinishDemGpu(fractalType, escZx, escZy, dzr, dzi, jac, dzExp, logDemRefStep);
     if (coloringMode != 0u)
         return FinishOrbitColor(coloringMode, smoothFlag, fractalType, iter, escZx * escZx + escZy * escZy, effBailout2, stripeSum, prevStripeSum, stripeCount, minDist);
     if (smoothFlag == 0u) return float(iter);

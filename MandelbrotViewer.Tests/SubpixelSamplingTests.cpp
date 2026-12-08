@@ -3,6 +3,7 @@
 #include "MandelbrotEngine.h"
 #include "PaletteSettings.h"
 #include "FramePresentation.h"
+#include "RenderPass.h"
 
 using namespace Mandelbrot;
 
@@ -188,3 +189,58 @@ TEST_CASE(SubpixelSampling, FourSamplesReduceCameraAlignedSubpixelColorVariation
     }
     ASSERT_LT(refinedError, baselineError * 0.90);
 }
+
+TEST_CASE(SubpixelSampling, ColoredInteriorCoarsePassAndBoundarySubpixelMask)
+{
+    MandelbrotEngine engine(ExecutionMode::Automatic);
+
+    // 1. Coarse-stride interactive drag (renderStride = 2) with InteriorDistance:
+    //    Case 1b must fill colored interior cells smoothly without solid (-1.0f) artifacts.
+    {
+        FractalConfig cfg;
+        cfg.width = 49;
+        cfg.height = 37;
+        cfg.renderStride = 2;
+        cfg.SetCenter(-0.15, 0.0); // Inside main cardioid
+        cfg.zoom = 12.0;
+        cfg.maxIterations = 250;
+        cfg.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> iters;
+        std::vector<SubpixelSamples> subs;
+        engine.Compute(cfg, iters, nullptr, &subs);
+        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_TRUE(IsColoredInterior(v));
+            ASSERT_FALSE(IsSolidInterior(v));
+        }
+    }
+
+    // 2. BuildSubpixelMask detects sharp interior discontinuities (e.g., AtomDomain period-1 vs period-2
+    //    neck at c = -0.75) as well as coastline boundaries.
+    {
+        constexpr int W = 12, H = 12;
+        std::vector<float> field(W * H);
+        const float p1 = EncodeInteriorPotential(0.0);
+        const float p2 = EncodeInteriorPotential(0.95); // Sharp jump (> 0.04) across bulb neck
+        for (int y = 0; y < H; ++y)
+        {
+            for (int x = 0; x < W; ++x)
+            {
+                field[static_cast<size_t>(y) * W + x] = (x < W / 2) ? p1 : p2;
+            }
+        }
+        std::vector<float> weights;
+        std::vector<SubpixelSamples> subSamples;
+        ASSERT_TRUE(detail::BuildSubpixelMask(W, H, true, FractalType::Mandelbrot, field, weights, subSamples, nullptr));
+        ASSERT_FALSE(subSamples.empty());
+        ASSERT_GT(weights[static_cast<size_t>(H / 2) * W + (W / 2 - 1)], 0.0f);
+        ASSERT_GT(weights[static_cast<size_t>(H / 2) * W + (W / 2)], 0.0f);
+        // Deep inside each uniform half should remain un-marked.
+        ASSERT_EQ(0.0f, weights[static_cast<size_t>(H / 2) * W + 1]);
+        ASSERT_EQ(0.0f, weights[static_cast<size_t>(H / 2) * W + (W - 2)]);
+    }
+}
+

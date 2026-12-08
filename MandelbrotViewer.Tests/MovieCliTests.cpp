@@ -438,12 +438,13 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
 
     // --coloring parses all modes for both --export-movie and --ascii, and round-trips through JSON config.
     {
-        const std::array<std::pair<const wchar_t*, ColoringMode>, 5> cases{{
+        const std::array<std::pair<const wchar_t*, ColoringMode>, 6> cases{{
             { L"escape-time", ColoringMode::EscapeTime },
             { L"stripe", ColoringMode::StripeAverage },
             { L"trap-point", ColoringMode::OrbitTrapPoint },
             { L"trap-cross", ColoringMode::OrbitTrapCross },
-            { L"trap-ring", ColoringMode::OrbitTrapRing }
+            { L"trap-ring", ColoringMode::OrbitTrapRing },
+            { L"dem", ColoringMode::DistanceEstimate }
         }};
         for (const auto& [token, expected] : cases)
         {
@@ -455,6 +456,10 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
         const auto asciiTrap = ParseMovieCli({ L"--ascii", L"--once", L"--coloring", L"pickover" });
         ASSERT_TRUE(asciiTrap.action == CliAction::ConsoleAscii);
         ASSERT_TRUE(asciiTrap.consoleOptions.start.coloringMode == ColoringMode::OrbitTrapCross);
+
+        const auto imgDem = ParseMovieCli({ L"--export-image", L"dem.png", L"--coloring", L"distance" });
+        ASSERT_TRUE(imgDem.action == CliAction::ExportImage);
+        ASSERT_TRUE(imgDem.imageOptions.plan.view.coloringMode == ColoringMode::DistanceEstimate);
 
         MandelbrotConfig cfg;
         cfg.coloringMode = ColoringMode::OrbitTrapRing;
@@ -475,6 +480,54 @@ TEST_CASE(MovieCli, RejectsInvalidAndConflictingArguments)
         ASSERT_TRUE(overridden.options.plan.start.coloringMode == ColoringMode::StripeAverage);
 
         ASSERT_TRUE(MovieCliUsage().find(L"--coloring") != std::wstring::npos);
+        ASSERT_TRUE(MovieCliUsage().find(L"dem") != std::wstring::npos);
+    }
+
+    // --interior / --interior-coloring parses all modes for movie, image, and ASCII, and overrides JSON config.
+    {
+        const std::array<std::pair<const wchar_t*, InteriorColoringMode>, 4> intCases{{
+            { L"solid", InteriorColoringMode::Solid },
+            { L"atom-domain", InteriorColoringMode::AtomDomain },
+            { L"min-z", InteriorColoringMode::MinOrbit },
+            { L"interior-distance", InteriorColoringMode::InteriorDistance }
+        }};
+        for (const auto& [token, expected] : intCases)
+        {
+            const auto res = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--interior", token });
+            ASSERT_TRUE(res.action == CliAction::ExportMovie);
+            ASSERT_TRUE(res.options.plan.start.interiorColoringMode == expected);
+        }
+
+        const auto imgInt = ParseMovieCli({ L"--export-image", L"i.png", L"--interior-coloring", L"period" });
+        ASSERT_TRUE(imgInt.action == CliAction::ExportImage);
+        ASSERT_TRUE(imgInt.imageOptions.plan.view.interiorColoringMode == InteriorColoringMode::AtomDomain);
+
+        const auto asciiInt = ParseMovieCli({ L"--ascii", L"--once", L"--interior-mode", L"distance" });
+        ASSERT_TRUE(asciiInt.action == CliAction::ConsoleAscii);
+        ASSERT_TRUE(asciiInt.consoleOptions.start.interiorColoringMode == InteriorColoringMode::InteriorDistance);
+
+        const auto badInt = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--interior", L"invalid-style" });
+        ASSERT_TRUE(badInt.action == CliAction::Error);
+
+        MandelbrotConfig cfg;
+        cfg.interiorColoringMode = InteriorColoringMode::MinOrbit;
+        ColorTheme theme(PresetTheme::Inferno);
+        const std::wstring jsonW = SerializeViewState(cfg, theme, 1.0f, 0.0f, false, 0xFF000000u);
+        TempFile intCfg(L".json");
+        {
+            std::ofstream out(intCfg.path, std::ios::binary);
+            const std::string utf8 = WideToUtf8Ascii(jsonW);
+            out.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
+        }
+        const auto fromJson = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--config", intCfg.path.wstring() });
+        ASSERT_TRUE(fromJson.action == CliAction::ExportMovie);
+        ASSERT_TRUE(fromJson.options.plan.start.interiorColoringMode == InteriorColoringMode::MinOrbit);
+
+        const auto overridden = ParseMovieCli({ L"--export-movie", L"i.mp4", L"--config", intCfg.path.wstring(), L"--interior", L"solid" });
+        ASSERT_TRUE(overridden.action == CliAction::ExportMovie);
+        ASSERT_TRUE(overridden.options.plan.start.interiorColoringMode == InteriorColoringMode::Solid);
+
+        ASSERT_TRUE(MovieCliUsage().find(L"--interior") != std::wstring::npos);
     }
 
     // Malformed JSON config is rejected cleanly.
@@ -838,4 +891,119 @@ TEST_CASE(MovieCli, CliLoadsEmbeddedConfigFromExportedPngWithOverrides)
     });
     ASSERT_TRUE(missing.action == CliAction::Error);
     ASSERT_FALSE(missing.errorMessage.empty());
+}
+
+TEST_CASE(MovieCli, ParsesInterpolationAndExternalPaletteFileFlags)
+{
+    const std::wstring usage = MovieCliUsage();
+    ASSERT_TRUE(usage.find(L"--interpolation") != std::wstring::npos);
+    ASSERT_TRUE(usage.find(L"--palette-file") != std::wstring::npos);
+
+    TempFile mapFile(L".map");
+    {
+        std::ofstream f(mapFile.path, std::ios::binary);
+        f << "255 0 0\n0 255 0\n0 0 255\n";
+    }
+
+    TempFile ugrFile(L".ugr");
+    {
+        std::ofstream f(ugrFile.path, std::ios::binary);
+        f << "Sunset {\n"
+          << "gradient:\n"
+          << "  title=\"Sunset\" smooth=no\n"
+          << "  index=0 color=255\n"
+          << "  index=200 color=65535\n"
+          << "  index=399 color=16711680\n"
+          << "}\n";
+    }
+
+    // Movie export with --palette-file and --interpolation oklch
+    const auto movieOk = ParseMovieCli({
+        L"--export-movie", L"pal.mp4",
+        L"--theme", L"inferno",
+        L"--palette-file", mapFile.path.wstring(),
+        L"--interpolation", L"oklch"
+    });
+    ASSERT_TRUE(movieOk.action == CliAction::ExportMovie);
+    ASSERT_TRUE(movieOk.options.plan.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(3), movieOk.options.plan.palette.theme.Stops().size());
+    ASSERT_TRUE(movieOk.options.plan.palette.theme.Interpolation() == GradientInterpolation::OkLch);
+    ASSERT_EQ(255, movieOk.options.plan.palette.theme.Stops().front().r);
+    ASSERT_EQ(255, movieOk.options.plan.palette.theme.Stops().back().b);
+
+    // Last-flag-wins precedence: --palette followed by --theme viridis selects Viridis while preserving --interpolation oklab.
+    const auto themeWins = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--palette", ugrFile.path.wstring(),
+        L"--theme", L"viridis",
+        L"--interpolation", L"oklab"
+    });
+    ASSERT_TRUE(themeWins.action == CliAction::ExportImage);
+    ASSERT_TRUE(themeWins.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Viridis);
+    ASSERT_TRUE(themeWins.imageOptions.plan.palette.theme.Interpolation() == GradientInterpolation::OkLab);
+
+    // Image export loading Ultra Fractal .ugr via --palette alias (3 nodes + cyclic closure at 1.0).
+    const auto imageUgr = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--palette", ugrFile.path.wstring()
+    });
+    ASSERT_TRUE(imageUgr.action == CliAction::ExportImage);
+    ASSERT_TRUE(imageUgr.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(4), imageUgr.imageOptions.plan.palette.theme.Stops().size());
+    ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[0].r);
+    ASSERT_EQ(0, imageUgr.imageOptions.plan.palette.theme.Stops()[0].b);
+    ASSERT_EQ(0, imageUgr.imageOptions.plan.palette.theme.Stops()[2].r);
+    ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[2].b);
+    ASSERT_NEAR(1.0f, imageUgr.imageOptions.plan.palette.theme.Stops()[3].position, 1e-5f);
+    ASSERT_EQ(255, imageUgr.imageOptions.plan.palette.theme.Stops()[3].r);
+
+    // JSON palette library file via --palette-file preserves stops and OKLab interpolation.
+    TempFile palJsonFile(L".json");
+    {
+        std::ofstream f(palJsonFile.path, std::ios::binary);
+        f << R"({"schemaVersion":1,"palettes":[{"name":"LabTest","interpolation":"oklab","stops":[{"position":0,"r":12,"g":34,"b":56},{"position":1,"r":210,"g":190,"b":170}]}]})";
+    }
+    const auto jsonPal = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--palette-file", palJsonFile.path.wstring()
+    });
+    ASSERT_TRUE(jsonPal.action == CliAction::ExportImage);
+    ASSERT_TRUE(jsonPal.imageOptions.plan.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_TRUE(jsonPal.imageOptions.plan.palette.theme.Interpolation() == GradientInterpolation::OkLab);
+    ASSERT_EQ(static_cast<size_t>(2), jsonPal.imageOptions.plan.palette.theme.Stops().size());
+    ASSERT_EQ(12, jsonPal.imageOptions.plan.palette.theme.Stops()[0].r);
+    ASSERT_EQ(210, jsonPal.imageOptions.plan.palette.theme.Stops()[1].r);
+
+    // --config interpolation overridden by explicit --interpolation flag.
+    TempFile cfgFile(L".json");
+    {
+        std::ofstream f(cfgFile.path, std::ios::binary);
+        f << R"({"fractalType":"Mandelbrot","interpolation":"oklab"})";
+    }
+    const auto cfgOverride = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--config", cfgFile.path.wstring(),
+        L"--interpolation", L"oklch"
+    });
+    ASSERT_TRUE(cfgOverride.action == CliAction::ExportImage);
+    ASSERT_TRUE(cfgOverride.imageOptions.plan.palette.theme.Interpolation() == GradientInterpolation::OkLch);
+
+    // --ascii mode accepts shared --palette-file and --interpolation flags.
+    const auto asciiPal = ParseMovieCli({
+        L"--ascii", L"--once",
+        L"--palette-file", mapFile.path.wstring(),
+        L"--interpolation", L"oklab"
+    });
+    ASSERT_TRUE(asciiPal.action == CliAction::ConsoleAscii);
+    ASSERT_TRUE(asciiPal.consoleOptions.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(3), asciiPal.consoleOptions.palette.theme.Stops().size());
+    ASSERT_TRUE(asciiPal.consoleOptions.palette.theme.Interpolation() == GradientInterpolation::OkLab);
+
+    // Invalid interpolation value returns CliAction::Error.
+    const auto badInterp = ParseMovieCli({
+        L"--export-image", L"out.png",
+        L"--interpolation", L"invalid-space"
+    });
+    ASSERT_TRUE(badInterp.action == CliAction::Error);
+    ASSERT_FALSE(badInterp.errorMessage.empty());
 }
