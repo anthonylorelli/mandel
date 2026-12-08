@@ -10,15 +10,14 @@
 
     <Grid x:Name="WindowRoot" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyboardAcceleratorPlacementMode="Hidden"
           AllowDrop="True" DragOver="OnWindowDragOver" DragLeave="OnWindowDragLeave" Drop="OnWindowDrop"
-          PointerPressed="OnWindowPointerPressed">
+          PointerPressed="OnWindowPointerPressed" PreviewKeyDown="OnWindowPreviewKeyDown">
         <!-- Window-wide shortcuts (work regardless of which control has focus) -->
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="F11" Invoked="OnFullScreenAcceleratorInvoked"/>
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked"/>
             <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnNavigateBackAcceleratorInvoked"/>
             <KeyboardAccelerator Key="Right" Modifiers="Menu" Invoked="OnNavigateForwardAcceleratorInvoked"/>
-            <KeyboardAccelerator Key="GoBack" Invoked="OnNavigateBackAcceleratorInvoked"/>
-            <KeyboardAccelerator Key="GoForward" Invoked="OnNavigateForwardAcceleratorInvoked"/>
+            <!-- GoBack / GoForward (browser nav keys) are handled via WindowRoot.PreviewKeyDown (OnWindowPreviewKeyDown in MainWindow.Navigation.cpp) because WinUI 3's KeyboardAccelerator rejects them in XAML and ignores them at runtime. -->
             <KeyboardAccelerator Key="V" Modifiers="Control,Shift" Invoked="OnPasteConfigAcceleratorInvoked"/>
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnImportFileAcceleratorInvoked"/>
             <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="OnSaveBookmarkAcceleratorInvoked"/>
