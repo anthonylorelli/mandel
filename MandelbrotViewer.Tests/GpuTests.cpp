@@ -1782,11 +1782,12 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
     MandelbrotEngine cpu(ExecutionMode::Automatic);
     ASSERT_TRUE(gpu.IsGpuAvailable());
 
-    const std::array<ColoringMode, 4> orbitModes{
+    const std::array<ColoringMode, 5> orbitModes{
         ColoringMode::StripeAverage,
         ColoringMode::OrbitTrapPoint,
         ColoringMode::OrbitTrapCross,
-        ColoringMode::OrbitTrapRing
+        ColoringMode::OrbitTrapRing,
+        ColoringMode::DistanceEstimate
     };
 
     auto verifyParity = [&](FractalConfig cfg)
@@ -1879,6 +1880,138 @@ TEST_CASE(Gpu, OrbitTrapAndStripeAverageMatchCpuAcrossShallowPerturbAndFallback)
         ultra.maxIterations = 500;
         ultra.coloringMode = ColoringMode::OrbitTrapCross;
         ASSERT_FALSE(gpu.CanUseGpu(ultra));
+        ultra.coloringMode = ColoringMode::DistanceEstimate;
+        ASSERT_FALSE(gpu.CanUseGpu(ultra));
+        ultra.coloringMode = ColoringMode::EscapeTime;
+        ultra.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+        ASSERT_FALSE(gpu.CanUseGpu(ultra));
+    }
+}
+
+TEST_CASE(Gpu, InteriorColoringAndDemLightingMatchCpuAcrossShallowPerturbAndInteractive)
+{
+    std::atomic<bool> cancel{};
+    MandelbrotEngine gpu(ExecutionMode::Gpu, true);
+    MandelbrotEngine cpu(ExecutionMode::Automatic);
+    ASSERT_TRUE(gpu.IsGpuAvailable());
+
+    const std::array<InteriorColoringMode, 3> interiorModes{
+        InteriorColoringMode::AtomDomain,
+        InteriorColoringMode::MinOrbit,
+        InteriorColoringMode::InteriorDistance
+    };
+
+    auto verifyMovieParity = [&](FractalConfig cfg, bool enableLighting, double maxErr)
+    {
+        for (InteriorColoringMode imode : interiorModes)
+        {
+            cfg.interiorColoringMode = imode;
+            ASSERT_TRUE(gpu.CanUseGpu(cfg));
+
+            MoviePlan gpuPlan;
+            gpuPlan.width = cfg.width;
+            gpuPlan.height = cfg.height;
+            gpuPlan.fps = 24;
+            gpuPlan.seconds = 1;
+            gpuPlan.motionSmoothing = false;
+            gpuPlan.useGpu = true;
+            gpuPlan.palette.theme = ColorTheme(PresetTheme::Inferno);
+            gpuPlan.palette.lighting.enabled = enableLighting;
+            gpuPlan.palette.lighting.azimuthDeg = 135.0f;
+            gpuPlan.palette.lighting.elevationDeg = 40.0f;
+            gpuPlan.palette.lighting.strength = 1.25f;
+            gpuPlan.start = cfg;
+            gpuPlan.targetX = cfg.hpCenterX;
+            gpuPlan.targetY = cfg.hpCenterY;
+            gpuPlan.endZoom = cfg.zoom;
+
+            MoviePlan cpuPlan = gpuPlan;
+            cpuPlan.useGpu = false;
+
+            const auto gpuPixels = RenderMovieFrame(gpuPlan, 0.0, cancel, {}, gpuPlan.height, &gpu);
+            const auto cpuPixels = RenderMovieFrame(cpuPlan, 0.0, cancel, {}, cpuPlan.height, &cpu);
+            ASSERT_EQ(static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height), gpuPixels.size());
+            ASSERT_LT(FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height), maxErr);
+        }
+    };
+
+    // 1. Shallow Mandelbrot overview (main cardioid + period-2/3 bulbs) with DEM + 3D lighting.
+    {
+        FractalConfig cfg;
+        cfg.width = 96;
+        cfg.height = 64;
+        cfg.SetCenter(-0.75, 0.0);
+        cfg.zoom = 1.1;
+        cfg.maxIterations = 256;
+        cfg.coloringMode = ColoringMode::DistanceEstimate;
+        verifyMovieParity(cfg, true, 6.0);
+    }
+
+    // 2. Shallow Julia (Basilica c = -1 and attracting c = -0.5 + 0.1i at maxIter = 400 to exercise negative dzExp)
+    {
+        FractalConfig cfg;
+        cfg.width = 96;
+        cfg.height = 64;
+        cfg.juliaSet = true;
+        cfg.juliaX = BigFloat(-1.0);
+        cfg.juliaY = BigFloat(0.0);
+        cfg.SetCenter(0.0, 0.0);
+        cfg.zoom = 1.2;
+        cfg.maxIterations = 256;
+        cfg.coloringMode = ColoringMode::DistanceEstimate;
+        verifyMovieParity(cfg, true, 6.0);
+
+        cfg.juliaX = BigFloat(-0.5);
+        cfg.juliaY = BigFloat(0.1);
+        cfg.maxIterations = 400; // Past float32 |mu|^n underflow (~230 iters) without negative dzExp rescaling
+        verifyMovieParity(cfg, true, 6.0);
+    }
+
+    // 3. PerturbLds Mandelbrot (zoom = 250 near period-2 neck & minibrots) with colored interior + 3D lighting.
+    {
+        FractalConfig cfg;
+        cfg.width = 96;
+        cfg.height = 64;
+        cfg.SetCenter(-1.768, 0.0);
+        cfg.zoom = 250.0;
+        cfg.maxIterations = 350;
+        cfg.coloringMode = ColoringMode::DistanceEstimate;
+        verifyMovieParity(cfg, true, 6.0);
+    }
+
+    // 4. Interactive fused GPU frame (TryRenderInteractiveFrame) with DEM + InteriorDistance + 3D lighting.
+    {
+        FractalConfig cfg;
+        cfg.width = 96;
+        cfg.height = 64;
+        cfg.SetCenter(-0.75, 0.0);
+        cfg.zoom = 1.15;
+        cfg.maxIterations = 256;
+        cfg.coloringMode = ColoringMode::DistanceEstimate;
+        cfg.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        PaletteSettings pal{};
+        pal.theme.SetPreset(PresetTheme::Cyberpunk);
+        pal.lighting.enabled = true;
+        pal.lighting.azimuthDeg = 120.0f;
+        pal.lighting.elevationDeg = 38.0f;
+        pal.lighting.strength = 1.2f;
+
+        std::vector<float> cpuIters;
+        std::vector<SubpixelSamples> cpuSubs;
+        cpu.Compute(cfg, cpuIters, nullptr, &cpuSubs);
+        std::vector<uint32_t> cpuPixels(cpuIters.size());
+        pal.theme.Recolor(cpuIters, cpuPixels.data(), cpuPixels.size(), pal,
+            RecolorContext{ cfg.fractalType, cfg.width, &cpuSubs, true });
+
+        std::vector<uint32_t> gpuPixels;
+        double elapsedMs = 0.0;
+        ASSERT_TRUE(gpu.TryRenderInteractiveGpuFrame(
+            cfg, pal.theme, pal.frequency, pal.phaseOffset, pal.invert, pal.interiorColor,
+            &pal.lighting, pal.histogramEqualize, false,
+            gpuPixels, nullptr, nullptr, elapsedMs));
+        ASSERT_EQ(cpuPixels.size(), gpuPixels.size());
+        ASSERT_LT(FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height), 6.0);
     }
 }
 

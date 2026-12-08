@@ -333,6 +333,7 @@ namespace Mandelbrot
             temporalState->config.juliaSet == currentConfig.juliaSet &&
             temporalState->config.smooth == currentConfig.smooth &&
             temporalState->config.coloringMode == currentConfig.coloringMode &&
+            temporalState->config.interiorColoringMode == currentConfig.interiorColoringMode &&
             temporalState->config.width > 0 &&
             temporalState->config.height > 0 &&
             temporalState->config.zoom > 0.0 &&

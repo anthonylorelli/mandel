@@ -453,7 +453,8 @@ namespace winrt::MandelbrotViewer::implementation
             : mainCfg.maxIterations;
         if (m_config.maxIterations != iterations ||
             m_config.smooth != mainCfg.smooth ||
-            m_config.coloringMode != mainCfg.coloringMode)
+            m_config.coloringMode != mainCfg.coloringMode ||
+            m_config.interiorColoringMode != mainCfg.interiorColoringMode)
         {
             Render();
         }
@@ -470,6 +471,7 @@ namespace winrt::MandelbrotViewer::implementation
             : mainCfg.maxIterations;
         m_config.smooth = mainCfg.smooth;
         m_config.coloringMode = mainCfg.coloringMode;
+        m_config.interiorColoringMode = mainCfg.interiorColoringMode;
         if (!continueTravel)
         {
             m_hasFrame = false;

@@ -141,3 +141,26 @@ TEST_CASE(HighPrecision, BigFloat_ToStringAndTryParseEdgeCases)
     ASSERT_FALSE(BigFloat::TryParse("1e50000", overflowed));
     ASSERT_FALSE(BigFloat::TryParse("1e-50000", overflowed));
 }
+
+TEST_CASE(HighPrecision, BigFloat_SqrAndMulUnderflowFlushToZeroWithoutExponentWrap)
+{
+    // Repeated squaring of a small nonzero value (as occurs near superattracting Julia cycles)
+    // must flush to exact zero rather than wrapping signed 32-bit `exp` to a huge positive exponent.
+    BigFloat v(1e-14);
+    const BigFloat limit(65536.0);
+    for (int i = 0; i < 64; ++i)
+    {
+        v = v.Sqr();
+        ASSERT_LT(BigFloat::CompareMagnitude(v, limit), 0);
+    }
+    ASSERT_TRUE(v.IsZero());
+
+    // Multiplication of two tiny values must also flush cleanly to zero.
+    BigFloat tiny = BigFloat::FromMantExp(1.0, -640000000);
+    for (int i = 0; i < 16; ++i)
+    {
+        tiny = tiny.Mul(tiny);
+    }
+    ASSERT_TRUE(tiny.IsZero());
+}
+

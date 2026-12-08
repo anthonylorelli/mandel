@@ -941,3 +941,121 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
     ASSERT_THROWS(ParseKallesFraktalerPalette("Re: 0.0\nIm: 0.0\n", L"Bad"), std::invalid_argument);
     ASSERT_THROWS(ParseExternalPalettes("   ", L"empty.map"), std::invalid_argument);
 }
+
+TEST_CASE(ColorTheme, ColoredInteriorEncodingSubpixelsHistogramInvarianceAndDomainIsolatedLighting)
+{
+    // 1. EncodeInteriorPotential / DecodeInteriorPotential three-zone invariants & round-trip.
+    ASSERT_TRUE(IsSolidInterior(-1.0f));
+    ASSERT_FALSE(IsColoredInterior(-1.0f));
+    ASSERT_FALSE(IsSolidInterior(0.0f));
+    ASSERT_FALSE(IsColoredInterior(0.0f));
+    ASSERT_FALSE(IsSolidInterior(12.5f));
+    ASSERT_FALSE(IsColoredInterior(12.5f));
+    ASSERT_TRUE(IsSolidInterior(std::numeric_limits<float>::quiet_NaN()));
+    ASSERT_FALSE(IsColoredInterior(std::numeric_limits<float>::quiet_NaN()));
+    ASSERT_TRUE(IsSolidInterior(-std::numeric_limits<float>::infinity()));
+    ASSERT_FALSE(IsColoredInterior(-std::numeric_limits<float>::infinity()));
+
+    for (double phase : { 0.0, 0.125, 0.5, 1.75, 4.2, 25.0 })
+    {
+        const float enc = EncodeInteriorPotential(phase);
+        ASSERT_TRUE(std::isfinite(enc));
+        ASSERT_TRUE(IsColoredInterior(enc));
+        ASSERT_FALSE(IsSolidInterior(enc));
+        ASSERT_LE(enc, -kInteriorPotentialOffset);
+        ASSERT_NEAR(static_cast<float>(phase), DecodeInteriorPotential(enc), 1e-4f);
+    }
+
+    // 2. Colored interior renders using the active palette (never interiorColor), and 4x subpixels
+    //    with all colored-interior samples are NEVER clobbered to interiorColor.
+    PaletteSettings pal{};
+    pal.theme.SetStops({ { 0.0f, 20, 40, 220 }, { 0.5f, 240, 200, 30 }, { 1.0f, 20, 40, 220 } });
+    pal.interiorColor = 0xFF010203u; // Distinct sentinel color
+
+    const float cInt = EncodeInteriorPotential(0.5);
+    std::vector<float> buf{ -1.0f, cInt, cInt };
+    std::vector<SubpixelSamples> subs{
+        SubpixelSamples{ 2, 1.0f, { cInt, cInt, cInt, cInt } }
+    };
+    std::vector<uint32_t> out(3, 0u);
+    pal.theme.Recolor(buf, out.data(), out.size(), pal, RecolorContext{ FractalType::Mandelbrot, 3, &subs, false });
+    ASSERT_EQ(pal.interiorColor, out[0]); // Solid interior -> interiorColor
+    ASSERT_NE(pal.interiorColor, out[1]); // Colored interior -> active palette
+    ASSERT_EQ(out[1], out[2]);            // 4x identical colored interior subpixels match primary colored interior
+    ASSERT_GT(static_cast<int>((out[1] >> 16) & 0xFFu), 200); // Near yellow stop (R ~ 240)
+
+    // 3. Exterior HistogramCdf is invariant when solid interiors (-1) become colored interiors (<= -2).
+    std::vector<float> solidField(64), coloredField(64);
+    for (int i = 0; i < 64; ++i)
+    {
+        if (i < 24)
+        {
+            solidField[i] = -1.0f;
+            coloredField[i] = EncodeInteriorPotential(static_cast<double>(i) * 0.15);
+        }
+        else
+        {
+            solidField[i] = 5.0f + static_cast<float>(i - 24) * 3.5f;
+            coloredField[i] = solidField[i];
+        }
+    }
+    const HistogramCdf cdfSolid = ColorTheme::BuildHistogramCdf(solidField, solidField.size(), FractalType::Mandelbrot);
+    const HistogramCdf cdfColored = ColorTheme::BuildHistogramCdf(coloredField, coloredField.size(), FractalType::Mandelbrot);
+    ASSERT_TRUE(cdfSolid.valid);
+    ASSERT_TRUE(cdfColored.valid);
+    ASSERT_EQ(cdfSolid.minVal, cdfColored.minVal);
+    ASSERT_EQ(cdfSolid.invSpan, cdfColored.invSpan);
+    ASSERT_TRUE(cdfSolid.cdf == cdfColored.cdf);
+
+    // 4. Domain-isolated Sobel 3D lighting:
+    //    (a) Coastline between flat exterior plateau (iter=20) and flat colored interior (phase=0.5)
+    //        must have ZERO cliff halo on both sides (identical to unlit flat color for the flat region).
+    constexpr int W = 9, H = 9;
+    std::vector<float> coast(W * H);
+    for (int y = 0; y < H; ++y)
+    {
+        for (int x = 0; x < W; ++x)
+        {
+            coast[static_cast<size_t>(y) * W + x] = (x < 4) ? 20.0f : EncodeInteriorPotential(0.5);
+        }
+    }
+    PaletteSettings flatLit{};
+    flatLit.theme.SetStops({ { 0.0f, 128, 128, 128 }, { 1.0f, 128, 128, 128 } });
+    flatLit.interiorColor = 0xFF102030u;
+    flatLit.lighting.enabled = true;
+    flatLit.lighting.azimuthDeg = 0.0f;
+    flatLit.lighting.elevationDeg = 35.0f;
+    flatLit.lighting.strength = 1.5f;
+
+    std::vector<uint32_t> coastLit(W * H);
+    flatLit.theme.Recolor(coast, coastLit.data(), coast.size(), flatLit, RecolorContext{ FractalType::Mandelbrot, W });
+    // Pixel (3, 4) is escaped directly adjacent to colored interior (4, 4); (1, 4) is deep inside flat exterior.
+    // Pixel (4, 4) is colored interior directly adjacent to exterior (3, 4); (7, 4) is deep inside flat colored interior.
+    ASSERT_EQ(coastLit[4 * W + 1], coastLit[4 * W + 3]);
+    ASSERT_EQ(coastLit[4 * W + 7], coastLit[4 * W + 4]);
+
+    //    (b) Sloped colored interior receives directional lighting modulation, while solid interior stays flat.
+    std::vector<float> slopedInt(W * H);
+    for (int y = 0; y < H; ++y)
+    {
+        for (int x = 0; x < W; ++x)
+        {
+            slopedInt[static_cast<size_t>(y) * W + x] = EncodeInteriorPotential(0.2 + 0.35 * x);
+        }
+    }
+    PaletteSettings flatUnlit = flatLit;
+    flatUnlit.lighting.enabled = false;
+    std::vector<uint32_t> slopedLit(W * H), slopedBase(W * H);
+    flatLit.theme.Recolor(slopedInt, slopedLit.data(), slopedInt.size(), flatLit, RecolorContext{ FractalType::Mandelbrot, W });
+    flatUnlit.theme.Recolor(slopedInt, slopedBase.data(), slopedInt.size(), flatUnlit, RecolorContext{ FractalType::Mandelbrot, W });
+    ASSERT_NE(slopedLit[4 * W + 4], slopedBase[4 * W + 4]);
+
+    std::vector<float> allSolid(W * H, -1.0f);
+    std::vector<uint32_t> solidLit(W * H);
+    flatLit.theme.Recolor(allSolid, solidLit.data(), allSolid.size(), flatLit, RecolorContext{ FractalType::Mandelbrot, W });
+    for (uint32_t px : solidLit)
+    {
+        ASSERT_EQ(flatLit.interiorColor, px);
+    }
+}
+

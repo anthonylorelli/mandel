@@ -162,6 +162,8 @@ namespace Mandelbrot
            << L"  \"smooth\": " << (config.smooth ? L"true" : L"false") << L",\n";
         if (config.coloringMode != ColoringMode::EscapeTime)
             ss << L"  \"coloringMode\": \"" << EscapeJsonString(GetColoringModeName(config.coloringMode)) << L"\",\n";
+        if (config.interiorColoringMode != InteriorColoringMode::Solid)
+            ss << L"  \"interiorColoringMode\": \"" << EscapeJsonString(GetInteriorColoringModeName(config.interiorColoringMode)) << L"\",\n";
         ss << L"  \"frequency\": " << safeFreq << L",\n"
            << L"  \"phaseOffset\": " << safePhase << L",\n"
            << L"  \"invert\": " << (palette.invert ? L"true" : L"false") << L",\n"
