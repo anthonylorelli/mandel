@@ -17,8 +17,7 @@
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeAcceleratorInvoked"/>
             <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnNavigateBackAcceleratorInvoked"/>
             <KeyboardAccelerator Key="Right" Modifiers="Menu" Invoked="OnNavigateForwardAcceleratorInvoked"/>
-            <KeyboardAccelerator Key="GoBack" Invoked="OnNavigateBackAcceleratorInvoked"/>
-            <KeyboardAccelerator Key="GoForward" Invoked="OnNavigateForwardAcceleratorInvoked"/>
+            <!-- GoBack / GoForward (browser nav keys) are handled via WindowRoot.PreviewKeyDown in MainWindow.xaml.cpp because WinUI 3's KeyboardAccelerator rejects them in XAML and ignores them at runtime. -->
             <KeyboardAccelerator Key="V" Modifiers="Control,Shift" Invoked="OnPasteConfigAcceleratorInvoked"/>
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnImportFileAcceleratorInvoked"/>
             <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="OnSaveBookmarkAcceleratorInvoked"/>

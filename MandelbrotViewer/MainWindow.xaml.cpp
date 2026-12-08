@@ -376,6 +376,32 @@ namespace winrt::MandelbrotViewer::implementation
         }
 
         auto weak = get_weak();
+        if (WindowRoot())
+        {
+            WindowRoot().PreviewKeyDown([weak](
+                IInspectable const&,
+                Input::KeyRoutedEventArgs const& e)
+            {
+                auto self = weak.get();
+                if (!self || self->m_isClosed || self->IsModalDialogOpen() ||
+                    (self->m_exportController && self->m_exportController->IsBlockingExportActive()))
+                {
+                    return;
+                }
+                const auto key = e.Key();
+                if (key == winrt::Windows::System::VirtualKey::GoBack)
+                {
+                    self->NavigateBack();
+                    e.Handled(true);
+                }
+                else if (key == winrt::Windows::System::VirtualKey::GoForward)
+                {
+                    self->NavigateForward();
+                    e.Handled(true);
+                }
+            });
+        }
+
         auto dispatcher = DispatcherQueue();
         try
         {
