@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}</ProjectGuid>
+    <RootNamespace>FractalCore</RootNamespace>
+    <ProjectName>FractalCore</ProjectName>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <UseMultiToolTask Condition="'$(UseCompilerCache)' == 'true'">true</UseMultiToolTask>
+    <EnforceProcessCountAcrossBuilds Condition="'$(UseCompilerCache)' == 'true'">true</EnforceProcessCountAcrossBuilds>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)\</IntDir>
+    <GeneratedShaderDir>$([System.IO.Path]::Combine('$(ProjectDir)', '$(IntDir)', 'Shaders'))</GeneratedShaderDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(UseCompilerCache)' == 'true'">
+    <TrackFileAccess>false</TrackFileAccess>
+    <MultiProcMaxCount>0</MultiProcMaxCount>
+    <CLToolExe>cl.exe</CLToolExe>
+    <CLToolPath>$(CcacheClDir)</CLToolPath>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>Level4</WarningLevel>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <OpenMPSupport>true</OpenMPSupport>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(GeneratedShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <FxCompile>
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+      <HeaderFileOutput>$(GeneratedShaderDir)\%(Filename).h</HeaderFileOutput>
+      <VariableName>g_%(Filename)</VariableName>
+      <ObjectFileOutput></ObjectFileOutput>
+      <DisableOptimizations>false</DisableOptimizations>
+      <EnableDebuggingInformation>false</EnableDebuggingInformation>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <AdditionalIncludeDirectories>$(ProjectDir)Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/O3 %(AdditionalOptions)</AdditionalOptions>
+    </FxCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(UseCompilerCache)' == 'true'">
+    <ClCompile>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+      <MultiProcessorCompilation>false</MultiProcessorCompilation>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="HighPrecision.h" />
+    <ClInclude Include="FractalCatalog.h" />
+    <ClInclude Include="FractalConfig.h" />
+    <ClInclude Include="FractalFormulas.h" />
+    <ClInclude Include="ViewportNavigation.h" />
+    <ClInclude Include="ViewportTransform.h" />
+    <ClInclude Include="RenderPass.h" />
+    <ClInclude Include="AutoExplore.h" />
+    <ClInclude Include="JuliaSolver.h" />
+    <ClInclude Include="DeepReferenceCache.h" />
+    <ClInclude Include="DeepZoomSolver.h" />
+    <ClInclude Include="GpuSolverTypes.h" />
+    <ClInclude Include="GpuMandelbrotBla.h" />
+    <ClInclude Include="GpuFractalSolver.h" />
+    <ClInclude Include="GpuFractalSolverImpl.h" />
+    <ClInclude Include="MandelbrotSimd.h" />
+    <ClInclude Include="FractalEngine.h" />
+    <ClInclude Include="MandelbrotBla.h" />
+    <ClInclude Include="ColorTheme.h" />
+    <ClInclude Include="PaletteSettings.h" />
+    <ClInclude Include="ViewState.h" />
+    <ClInclude Include="BackgroundRenderer.h" />
+    <ClInclude Include="FramePresentation.h" />
+    <ClInclude Include="PixelSampling.h" />
+    <ClInclude Include="JuliaView.h" />
+    <ClInclude Include="JuliaTour.h" />
+    <ClInclude Include="MoviePlan.h" />
+    <ClInclude Include="VideoBitstream.h" />
+    <ClInclude Include="Mp4Muxer.h" />
+    <ClInclude Include="MovieWriter.h" />
+    <ClInclude Include="MfEncoderSession.h" />
+    <ClInclude Include="BandRenderer.h" />
+    <ClInclude Include="MovieFrameRenderer.h" />
+    <ClInclude Include="ExportPathUtils.h" />
+    <ClInclude Include="ImageExport.h" />
+    <ClInclude Include="MovieExport.h" />
+    <ClInclude Include="ConsoleAscii.h" />
+    <ClInclude Include="ConsoleTerminal.h" />
+    <ClInclude Include="AsciiRasterizer.h" />
+    <ClInclude Include="ViewStateJson.h" />
+    <ClInclude Include="SimpleJson.h" />
+    <ClInclude Include="PaletteTools.h" />
+    <ClInclude Include="UserLibrary.h" />
+    <ClInclude Include="PngMetadata.h" />
+    <ClInclude Include="NavigationHistory.h" />
+    <ClInclude Include="MovieCli.h" />
+    <ClInclude Include="MovieZoomPyramid.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="VideoBitstream.cpp" />
+    <ClCompile Include="Mp4Muxer.cpp" />
+    <ClCompile Include="MoviePlan.cpp" />
+    <ClCompile Include="MfEncoderSession.cpp" />
+    <ClCompile Include="MovieWriter.cpp" />
+    <ClCompile Include="MovieFrameRenderer.cpp" />
+    <ClCompile Include="ImageExport.cpp" />
+    <ClCompile Include="PngMetadata.cpp" />
+    <ClCompile Include="MovieExport.cpp" />
+    <ClCompile Include="ConsoleAscii.cpp" />
+    <ClCompile Include="ConsoleTerminal.cpp" />
+    <ClCompile Include="AsciiRasterizer.cpp" />
+    <ClCompile Include="ConsoleAsciiSession.cpp" />
+    <ClCompile Include="ViewStateJson.cpp" />
+    <ClCompile Include="PaletteTools.cpp" />
+    <ClCompile Include="UserLibrary.cpp" />
+    <ClCompile Include="MovieCliParser.cpp" />
+    <ClCompile Include="MovieCli.cpp" />
+    <ClCompile Include="MovieZoomPyramid.cpp" />
+    <ClCompile Include="MovieZoomResampler.cpp" />
+    <ClCompile Include="BackgroundRenderer.cpp" />
+    <ClCompile Include="FractalCatalog.cpp" />
+    <ClCompile Include="ViewportNavigation.cpp" />
+    <ClCompile Include="AutoExplore.cpp" />
+    <ClCompile Include="JuliaSolver.cpp" />
+    <ClCompile Include="DeepReferenceCache.cpp" />
+    <ClCompile Include="DeepZoomSolver.cpp" />
+    <ClCompile Include="GpuMandelbrotBla.cpp" />
+    <ClCompile Include="GpuComputeContext.cpp" />
+    <ClCompile Include="GpuSolverPrep.cpp" />
+    <ClCompile Include="GpuFractalSolver.cpp" />
+    <ClCompile Include="GpuMoviePipeline.cpp" />
+    <ClCompile Include="FractalEngine.cpp" />
+    <ClCompile Include="ColorTheme.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\PhaseCurve.hlsli" />
+    <None Include="Shaders\OrbitColor.hlsli" />
+    <None Include="Shaders\Srgb.hlsli" />
+    <None Include="Shaders\WorkgroupCompact.hlsli" />
+    <None Include="Shaders\PerturbCommon.hlsli" />
+    <None Include="Shaders\MoviePostCommon.hlsli" />
+    <None Include="Shaders\ShallowCommon.hlsli" />
+    <None Include="Shaders\PerturbLdsCommon.hlsli" />
+    <None Include="Shaders\PerturbLdsBlaCommon.hlsli" />
+    <None Include="Shaders\PerturbDeepExpCommon.hlsli" />
+  </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="Shaders\ShallowPrimary.hlsl" />
+    <FxCompile Include="Shaders\ShallowSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsPrimary.hlsl" />
+    <FxCompile Include="Shaders\LdsSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaPrimary.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubpixels.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaStage0.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaResume.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubStage0.hlsl" />
+    <FxCompile Include="Shaders\LdsBlaSubResume.hlsl" />
+    <FxCompile Include="Shaders\DeepExpPrimary.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubpixels.hlsl" />
+    <FxCompile Include="Shaders\DeepExpStage0.hlsl" />
+    <FxCompile Include="Shaders\DeepExpResume.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubStage0.hlsl" />
+    <FxCompile Include="Shaders\DeepExpSubResume.hlsl" />
+    <FxCompile Include="Shaders\PostDetectBoundaries.hlsl" />
+    <FxCompile Include="Shaders\PostBuildIndirect.hlsl" />
+    <FxCompile Include="Shaders\PostBuildActiveIndirect.hlsl" />
+    <FxCompile Include="Shaders\PostResolveAndBlend.hlsl" />
+    <FxCompile Include="Shaders\PostShutterMotionBlur.hlsl" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+  <Target Name="EnsureShaderHeaderDir" BeforeTargets="FxCompile">
+    <MakeDir Directories="$(GeneratedShaderDir)" />
+  </Target>
+</Project>

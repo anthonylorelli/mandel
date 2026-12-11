@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <CppWinRTGenerateWindowsMetadata>true</CppWinRTGenerateWindowsMetadata>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <ProjectGuid>{4B9C2C32-84F7-4D23-93DE-9FE342371295}</ProjectGuid>
+    <ProjectName>FractalStudio</ProjectName>
+    <RootNamespace>FractalStudio</RootNamespace>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MinimumVisualStudioVersion>18.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>false</AppContainerApplication>
+    <BuildMsix Condition="'$(BuildMsix)' == ''">false</BuildMsix>
+    <AppxPackage Condition="'$(BuildMsix)' != 'true'">false</AppxPackage>
+    <AppxPackage Condition="'$(BuildMsix)' == 'true'">true</AppxPackage>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.19041.0</WindowsTargetPlatformMinVersion>
+    <TargetPlatformVersion>10.0.26100.0</TargetPlatformVersion>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling Condition="'$(BuildMsix)' != 'true'">false</EnableMsixTooling>
+    <EnableMsixTooling Condition="'$(BuildMsix)' == 'true'">true</EnableMsixTooling>
+    <WindowsPackageType Condition="'$(BuildMsix)' != 'true'">None</WindowsPackageType>
+    <WindowsPackageType Condition="'$(BuildMsix)' == 'true'">MSIX</WindowsPackageType>
+    <EnableCoreMrtTooling Condition="'$(BuildMsix)' != 'true'">false</EnableCoreMrtTooling>
+    <EnableCoreMrtTooling Condition="'$(BuildMsix)' == 'true'">true</EnableCoreMrtTooling>
+    <WindowsAppSDKSelfContained Condition="'$(BuildMsix)' == 'true'">true</WindowsAppSDKSelfContained>
+    <WindowsAppSdkDeploymentManagerInitialize Condition="'$(BuildMsix)' == 'true'">false</WindowsAppSdkDeploymentManagerInitialize>
+    <WinUISDKReferences Condition="'$(BuildMsix)' == 'true'">false</WinUISDKReferences>
+    <AppxBundle Condition="'$(BuildMsix)' == 'true'">Never</AppxBundle>
+    <GenerateAppxPackageOnBuild Condition="'$(BuildMsix)' == 'true'">true</GenerateAppxPackageOnBuild>
+    <AppxPackageSigningEnabled Condition="'$(BuildMsix)' == 'true'">false</AppxPackageSigningEnabled>
+    <AppxSymbolPackageEnabled Condition="'$(BuildMsix)' == 'true'">false</AppxSymbolPackageEnabled>
+    <GenerateTestArtifacts Condition="'$(BuildMsix)' == 'true'">false</GenerateTestArtifacts>
+    <XamlGeneratedOutputPath>$(GeneratedFilesDir)</XamlGeneratedOutputPath>
+    <BaseOutputPath>bin\</BaseOutputPath>
+    <OutputPath>bin\$(Platform)\$(Configuration)\</OutputPath>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+
+  <!-- Package props MUST be imported before Microsoft.Cpp.props so CustomBeforeMicrosoftCommonTargets is set -->
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.DWrite.2.6.5\build\Microsoft.WindowsAppSDK.DWrite.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.DWrite.2.6.5\build\Microsoft.WindowsAppSDK.DWrite.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Widgets.2.6.5\build\native\Microsoft.WindowsAppSDK.Widgets.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Widgets.2.6.5\build\native\Microsoft.WindowsAppSDK.Widgets.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Runtime.2.6.5\build\native\Microsoft.WindowsAppSDK.Runtime.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Runtime.2.6.5\build\native\Microsoft.WindowsAppSDK.Runtime.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.2.6.5\build\native\Microsoft.WindowsAppSDK.props" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.2.6.5\build\native\Microsoft.WindowsAppSDK.props')" />
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros">
+    <GeneratedFilesDir Condition="'$(GeneratedFilesDir)' == ''">$(IntDir)Generated Files\</GeneratedFilesDir>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
+      <WarningLevel>Level4</WarningLevel>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <OpenMPSupport>true</OpenMPSupport>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\FractalCore;$(IntermediateOutputPath);$(IntermediateOutputPath)Generated Files;$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;_WINDOWS;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+    <Manifest>
+      <AdditionalManifestFiles>app.manifest %(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+    <ResourceCompile Condition="'$(AppVersionMajor)' != ''">
+      <PreprocessorDefinitions>APP_VERSION_MAJOR=$(AppVersionMajor);APP_VERSION_MINOR=$(AppVersionMinor);APP_VERSION_PATCH=$(AppVersionPatch);APP_VERSION_BUILD=$(AppVersionBuild);APP_VERSION_STRING="$(AppVersionMajor).$(AppVersionMinor).$(AppVersionPatch).$(AppVersionBuild)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ReferencePath Include="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\metadata\*.winmd" />
+    <ReferencePath Include="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\metadata\*.winmd" />
+    <ReferencePath Include="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Widgets.2.6.5\metadata\*.winmd" />
+    <ReferencePath Include="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\metadata\10.0.18362.0\*.winmd" />
+    <Reference Include="$(MSBuildThisFileDirectory)..\packages\Microsoft.Web.WebView2.1.0.3719.77\lib\Microsoft.Web.WebView2.Core.winmd">
+      <Private>false</Private>
+    </Reference>
+    <ReferencePath Include="$(MSBuildThisFileDirectory)..\packages\Microsoft.Web.WebView2.1.0.3719.77\lib\*.winmd" />
+    <WinMDReferenceToCompile Include="@(ReferencePath)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml">
+      <SubType>Designer</SubType>
+    </ApplicationDefinition>
+    <Page Include="MainWindow.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+  </ItemGroup>
+  <ItemGroup>
+    <Midl Include="MainWindow.idl">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Midl>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="App.xaml.h">
+      <DependentUpon>App.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="MainWindow.xaml.h">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="ViewportInteractionHelper.h" />
+    <ClInclude Include="PaletteEditorController.h" />
+    <ClInclude Include="ZoomAnimationController.h" />
+    <ClInclude Include="JuliaCompanionController.h" />
+    <ClInclude Include="ExportDialogController.h" />
+    <ClInclude Include="UserLibraryController.h" />
+    <ClInclude Include="resource.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FractalCore\FractalCore.vcxproj">
+      <Project>{9E3A6F40-5B2C-4D81-A7E4-1C2D3E4F5A60}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="pch.cpp">
+      <PrecompiledHeader>Create</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="App.xaml.cpp">
+      <DependentUpon>App.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="MainWindow.xaml.cpp">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="MainWindow.Navigation.cpp" />
+    <ClCompile Include="ViewportInteractionHelper.cpp" />
+    <ClCompile Include="PaletteEditorController.cpp" />
+    <ClCompile Include="ZoomAnimationController.cpp" />
+    <ClCompile Include="JuliaCompanionController.cpp" />
+    <ClCompile Include="ExportDialogController.cpp" />
+    <ClCompile Include="UserLibraryController.cpp" />
+    <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.g.cpp" />
+    <ClCompile Include="$(IntermediateOutputPath)XamlTypeInfo.Impl.g.cpp" />
+    <ClCompile Include="$(IntermediateOutputPath)XamlLibMetadataProvider.g.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="FractalStudio.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+    <None Include="Assets\AppIcon.ico" />
+    <None Include="Assets\AppIcon.png" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BuildMsix)' == 'true'">
+    <AppxManifest Include="Package.appxmanifest">
+      <SubType>Designer</SubType>
+    </AppxManifest>
+    <Image Include="Assets\StoreLogo.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\StoreLogo.scale-200.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square44x44Logo.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square44x44Logo.scale-200.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square44x44Logo.targetsize-48_altform-unplated.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square44x44Logo.targetsize-256_altform-unplated.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square150x150Logo.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Square150x150Logo.scale-200.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Wide310x150Logo.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Wide310x150Logo.scale-200.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\SplashScreen.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\SplashScreen.scale-200.png"><DeploymentContent>true</DeploymentContent></Image>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.DWrite.2.6.5\build\Microsoft.WindowsAppSDK.DWrite.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.DWrite.2.6.5\build\Microsoft.WindowsAppSDK.DWrite.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Widgets.2.6.5\build\native\Microsoft.WindowsAppSDK.Widgets.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Widgets.2.6.5\build\native\Microsoft.WindowsAppSDK.Widgets.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Runtime.2.6.5\build\native\Microsoft.WindowsAppSDK.Runtime.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.Runtime.2.6.5\build\native\Microsoft.WindowsAppSDK.Runtime.targets')" />
+    <Import Project="$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.2.6.5\build\native\Microsoft.WindowsAppSDK.targets" Condition="Exists('$(MSBuildThisFileDirectory)..\packages\Microsoft.WindowsAppSDK.2.6.5\build\native\Microsoft.WindowsAppSDK.targets')" />
+  </ImportGroup>
+  <Target Name="_RunXamlMarkupCompile" BeforeTargets="ClCompile" DependsOnTargets="MarkupCompilePass1;MarkupCompilePass2" />
+  <Target Name="_IncludeVcRedistInMsix"
+          AfterTargets="GetPackagingOutputs"
+          Condition="'$(BuildMsix)' == 'true'">
+    <PropertyGroup>
+      <_ResolvedVcRedistDir Condition="'$(VcRedistDir)' != ''">$(VcRedistDir)</_ResolvedVcRedistDir>
+      <_ResolvedVcRedistDir Condition="'$(_ResolvedVcRedistDir)' == ''">$(VCToolsRedistDir)</_ResolvedVcRedistDir>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ResolvedVcRedistDir)' != ''">
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.CRT\vcruntime140.dll" />
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.CRT\vcruntime140_1.dll" />
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.CRT\msvcp140.dll" />
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.CRT\msvcp140_1.dll" />
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.CRT\msvcp140_2.dll" />
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.CRT\concrt140.dll" />
+      <_VcRedistCandidate Include="$(_ResolvedVcRedistDir)\$(Platform)\Microsoft.VC*.OpenMP\vcomp140.dll" />
+      <PackagingOutputs Include="@(_VcRedistCandidate)">
+        <OutputGroup>ContentFilesProjectOutputGroup</OutputGroup>
+        <ProjectName>$(ProjectName)</ProjectName>
+        <TargetPath>%(Filename)%(Extension)</TargetPath>
+      </PackagingOutputs>
+    </ItemGroup>
+    <Message Importance="high" Text="Bundling VC++ redist DLLs from '$(_ResolvedVcRedistDir)\$(Platform)': @(_VcRedistCandidate->'%(Filename)%(Extension)')" />
+  </Target>
+  <Target Name="_IncludeCliLauncherInMsix"
+          AfterTargets="GetPackagingOutputs"
+          Condition="'$(BuildMsix)' == 'true'">
+    <PropertyGroup>
+      <_CliLauncherPath>$(MSBuildThisFileDirectory)..\$(Platform)\$(Configuration)\FractalStudio.com</_CliLauncherPath>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_CliLauncherPath)')">
+      <PackagingOutputs Include="$(_CliLauncherPath)">
+        <OutputGroup>ContentFilesProjectOutputGroup</OutputGroup>
+        <ProjectName>$(ProjectName)</ProjectName>
+        <TargetPath>FractalStudio.com</TargetPath>
+      </PackagingOutputs>
+    </ItemGroup>
+    <Message Importance="high" Condition="Exists('$(_CliLauncherPath)')" Text="Bundling CLI console launcher into MSIX: $(_CliLauncherPath)" />
+    <Warning Condition="!Exists('$(_CliLauncherPath)')" Text="CLI console launcher '$(_CliLauncherPath)' not found; build FractalStudio.Cli before packaging MSIX." />
+  </Target>
+  <Target Name="_SyncLegacyProjectOutDir" AfterTargets="Build" Condition="'$(BuildMsix)' != 'true' and '$(OutDir)' != '$(ProjectDir)$(Platform)\$(Configuration)\'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)$(Platform)\$(Configuration)\" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(ProjectDir)$(Platform)\$(Configuration)\" Condition="Exists('$(TargetDir)$(TargetName).pdb')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).winmd" DestinationFolder="$(ProjectDir)$(Platform)\$(Configuration)\" Condition="Exists('$(TargetDir)$(TargetName).winmd')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
