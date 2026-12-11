@@ -23,10 +23,10 @@ obj/
 
 # Generated Files
 Generated Files/
-MandelbrotViewer/ARM64/
-MandelbrotViewer/x64/
-MandelbrotViewer/Debug/
-MandelbrotViewer/Release/
+FractalStudio/ARM64/
+FractalStudio/x64/
+FractalStudio/Debug/
+FractalStudio/Release/
 
 # NuGet packages directory
 packages/

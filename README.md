@@ -1,4 +1,4 @@
-# Mandelbrot Set & Fractal Explorer (WinUI 3 + C++/WinRT)
+# Fractal Studio (WinUI 3 + C++/WinRT)
 
 A high-performance Windows desktop application built with native **C++/WinRT** and **WinUI 3** (Windows App SDK) designed for interactive exploration and custom visualization of fractals.
 
@@ -88,26 +88,26 @@ A high-performance Windows desktop application built with native **C++/WinRT** a
   - **Copy Coordinates & Config**: Copies current fractal view parameters and theme as JSON to the clipboard.
 
 ### 4. Command-Line Image & Zoom Movie Export
-`MandelbrotViewer` can export high-resolution PNG stills (`--export-image <output.png>`) or zoom movies (`--export-movie <output.mp4>`) headlessly without opening the GUI window. When invoked from PowerShell or `cmd.exe` without the `.exe` extension, Windows automatically runs the companion console launcher `MandelbrotViewer.com`, which waits synchronously for CLI output and exit codes without disturbing the terminal prompt (while launching `MandelbrotViewer.exe` directly for GUI mode without a console window flash):
+`FractalStudio` can export high-resolution PNG stills (`--export-image <output.png>`) or zoom movies (`--export-movie <output.mp4>`) headlessly without opening the GUI window. When invoked from PowerShell or `cmd.exe` without the `.exe` extension, Windows automatically runs the companion console launcher `FractalStudio.com`, which waits synchronously for CLI output and exit codes without disturbing the terminal prompt (while launching `FractalStudio.exe` directly for GUI mode without a console window flash):
 
 ```powershell
 # Show all available command-line options
-.\x64\Release\MandelbrotViewer --help
+.\x64\Release\FractalStudio --help
 
 # Export a 4K (default) or 8K/16K high-resolution PNG from a bookmark
-.\x64\Release\MandelbrotViewer --export-image seahorse_8k.png --bookmark "Seahorse Valley" --resolution 8k --theme inferno --lighting
+.\x64\Release\FractalStudio --export-image seahorse_8k.png --bookmark "Seahorse Valley" --resolution 8k --theme inferno --lighting
 
 # Export a 16K UHD (15360x8640) poster from saved JSON coordinates & custom palette
-.\x64\Release\MandelbrotViewer --export-image poster_16k.png --config view.json --resolution 16k
+.\x64\Release\FractalStudio --export-image poster_16k.png --config view.json --resolution 16k
 
 # Zoom from overview into Seahorse Valley (1080p, 30 fps, 15s)
-.\x64\Release\MandelbrotViewer --export-movie seahorse.mp4 --bookmark "Seahorse Valley" --start-zoom 1 --end-zoom 85000 --duration 15
+.\x64\Release\FractalStudio --export-movie seahorse.mp4 --bookmark "Seahorse Valley" --start-zoom 1 --end-zoom 85000 --duration 15
 
 # Auto-pick detailed targets in 4K @ 60 fps with Inferno theme and HEVC
-.\x64\Release\MandelbrotViewer --export-movie auto_4k.mp4 --auto-target --resolution 4k --fps 60 --duration 30 --codec hevc --theme inferno
+.\x64\Release\FractalStudio --export-movie auto_4k.mp4 --auto-target --resolution 4k --fps 60 --duration 30 --codec hevc --theme inferno
 
 # Load coordinates & custom palette JSON saved from "Copy Coordinates & Config"
-.\x64\Release\MandelbrotViewer --export-movie custom.mp4 --config view.json --direction in --zoom-speed 1.5 --duration 20
+.\x64\Release\FractalStudio --export-movie custom.mp4 --config view.json --direction in --zoom-speed 1.5 --duration 20
 ```
 
 Supported flags include:
@@ -117,20 +117,20 @@ Supported flags include:
 - **Rendering & Theme**: `--iterations`, `--auto-iterations` / `--no-auto-iterations`, `--smooth` / `--no-smooth`, `--coloring <escape-time|stripe|trap-point|trap-cross|trap-ring>`, `--gpu` / `--no-gpu` (`--cpu`), `--theme <name>`, `--frequency`, `--phase`, `--invert` / `--no-invert`, `--interior-color <#RRGGBB|#AARRGGBB|0xAARRGGBB>`, `--histogram` / `--no-histogram`, `--lighting` / `--no-lighting`, `--light-azimuth`, `--light-elevation`, `--light-strength`.
 
 ### 5. Console ASCII Mode (Live Terminal Renderer & Auto-Zoom)
-`MandelbrotViewer` can also render fractals directly in the terminal using ASCII characters (with automatic 24-bit ANSI TrueColor, 256-color, or pure monochrome ASCII) and live auto-zoom / auto-target exploration matching the GUI:
+`FractalStudio` can also render fractals directly in the terminal using ASCII characters (with automatic 24-bit ANSI TrueColor, 256-color, or pure monochrome ASCII) and live auto-zoom / auto-target exploration matching the GUI:
 
 ```powershell
 # Launch live interactive ASCII explorer (fits terminal size automatically)
-.\x64\Release\MandelbrotViewer --ascii
+.\x64\Release\FractalStudio --ascii
 
 # Live auto-zoom with automatic interesting target picking (just like GUI Auto-Pick Target)
-.\x64\Release\MandelbrotViewer --ascii --auto-zoom --auto-target --theme inferno
+.\x64\Release\FractalStudio --ascii --auto-zoom --auto-target --theme inferno
 
 # Auto-zoom into a bookmark with custom speed and FPS
-.\x64\Release\MandelbrotViewer --ascii --bookmark "Seahorse Valley" --start-zoom 1 --auto-zoom --zoom-speed 1.5 --fps 20
+.\x64\Release\FractalStudio --ascii --bookmark "Seahorse Valley" --start-zoom 1 --auto-zoom --zoom-speed 1.5 --fps 20
 
 # Render a single plain-ASCII snapshot (great for piping or scripting)
-.\x64\Release\MandelbrotViewer --ascii --once --cols 100 --rows 32 --no-color
+.\x64\Release\FractalStudio --ascii --once --cols 100 --rows 32 --no-color
 ```
 
 - **Console Flags**: `--ascii` (or `--console`), `--auto-zoom` / `--no-auto-zoom`, `--once`, `--frames <count>`, `--cols <10..512>` (`--width`), `--rows <5..256>` (`--height`), `--char-aspect <0.5..4.0>` (default `2.0`), `--charset <standard|dense|detailed|simple|custom>`, `--color <auto|truecolor|256|none>`, `--no-color`, `--hud` / `--no-hud`, `--fps <1..60>` (default `15`), plus all shared view, config, bookmark, Julia, theme, and zoom-motion flags.
@@ -150,38 +150,38 @@ Install from GitHub Releases or run the compiled output after building from sour
 
 - **Release Build** (x64 or ARM64):
   ```powershell
-  .\x64\Release\MandelbrotViewer.exe
+  .\x64\Release\FractalStudio.exe
   # or on ARM64:
-  .\ARM64\Release\MandelbrotViewer.exe
+  .\ARM64\Release\FractalStudio.exe
   ```
 
 - **Debug Build** (x64 or ARM64):
   ```powershell
-  .\x64\Debug\MandelbrotViewer.exe
+  .\x64\Debug\FractalStudio.exe
   ```
 
 ### Building from Source
 Using the Visual Studio Developer Command Prompt:
 ```cmd
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" arm64
-msbuild MandelbrotViewer.sln /p:Configuration=Release /p:Platform=ARM64
+msbuild FractalStudio.sln /p:Configuration=Release /p:Platform=ARM64
 ```
 
 ---
 
 ## Unit Tests
 
-A comprehensive native C++ unit test suite is included in `MandelbrotViewer.Tests`:
+A comprehensive native C++ unit test suite is included in `FractalStudio.Tests`:
 
 ### Running Unit Tests
 ```cmd
-.\ARM64\Release\MandelbrotViewer.Tests.exe
+.\ARM64\Release\FractalStudio.Tests.exe
 ```
 
 Or with options:
 ```cmd
-.\ARM64\Release\MandelbrotViewer.Tests.exe --filter MandelbrotEngine
-.\ARM64\Release\MandelbrotViewer.Tests.exe --list
+.\ARM64\Release\FractalStudio.Tests.exe --filter FractalEngine
+.\ARM64\Release\FractalStudio.Tests.exe --list
 ```
 
 ### Test Coverage

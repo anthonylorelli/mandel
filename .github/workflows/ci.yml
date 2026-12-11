@@ -55,7 +55,7 @@ jobs:
 
       - name: Restore NuGet packages
         if: steps.nuget-cache.outputs.cache-hit != 'true'
-        run: nuget restore MandelbrotViewer.sln -PackagesDirectory packages
+        run: nuget restore FractalStudio.sln -PackagesDirectory packages
 
       - name: Setup ccache
         if: matrix.use_ccache
@@ -94,10 +94,10 @@ jobs:
             'NavigationView', 'NavigationMenu', 'NavigationUp', 'NavigationDown',
             'NavigationLeft', 'NavigationRight', 'NavigationAccept', 'NavigationCancel'
           )
-          $xamlFiles = Get-ChildItem -Path "MandelbrotViewer" -Filter "*.xaml" -Recurse |
+          $xamlFiles = Get-ChildItem -Path "FractalStudio" -Filter "*.xaml" -Recurse |
             Where-Object { $_.FullName -notmatch '\\(x64|ARM64|Debug|Release|Generated Files)\\' }
           if (-not $xamlFiles) {
-            throw "No XAML files found under MandelbrotViewer."
+            throw "No XAML files found under FractalStudio."
           }
           $checked = 0
           foreach ($file in $xamlFiles) {
@@ -187,8 +187,8 @@ jobs:
             Write-Host "Building directly with MSVC (PCH + LTCG enabled for full release parity)."
           }
 
-          Write-Host "Building full solution (including MandelbrotViewer.Tests) with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
-          msbuild MandelbrotViewer.sln `
+          Write-Host "Building full solution (including FractalStudio.Tests) with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
+          msbuild FractalStudio.sln `
             /m `
             @ccacheArgs `
             /p:Configuration=${{ matrix.configuration }} `
@@ -219,9 +219,9 @@ jobs:
             throw "dumpbin.exe not found under $vsPath"
           }
           $bins = @(
-            ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.exe",
-            ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.com",
-            ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.Tests.exe"
+            ".\${{ matrix.platform }}\${{ matrix.configuration }}\FractalStudio.exe",
+            ".\${{ matrix.platform }}\${{ matrix.configuration }}\FractalStudio.com",
+            ".\${{ matrix.platform }}\${{ matrix.configuration }}\FractalStudio.Tests.exe"
           )
           foreach ($bin in $bins) {
             if (-not (Test-Path $bin)) {
@@ -242,7 +242,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $testExe = ".\${{ matrix.platform }}\${{ matrix.configuration }}\MandelbrotViewer.Tests.exe"
+          $testExe = ".\${{ matrix.platform }}\${{ matrix.configuration }}\FractalStudio.Tests.exe"
           if (-not (Test-Path $testExe)) {
             Write-Error "Test executable not found at $testExe"
             exit 1
@@ -268,10 +268,10 @@ jobs:
       - name: Upload build artifacts (${{ matrix.platform }})
         uses: actions/upload-artifact@v7
         with:
-          name: MandelbrotViewer-${{ matrix.platform }}-${{ matrix.configuration }}
+          name: FractalStudio-${{ matrix.platform }}-${{ matrix.configuration }}
           path: |
-            ${{ matrix.platform }}/${{ matrix.configuration }}/MandelbrotViewer.exe
-            ${{ matrix.platform }}/${{ matrix.configuration }}/MandelbrotViewer.com
+            ${{ matrix.platform }}/${{ matrix.configuration }}/FractalStudio.exe
+            ${{ matrix.platform }}/${{ matrix.configuration }}/FractalStudio.com
             ${{ matrix.platform }}/${{ matrix.configuration }}/*.dll
             ${{ matrix.platform }}/${{ matrix.configuration }}/*.pri
             ${{ matrix.platform }}/${{ matrix.configuration }}/*.winmd
