@@ -85,6 +85,34 @@ jobs:
             }
           }
 
+      - name: Validate XAML KeyboardAccelerator keys
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unsupported = @(
+            'GoBack', 'GoForward', 'Refresh', 'Stop', 'Search', 'Favorites', 'GoHome',
+            'NavigationView', 'NavigationMenu', 'NavigationUp', 'NavigationDown',
+            'NavigationLeft', 'NavigationRight', 'NavigationAccept', 'NavigationCancel'
+          )
+          $xamlFiles = Get-ChildItem -Path "MandelbrotViewer" -Filter "*.xaml" -Recurse |
+            Where-Object { $_.FullName -notmatch '\\(x64|ARM64|Debug|Release|Generated Files)\\' }
+          if (-not $xamlFiles) {
+            throw "No XAML files found under MandelbrotViewer."
+          }
+          $checked = 0
+          foreach ($file in $xamlFiles) {
+            [xml]$doc = Get-Content -LiteralPath $file.FullName -Raw
+            $nodes = $doc.SelectNodes("//*[local-name()='KeyboardAccelerator' and @Key]")
+            foreach ($node in $nodes) {
+              $checked++
+              $key = $node.GetAttribute('Key').Trim()
+              if (($unsupported -contains $key) -or ($key -like 'Gamepad*')) {
+                throw "Unsupported XAML KeyboardAccelerator Key='$key' in $($file.FullName). WinUI 3's XAML VirtualKey parser rejects post-Win8 VirtualKey names at runtime (XAML_E_PARSEFAILED 0x802B000A); handle them in code-behind PreviewKeyDown instead."
+              }
+            }
+          }
+          Write-Host "Validated $checked KeyboardAccelerator key(s) across $($xamlFiles.Count) XAML file(s)."
+
       - name: Build solution (${{ matrix.platform }} | ${{ matrix.configuration }})
         shell: pwsh
         run: |

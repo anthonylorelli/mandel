@@ -6,6 +6,7 @@
 #include "ViewState.h"
 
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <winrt/Windows.UI.Core.h>
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,23 @@ namespace winrt::MandelbrotViewer::implementation
         {
             return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+
+        bool HasNavigationModifierDown()
+        {
+            using winrt::Microsoft::UI::Input::InputKeyboardSource;
+            using winrt::Windows::System::VirtualKey;
+            using winrt::Windows::UI::Core::CoreVirtualKeyStates;
+            auto isDown = [](VirtualKey key)
+            {
+                return (InputKeyboardSource::GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates::Down) ==
+                    CoreVirtualKeyStates::Down;
+            };
+            return isDown(VirtualKey::Control) ||
+                   isDown(VirtualKey::Menu) ||
+                   isDown(VirtualKey::Shift) ||
+                   isDown(VirtualKey::LeftWindows) ||
+                   isDown(VirtualKey::RightWindows);
         }
     }
 
@@ -201,6 +219,39 @@ namespace winrt::MandelbrotViewer::implementation
             NavigateForward();
             e.Handled(true);
         }
+    }
+
+    void MainWindow::OnWindowPreviewKeyDown(IInspectable const&, Input::KeyRoutedEventArgs const& e)
+    {
+        if (m_isClosed || IsModalDialogOpen() ||
+            (m_exportController && m_exportController->IsBlockingExportActive()))
+        {
+            return;
+        }
+        const auto key = e.Key();
+        if (key != winrt::Windows::System::VirtualKey::GoBack &&
+            key != winrt::Windows::System::VirtualKey::GoForward)
+        {
+            return;
+        }
+        if (HasNavigationModifierDown())
+        {
+            return;
+        }
+        if (e.KeyStatus().WasKeyDown)
+        {
+            e.Handled(true);
+            return;
+        }
+        if (key == winrt::Windows::System::VirtualKey::GoBack)
+        {
+            NavigateBack();
+        }
+        else
+        {
+            NavigateForward();
+        }
+        e.Handled(true);
     }
 
     void MainWindow::OnWindowDragOver(IInspectable const&, DragEventArgs const& e)
