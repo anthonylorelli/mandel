@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Publisher = 'CN=AnthonyLorelli',
-    [string]$FriendlyName = 'Mandelbrot Viewer Code Signing (Self-Signed)',
+    [string]$FriendlyName = 'Fractal Studio Code Signing (Self-Signed)',
     [Parameter(Mandatory = $true)]
     [string]$PfxPath,
     [Parameter(Mandatory = $true)]

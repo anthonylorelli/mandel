@@ -9,16 +9,16 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'packaging/**'
-      - 'MandelbrotViewer.sln'
-      - 'MandelbrotCore/MandelbrotCore.vcxproj'
-      - 'MandelbrotCore/Shaders/**'
-      - 'MandelbrotViewer.Cli/**'
-      - 'MandelbrotViewer/Package.appxmanifest'
-      - 'MandelbrotViewer/MandelbrotViewer.vcxproj'
-      - 'MandelbrotViewer/MandelbrotViewer.rc'
-      - 'MandelbrotViewer/packages.config'
-      - 'MandelbrotViewer/app.manifest'
-      - 'MandelbrotViewer/Assets/**'
+      - 'FractalStudio.sln'
+      - 'FractalCore/FractalCore.vcxproj'
+      - 'FractalCore/Shaders/**'
+      - 'FractalStudio.Cli/**'
+      - 'FractalStudio/Package.appxmanifest'
+      - 'FractalStudio/FractalStudio.vcxproj'
+      - 'FractalStudio/FractalStudio.rc'
+      - 'FractalStudio/packages.config'
+      - 'FractalStudio/app.manifest'
+      - 'FractalStudio/Assets/**'
   workflow_dispatch:
     inputs:
       version:
@@ -130,7 +130,7 @@ jobs:
           done
 
           MSIX_VERSION="$((10#${MAJOR})).$((10#${MINOR})).$((10#${PATCH})).$((10#${BUILD}))"
-          PACKAGE_NAME="${VAR_PACKAGE_NAME:-AnthonyLorelli.MandelbrotViewer}"
+          PACKAGE_NAME="${VAR_PACKAGE_NAME:-AnthonyLorelli.FractalStudio}"
           PUBLISHER="${VAR_PUBLISHER:-CN=AnthonyLorelli}"
 
           if [[ "${PACKAGE_NAME}" == *$'\n'* || "${PACKAGE_NAME}" == *$'\r'* || "${PUBLISHER}" == *$'\n'* || "${PUBLISHER}" == *$'\r'* ]]; then
@@ -192,7 +192,7 @@ jobs:
 
       - name: Restore NuGet packages
         if: steps.nuget-cache.outputs.cache-hit != 'true'
-        run: nuget restore MandelbrotViewer.sln -PackagesDirectory packages
+        run: nuget restore FractalStudio.sln -PackagesDirectory packages
 
       - name: Ensure C++ ARM64 build tools are installed
         if: matrix.platform == 'ARM64'
@@ -224,7 +224,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           .\packaging\Update-AppxManifest.ps1 `
-            -ManifestPath "MandelbrotViewer\Package.appxmanifest" `
+            -ManifestPath "FractalStudio\Package.appxmanifest" `
             -Version $env:MSIX_VERSION `
             -Publisher $env:MSIX_PUBLISHER `
             -PackageName $env:MSIX_PACKAGE_NAME
@@ -250,7 +250,7 @@ jobs:
             if ($latestSdk) { $targetSdk = $latestSdk.Name }
           }
 
-          msbuild MandelbrotViewer.Tests\MandelbrotViewer.Tests.vcxproj `
+          msbuild FractalStudio.Tests\FractalStudio.Tests.vcxproj `
             /p:Configuration=Release `
             /p:Platform=${{ matrix.platform }} `
             /p:SolutionDir="$PWD\" `
@@ -262,9 +262,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           if ('${{ matrix.run_tests }}' -eq 'true') {
-            $testExe = ".\${{ matrix.platform }}\Release\MandelbrotViewer.Tests.exe"
+            $testExe = ".\${{ matrix.platform }}\Release\FractalStudio.Tests.exe"
             if (-not (Test-Path $testExe)) {
-              $testExe = ".\MandelbrotViewer.Tests\${{ matrix.platform }}\Release\MandelbrotViewer.Tests.exe"
+              $testExe = ".\FractalStudio.Tests\${{ matrix.platform }}\Release\FractalStudio.Tests.exe"
             }
             if (-not (Test-Path $testExe)) {
               Write-Error "Test executable not found"
@@ -322,7 +322,7 @@ jobs:
           New-Item -ItemType Directory -Path $appPackagesDir -Force | Out-Null
 
           Write-Host "Building CLI console launcher (${{ matrix.platform }})..."
-          msbuild MandelbrotViewer.Cli\MandelbrotViewer.Cli.vcxproj `
+          msbuild FractalStudio.Cli\FractalStudio.Cli.vcxproj `
             /t:Build `
             /p:Configuration=Release `
             /p:Platform=${{ matrix.platform }} `
@@ -334,7 +334,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Write-Host "Building self-contained MSIX (${{ matrix.platform }}) with $toolsetArg and WindowsTargetPlatformVersion=$targetSdk"
-          msbuild MandelbrotViewer\MandelbrotViewer.vcxproj `
+          msbuild FractalStudio\FractalStudio.vcxproj `
             /t:Build `
             /p:Configuration=Release `
             /p:Platform=${{ matrix.platform }} `
@@ -356,7 +356,7 @@ jobs:
 
           $msix = Get-ChildItem -Path $appPackagesDir -Filter "*.msix" -Recurse | Select-Object -First 1
           if (-not $msix) {
-            $msix = Get-ChildItem -Path "MandelbrotViewer" -Filter "*.msix" -Recurse | Select-Object -First 1
+            $msix = Get-ChildItem -Path "FractalStudio" -Filter "*.msix" -Recurse | Select-Object -First 1
           }
           if (-not $msix) {
             Write-Error "No .msix package was generated for ${{ matrix.platform }}"
@@ -364,7 +364,7 @@ jobs:
           }
 
           New-Item -ItemType Directory -Path "msix-stage" -Force | Out-Null
-          $destName = "MandelbrotViewer_$($env:MSIX_VERSION)_${{ matrix.platform }}.msix"
+          $destName = "FractalStudio_$($env:MSIX_VERSION)_${{ matrix.platform }}.msix"
           $destPath = Join-Path "msix-stage" $destName
           Copy-Item -Path $msix.FullName -Destination $destPath -Force
           Write-Host "Staged MSIX: $destPath ($([math]::Round((Get-Item $destPath).Length / 1MB, 2)) MB)"
@@ -394,9 +394,9 @@ jobs:
             throw "AppxManifest.xml Identity mismatch!"
           }
 
-          $execAlias = $manifest.SelectSingleNode("//uap5:ExecutionAlias[@Alias='MandelbrotViewer.exe']", $ns)
+          $execAlias = $manifest.SelectSingleNode("//uap5:ExecutionAlias[@Alias='FractalStudio.exe']", $ns)
           if (-not $execAlias) {
-            throw "Expected uap5:ExecutionAlias for MandelbrotViewer.exe in AppxManifest.xml!"
+            throw "Expected uap5:ExecutionAlias for FractalStudio.exe in AppxManifest.xml!"
           }
 
           $pkgDeps = $manifest.SelectNodes('/ns:Package/ns:Dependencies/ns:PackageDependency', $ns)
@@ -409,11 +409,11 @@ jobs:
           }
 
           $inProc = $manifest.SelectNodes("//ns:Extension[@Category='windows.activatableClass.inProcessServer']", $ns)
-          $exeBytes = [System.IO.File]::ReadAllBytes((Join-Path $inspectDir 'MandelbrotViewer.exe'))
+          $exeBytes = [System.IO.File]::ReadAllBytes((Join-Path $inspectDir 'FractalStudio.exe'))
           $exeAscii = [System.Text.Encoding]::ASCII.GetString($exeBytes)
           $hasRegFreeWinRt = $exeAscii.Contains('activatableClass') -and $exeAscii.Contains('Microsoft.UI.Xaml')
           Write-Host "Registered InProcessServer extensions in AppxManifest.xml: $($inProc.Count)"
-          Write-Host "Embedded RegFree WinRT SxS manifest in MandelbrotViewer.exe: $hasRegFreeWinRt"
+          Write-Host "Embedded RegFree WinRT SxS manifest in FractalStudio.exe: $hasRegFreeWinRt"
           if (($inProc.Count -eq 0) -and (-not $hasRegFreeWinRt)) {
             Write-Host "--- AppxManifest.xml ---"
             Get-Content (Join-Path $inspectDir 'AppxManifest.xml') | Write-Host
@@ -422,8 +422,8 @@ jobs:
 
           $required = @(
             'AppxManifest.xml',
-            'MandelbrotViewer.exe',
-            'MandelbrotViewer.com',
+            'FractalStudio.exe',
+            'FractalStudio.com',
             'resources.pri',
             'Microsoft.UI.Xaml.dll',
             'vcruntime140.dll',
@@ -508,7 +508,7 @@ jobs:
 
           $version = $env:MSIX_VERSION
           $publisher = $env:MSIX_PUBLISHER
-          $bundleName = "MandelbrotViewer_${version}.msixbundle"
+          $bundleName = "FractalStudio_${version}.msixbundle"
           $releaseDir = Join-Path $PWD "release-assets"
           New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
           $bundlePath = Join-Path $releaseDir $bundleName
@@ -520,7 +520,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $pfxPath = Join-Path $env:RUNNER_TEMP "msix-signing.pfx"
-          $cerPath = Join-Path $releaseDir "MandelbrotViewer.cer"
+          $cerPath = Join-Path $releaseDir "FractalStudio.cer"
           $certMode = ""
           $pfxPassword = ""
           $x509 = $null
@@ -651,14 +651,14 @@ jobs:
           $escapedBundle = [Uri]::EscapeDataString($bundleName)
 
           if ($env:IS_PRERELEASE -eq 'true') {
-            $appInstallerUri = "https://github.com/$repo/releases/download/$escapedTag/MandelbrotViewer.appinstaller"
+            $appInstallerUri = "https://github.com/$repo/releases/download/$escapedTag/FractalStudio.appinstaller"
           } else {
-            $appInstallerUri = "https://github.com/$repo/releases/latest/download/MandelbrotViewer.appinstaller"
+            $appInstallerUri = "https://github.com/$repo/releases/latest/download/FractalStudio.appinstaller"
           }
           $mainBundleUri = "https://github.com/$repo/releases/download/$escapedTag/$escapedBundle"
 
           .\packaging\New-AppInstaller.ps1 `
-            -OutputPath "release-assets\MandelbrotViewer.appinstaller" `
+            -OutputPath "release-assets\FractalStudio.appinstaller" `
             -Version $version `
             -PackageName $env:MSIX_PACKAGE_NAME `
             -Publisher $env:MSIX_PUBLISHER `
@@ -704,7 +704,7 @@ jobs:
           if ($certMode -eq 'self-signed-ephemeral') {
             $lines += @(
               "",
-              "> **Tip:** Configure ``MSIX_CERT_BASE64`` and ``MSIX_CERT_PASSWORD`` repository secrets (generated once with ``packaging/New-SelfSignedCert.ps1 -PrintBase64``) so ``MandelbrotViewer.appinstaller`` auto-updates keep working across releases without re-trusting a new certificate."
+              "> **Tip:** Configure ``MSIX_CERT_BASE64`` and ``MSIX_CERT_PASSWORD`` repository secrets (generated once with ``packaging/New-SelfSignedCert.ps1 -PrintBase64``) so ``FractalStudio.appinstaller`` auto-updates keep working across releases without re-trusting a new certificate."
             )
           }
           $lines -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -712,7 +712,7 @@ jobs:
       - name: Upload MSIX release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: MandelbrotViewer-MSIX-${{ needs.prepare.outputs.msix_version }}
+          name: FractalStudio-MSIX-${{ needs.prepare.outputs.msix_version }}
           path: release-assets/*
           if-no-files-found: error
 
@@ -745,20 +745,20 @@ jobs:
             $notesLines += @(
               "",
               "### First-time certificate setup (self-signed build)",
-              "Because this build is signed with a self-signed certificate (thumbprint ``$thumbprint``), trust ``MandelbrotViewer.cer`` once before installing:",
-              "1. Download ``MandelbrotViewer.cer`` from the assets below.",
+              "Because this build is signed with a self-signed certificate (thumbprint ``$thumbprint``), trust ``FractalStudio.cer`` once before installing:",
+              "1. Download ``FractalStudio.cer`` from the assets below.",
               "2. Run PowerShell **as Administrator** and import it into the machine Trusted People store:",
               "   ``````powershell",
-              "   Import-Certificate -FilePath .\MandelbrotViewer.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople",
+              "   Import-Certificate -FilePath .\FractalStudio.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople",
               "   ``````",
-              "   *(Or double-click ``MandelbrotViewer.cer`` -> **Install Certificate** -> **Local Machine** -> **Place all certificates in the following store** -> **Trusted People**.)*"
+              "   *(Or double-click ``FractalStudio.cer`` -> **Install Certificate** -> **Local Machine** -> **Place all certificates in the following store** -> **Trusted People**.)*"
             )
           }
 
           $notesLines += @(
             "",
             "### Install the app",
-            "- **Auto-updating install (recommended):** Download and open ``MandelbrotViewer.appinstaller``.",
+            "- **Auto-updating install (recommended):** Download and open ``FractalStudio.appinstaller``.",
             "- **Direct / offline install:** Download and open ``$bundleName``.",
             "",
             "---",
@@ -796,7 +796,7 @@ jobs:
             $ghArgs = @(
               'release', 'create', $tag,
               '--target', $env:COMMIT_SHA,
-              '--title', "Mandelbrot Viewer $tag",
+              '--title', "Fractal Studio $tag",
               '--notes-file', $notesFile,
               '--generate-notes'
             )
