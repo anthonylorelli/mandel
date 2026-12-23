@@ -1,12 +1,12 @@
 # Feature Ideas — Fractal Studio
 
-Backlog of candidate features and architectural enhancements for `FractalStudio`, grounded in the current WinUI 3 / DirectCompute / C++20 codebase (including PR #73 config round-trip & navigation history, plus Features 1.2 & 4.3 persistent user library and perceptual/external palette tooling).
+Backlog of candidate features and architectural enhancements for `FractalStudio`, grounded in the current WinUI 3 / DirectCompute / C++20 codebase (including PR #73 config round-trip & navigation history, PR #77 persistent user library & perceptual/external palette tooling, and PR #78 Distance Estimation & Interior Coloring).
 
 ---
 
 ## Current Architecture Baseline
 
-- **Core Library (`FractalCore`)**: C++20 static library shared by the GUI app (`FractalStudio`), CLI console launcher (`FractalStudio.Cli` → `FractalStudio.com`), and unit tests (`255` tests in `FractalStudio.Tests`).
+- **Core Library (`FractalCore`)**: C++20 static library shared by the GUI app (`FractalStudio`), CLI console launcher (`FractalStudio.Cli` → `FractalStudio.com`), and unit tests (`265` tests in `FractalStudio.Tests`).
 - **Supported Fractals (8)**: Mandelbrot, Burning Ship, Tricorn, Celtic, Buffalo, Cubic Multibrot, Phoenix, Newton ($z^3 - 1 = 0$), driven by unified descriptor tables (`FractalCore/FractalCatalog.h/.cpp`).
 - **Compute Backends**:
   - **DirectCompute HLSL (`FractalCore/Shaders/*.hlsl`, `*.hlsli`)**: Build-time FXC-precompiled shaders (`Shallow*`, `Lds*`, `LdsBla*` + multi-pass `Stage0`/`Resume`, `DeepExp*` + multi-pass `Stage0`/`Resume`, and fused `Post*` / `GpuMoviePipeline`), orchestrated by `GpuComputeContext.cpp`, `GpuFractalSolver.cpp`, `GpuSolverPrep.cpp`, and `GpuMandelbrotBla.cpp` with automatic device-lost recovery.
@@ -27,6 +27,12 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 
 ### 1.3 Viewport Navigation History (Back / Forward) — ✅ Implemented
 - **Shipped (PR #73)**: Bounded navigation stack (`FractalCore/NavigationHistory.h/.cpp`) of `(fractal, center, zoom, julia)` snapshots with zoom coalescing, HUD toolbar Back/Forward buttons, `Alt+Left` / `Alt+Right` shortcuts, and mouse `XButton1` / `XButton2` support.
+
+### 1.4 `fractalstudio://` Deep Links, QR Cards & `.fractal` File Association
+- **Idea**: Register a custom `fractalstudio://view?...` URI protocol and `.fractal` file association in `Package.appxmanifest` encoding a compact base64url `ViewState` payload (with optional QR code stamp on exported prints), so a single link or file launches Fractal Studio straight into exact arbitrary-precision coordinates and palette settings.
+- **Why it fits**: Reuses `SerializeViewState` / `ApplyViewStateJson` and `MainWindow::ApplyImportedViewState` while making deep-zoom discoveries effortlessly shareable across chats, docs, and physical prints.
+- **Touchpoints**: `FractalStudio/Package.appxmanifest`, `FractalStudio/App.xaml.cpp`, `FractalStudio/MainWindow.xaml.cpp`, `FractalCore/ViewStateJson.h/.cpp`, `FractalCore/ImageExport.cpp`.
+- **Scope**: Small–Medium.
 
 ---
 
@@ -62,6 +68,32 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 - **Touchpoints**: `FractalCore/GpuComputeContext.cpp`, `FractalCore/GpuSolverTypes.h`, `FractalCore/GpuSolverPrep.cpp`, `FractalCore/GpuMandelbrotBla.h/.cpp`, `FractalCore/Shaders/PerturbDeepExpCommon.hlsli`, `FractalCore/Shaders/DeepExp*.hlsl`, `FractalCore/DeepZoomSolver.cpp`, `FractalCore/FractalCatalog.cpp`.
 - **Scope**: Large.
 
+### 2.5 Buddhabrot / Nebulabrot Progressive Density Renderer
+- **Idea**: Add a GPU-accelerated orbit-density rendering mode that samples millions of escaping trajectories and accumulates where their orbits *visit* into atomic 2D histogram buffers across three iteration-depth bands (mapped to R/G/B for Nebulabrot), refining progressively over time like a path tracer with log/tone-mapped exposure controls.
+- **Why it fits**: Produces ethereal, nebula-like visuals totally distinct from escape-time renders, fits naturally into DirectCompute `RWStructuredBuffer<uint>` / `InterlockedAdd` shaders, and reuses the existing PNG export and camera coordinate pipeline.
+- **Touchpoints**: `FractalCore/FractalConfig.h`, `FractalCore/GpuComputeContext.cpp`, `FractalCore/GpuFractalSolver.h/.cpp`, `FractalCore/Shaders/` (new Buddhabrot compute + tone-map shaders), `FractalCore/ImageExport.cpp`, `FractalStudio/MainWindow.xaml`.
+- **Scope**: Medium–Large.
+
+### 2.6 3D Raymarched Fractals & 3D DEM Heightfield Mode
+- **Idea**:
+  - **3D Raymarched Fractals**: GPU-raymarched distance-estimated 3D fractals (**Mandelbulb** with configurable power $p$, **Mandelbox**, and **4D Quaternion Julia** with a live $w$-slice slider) featuring an interactive orbit camera, soft shadows, ambient occlusion, and fly-through MP4 export.
+  - **3D DEM Heightfield Mode** (lighter stepping stone): Tilt the existing 2D fractal's DEM or smooth-potential buffer into a real-time 3D perspective terrain with cast shadows, specular highlights, and atmospheric depth fog.
+- **Why it fits**: Capitalizes on the `FractalStudio` identity, existing FXC DirectCompute infrastructure, and hardware Media Foundation movie export pipeline.
+- **Touchpoints**: `FractalCore/FractalConfig.h`, `FractalCore/GpuComputeContext.cpp`, `FractalCore/Shaders/` (new raymarch / heightfield shaders), `FractalCore/MovieExport.cpp`, `FractalStudio/MainWindow.xaml`, `FractalStudio/MainWindow.Navigation.cpp`.
+- **Scope**: Medium (Heightfield) – Large (Full 3D Raymarcher).
+
+### 2.7 Custom Formula Sandbox (Live Expression Editor)
+- **Idea**: Allow users to type arbitrary complex iteration formulas (e.g., `z^4 - z^2 + c`, `sin(z) + c`, `exp(z) + c`, or arbitrary Newton polynomials $P(z)$) compiled into a safe expression bytecode VM with two live parameter sliders (`a`, `b`) and instant viewport preview, persisted cleanly in `ViewState` JSON and bookmarks.
+- **Why it fits**: Breaks beyond the 8 hardcoded `FractalType` formulas for open-ended mathematical experimentation while keeping `FractalCore` self-contained without requiring a runtime shader compiler (`d3dcompiler`).
+- **Touchpoints**: `FractalCore/FractalConfig.h`, `FractalCore/FractalFormulas.h`, `FractalCore/FractalEngine.cpp`, `FractalCore/ViewState.h`, `FractalCore/ViewStateJson.cpp`, `FractalStudio/MainWindow.xaml`.
+- **Scope**: Medium–Large.
+
+### 2.8 Snap to Nearest Minibrot / Spiral Center (Parameter-Space Newton Finder)
+- **Idea**: Add a right-click / toolbar action that runs parameter-space Newton's method ($f^p(0; c) = 0$) from a clicked point or visible neighborhood to lock onto the exact 1088-bit center of the nearest hidden minibrot nucleus or Misiurewicz spiral center, reporting its detected period $p$.
+- **Why it fits**: Eliminates tedious manual hunting when framing symmetrical deep-zoom stills or zoom movies, reusing `HighPrecision.h` (`BigFloat`), `FractalFormulas.h`, and `AutoExplore.cpp` / `MoviePlan`.
+- **Touchpoints**: `FractalCore/AutoExplore.h/.cpp`, `FractalCore/HighPrecision.h`, `FractalCore/FractalFormulas.h`, `FractalStudio/MainWindow.Navigation.cpp`, `FractalStudio/MainWindow.xaml`.
+- **Scope**: Medium.
+
 ---
 
 ## 3. Export, Video & Rendering Pipeline
@@ -92,6 +124,21 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 - **Touchpoints**: `FractalCore/MoviePlan.h/.cpp`, `FractalCore/MfEncoderSession.h/.cpp`, `FractalCore/Mp4Muxer.h/.cpp`, `FractalCore/VideoBitstream.h/.cpp`, `FractalCore/MovieCliParser.cpp`, `FractalStudio/ExportDialogController.cpp`.
 - **Scope**: Medium.
 
+### 3.5 Photographic Finishing, Surface Materials & Gallery Print Cards
+- **Idea**:
+  - **Surface Material Presets**: Extend Sobel 3D directional lighting with specular/Blinn-Phong, metallic, and thin-film iridescent shading (e.g., Matte Clay, Glossy Porcelain, Brushed Gold, Pearlescent).
+  - **DEM Filament Bloom & Blue-Noise Dithering**: Add optional soft HDR-style glow driven by DEM proximity plus triangular/blue-noise dithering to eliminate subtle 8-bit gradient banding on-screen and in 8-bit exports.
+  - **Gallery Print Card Export**: Optional minimalist museum mat/border framing on PNG exports with formula name, coordinates, and zoom level cleanly typeset in the margin.
+- **Why it fits**: Layers cleanly onto the existing post-processing pass in `PostResolveAndBlend.hlsl`, `ColorTheme.cpp`, and `ImageExport.cpp` without touching fractal iteration solvers.
+- **Touchpoints**: `FractalCore/ColorTheme.h/.cpp`, `FractalCore/PaletteSettings.h`, `FractalCore/Shaders/PostResolveAndBlend.hlsl`, `FractalCore/ImageExport.cpp`, `FractalCore/ViewState.h`, `FractalStudio/ExportDialogController.cpp`.
+- **Scope**: Medium.
+
+### 3.6 Zero-Readback `SwapChainPanel` & True Windows HDR (scRGB FP16)
+- **Idea**: Replace the live viewport's GPU-to-CPU readback and `WriteableBitmap` upload path with direct Direct3D 11 presentation into a WinUI `SwapChainPanel`, adding optional `DXGI_FORMAT_R16G16B16A16_FLOAT` **HDR / Wide-Color (Display P3 / scRGB)** output on HDR displays.
+- **Why it fits**: Eliminates CPU readback/upload stalls in `MainWindow.xaml.cpp`, enables 120+ FPS GPU-native palette cycling and post-FX, and lets OKLCh palettes and DEM highlights render beyond the 8-bit sRGB gamut on HDR/OLED Windows 11 monitors.
+- **Touchpoints**: `FractalCore/GpuComputeContext.cpp`, `FractalCore/GpuFractalSolver.h/.cpp`, `FractalCore/Shaders/PostResolveAndBlend.hlsl`, `FractalStudio/MainWindow.xaml`, `FractalStudio/MainWindow.xaml.cpp`, `FractalStudio/ViewportInteractionHelper.h/.cpp`.
+- **Scope**: Large.
+
 ---
 
 ## 4. Interactive Exploration & Visualization
@@ -120,6 +167,28 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 - **Touchpoints**: `FractalCore/ColorTheme.cpp`, `FractalStudio/MainWindow.xaml`, `FractalStudio/PaletteEditorController.h/.cpp`, `FractalStudio/MainWindow.xaml.cpp`.
 - **Scope**: Small–Medium.
 
+### 4.5 Drop-a-Photo Palette Extractor & Image-Mapped Orbit Traps
+- **Idea**:
+  - **Palette Extraction from Any Image**: Drag any photograph, painting, or movie still onto the palette editor to extract a balanced 5–8 stop palette in OKLab space (via k-means or median-cut quantization, sorted by luminance or hue).
+  - **Image-Mapped Orbit Traps**: Extend Orbit Traps beyond geometric `Point`/`Cross`/`Ring` shapes to sample an arbitrary user-loaded PNG/logo texture at each orbit coordinate $z_n$, producing tiled Escher-like fractal artwork.
+- **Why it fits**: Builds directly on the OKLab/OKLCh pipeline in `PaletteTools.cpp` and the existing `OrbitColorAccumulator` / `OrbitColor.hlsli` orbit-trap architecture.
+- **Touchpoints**: `FractalCore/PaletteTools.h/.cpp`, `FractalCore/FractalFormulas.h`, `FractalCore/Shaders/OrbitColor.hlsli`, `FractalCore/GpuComputeContext.cpp`, `FractalStudio/PaletteEditorController.h/.cpp`.
+- **Scope**: Medium.
+
+### 4.6 Audio-Reactive Visualizer (WASAPI Loopback) & Movie Soundtracks
+- **Idea**:
+  - **Live Audio-Reactive Mode**: Capture Windows system audio via WASAPI loopback (no microphone or external hardware needed) and map real-time FFT bass/mid/treble energy to palette phase velocity, 3D lighting strength/azimuth, or gentle Julia parameter `c` modulation along the cardioid.
+  - **Movie Audio Muxing**: Allow attaching an `.mp3`/`.wav`/`.aac` soundtrack during Zoom Movie Export (muxed directly into the MP4 container with optional audio-driven palette or zoom-speed curves).
+- **Why it fits**: Pairs naturally with `F11` chrome-free full-screen mode, live 40+ FPS palette cycling, and the existing `Mp4Muxer.cpp` / `MovieWriter.cpp` pipeline.
+- **Touchpoints**: `FractalCore/Mp4Muxer.h/.cpp`, `FractalCore/MovieWriter.cpp`, `FractalCore/MoviePlan.h/.cpp`, `FractalStudio/MainWindow.xaml.cpp`, `FractalStudio/ZoomAnimationController.h/.cpp`, `FractalStudio/ExportDialogController.cpp`.
+- **Scope**: Medium–Large.
+
+### 4.7 Ambient Gallery / Screensaver Mode
+- **Idea**: Add a one-click zero-chrome ambient loop mode that smoothly journeys through curated or saved user bookmarks, cross-fading palettes and drifting through Julia tours with configurable dwell and transition pacing—ideal for secondary monitors or living-room displays.
+- **Why it fits**: Orchestrates existing `UserLibrary` bookmarks, `FractalCatalog` landmarks, `ZoomAnimationController`, `JuliaTour.h`, and `ColorTheme` interpolation with minimal engine changes.
+- **Touchpoints**: `FractalCore/UserLibrary.h`, `FractalCore/JuliaTour.h`, `FractalStudio/ZoomAnimationController.h/.cpp`, `FractalStudio/JuliaCompanionController.cpp`, `FractalStudio/MainWindow.xaml.cpp`.
+- **Scope**: Small–Medium.
+
 ---
 
 ## 5. Desktop Integration, CLI & Power-User Ergonomics
@@ -144,10 +213,16 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 - **Touchpoints**: `FractalStudio/MainWindow.xaml`, `FractalStudio/MainWindow.xaml.cpp`, `FractalStudio/MainWindow.Navigation.cpp`, `FractalCore/FractalCatalog.h`.
 - **Scope**: Small–Medium.
 
+### 5.4 Precision Touchpad Pinch-Zoom, Multi-Touch & Gamepad "Flight Mode"
+- **Idea**: Add native WinUI `ManipulationDelta` two-finger pan and cursor-centered pinch-to-zoom for laptops and touchscreens, plus an optional Xbox/controller analog flight mode (left stick pan, triggers zoom in/out, right stick morph Julia `c` or sweep 3D light azimuth, bumpers cycle presets/bookmarks) tailored for `F11` full-screen exploration.
+- **Why it fits**: `MainWindow.Navigation.cpp` currently handles mouse and keyboard input only; continuous analog velocity maps directly onto `ZoomAnimationController` and `ViewportNavigation`.
+- **Touchpoints**: `FractalStudio/MainWindow.Navigation.cpp`, `FractalStudio/MainWindow.xaml`, `FractalStudio/ZoomAnimationController.h/.cpp`, `FractalStudio/JuliaCompanionController.cpp`, `FractalCore/ViewportNavigation.cpp`.
+- **Scope**: Small–Medium.
+
 ---
 
 ## Suggested Next Sequence
 
-1. **Flagship Rendering Upgrade (`2.1` or `2.2`)**: Distance Estimation (DEM) & Interior Coloring — or Viewport Rotation & Rotational Movies.
-2. **Interactive Visualization Polish (`4.1`, `4.2`, or `4.4`)**: Live Orbit & Period Inspector Overlay, Deep-Zoom Minimap Inset, or Side-by-Side Comparison Split View.
-3. **Export & Power-User Workflows (`3.1`, `3.3`, or `5.3`)**: 16-bit PNG Still Export, Batch Render Queue (`--export-batch`), or `Ctrl+K` Command Palette.
+1. **Flagship Rendering or Presentation Upgrade (`2.2`, `2.5`, `2.6`, or `3.6`)**: Viewport Rotation & Rotational Movies, Buddhabrot / Nebulabrot Progressive Density Renderer, 3D Raymarched Fractals / 3D DEM Heightfield, or Zero-Readback `SwapChainPanel` + Windows HDR (scRGB FP16).
+2. **Artistic Craft & Interactive Exploration (`3.5`, `4.1`, `4.2`, `4.5`, or `4.6`)**: Photographic Materials / DEM Bloom / Gallery Print Cards, Live Orbit & Period Inspector, Deep-Zoom Minimap, Drop-a-Photo Palette Extractor & Image Orbit Traps, or Audio-Reactive WASAPI Visualizer.
+3. **Deep-Zoom Discovery, Export & Power-User Workflows (`1.4`, `2.8`, `3.1`, `3.3`, or `5.3`)**: `fractalstudio://` Deep Links, Snap-to-Minibrot Newton Finder, 16-bit PNG Export, Batch Render Queue (`--export-batch`), or `Ctrl+K` Command Palette.
