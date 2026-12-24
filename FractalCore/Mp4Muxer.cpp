@@ -240,6 +240,7 @@ namespace Fractal::detail
     void Mp4FileWriter::Open(const std::wstring& path, MovieCodec codec)
     {
         m_entries.clear();
+        m_audioEntries.clear();
         m_file.exceptions(std::ios::failbit | std::ios::badbit);
         m_file.open(std::filesystem::path(path), std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
         const auto ftyp = Box("ftyp");
@@ -264,6 +265,17 @@ namespace Fractal::detail
         Bytes(data, size);
     }
 
+    void Mp4FileWriter::WriteAudioSample(const uint8_t* data, size_t size, uint32_t durationSamples)
+    {
+        if (!data || size == 0 || durationSamples == 0) return;
+        m_audioEntries.push_back({
+            Pos(),
+            static_cast<uint32_t>(size),
+            durationSamples
+        });
+        Bytes(data, size);
+    }
+
     void Mp4FileWriter::Finalize(
         int width,
         int height,
@@ -271,12 +283,21 @@ namespace Fractal::detail
         MovieCodec codec,
         const std::vector<uint8_t>& vps,
         const std::vector<uint8_t>& sps,
-        const std::vector<uint8_t>& pps)
+        const std::vector<uint8_t>& pps,
+        const Mp4AudioConfig* audioConfig)
     {
         if (m_entries.empty() || sps.empty() || pps.empty() || (codec == MovieCodec::Hevc && vps.empty()))
             throw std::runtime_error("Video encoder did not produce valid MP4 stream headers.");
         if (sps.size() > 65535u || pps.size() > 65535u || vps.size() > 65535u)
             throw std::runtime_error("Video parameter set exceeds 16-bit MP4 box length limit.");
+
+        const bool hasAudio =
+            audioConfig != nullptr &&
+            !m_audioEntries.empty() &&
+            !audioConfig->audioSpecificConfig.empty() &&
+            audioConfig->audioSpecificConfig.size() <= 64u &&
+            audioConfig->sampleRate > 0 &&
+            audioConfig->channels > 0;
 
         bool hasCompositionOffsets = false;
         int32_t minCts = m_entries[0].ctsOffset;
@@ -294,7 +315,7 @@ namespace Fractal::detail
 
         const auto count = static_cast<uint32_t>(m_entries.size());
         const auto moov = Box("moov");
-        const auto mvhd = Box("mvhd"); U32(0); Zero(8); U32(static_cast<uint32_t>(fps)); U32(count); U32(1u << 16); U16(0x100); Zero(10); Matrix(); Zero(24); U32(2); End(mvhd);
+        const auto mvhd = Box("mvhd"); U32(0); Zero(8); U32(static_cast<uint32_t>(fps)); U32(count); U32(1u << 16); U16(0x100); Zero(10); Matrix(); Zero(24); U32(hasAudio ? 3u : 2u); End(mvhd);
         const auto trak = Box("trak");
         const auto tkhd = Box("tkhd"); U32(3); Zero(8); U32(1); U32(0); U32(count); Zero(16); Matrix(); U32(static_cast<uint32_t>(width) << 16); U32(static_cast<uint32_t>(height) << 16); End(tkhd);
         if (hasCompositionOffsets && firstMediaTime > 0)
@@ -443,7 +464,114 @@ namespace Fractal::detail
         for (const auto& e : m_entries) U64(e.offset);
         End(co64);
 
-        End(stbl); End(minf); End(mdia); End(trak); End(moov);
+        End(stbl); End(minf); End(mdia); End(trak);
+
+        // Optional Track 2: AAC-LC Audio (mp4a + ISO 14496-14 esds + 64-bit co64)
+        if (hasAudio)
+        {
+            uint64_t totalAudioSamples64 = 0;
+            for (const auto& e : m_audioEntries)
+            {
+                totalAudioSamples64 += e.durationSamples;
+            }
+            const uint32_t totalAudioSamples = static_cast<uint32_t>(
+                std::min<uint64_t>(totalAudioSamples64, 0xFFFFFFFFULL));
+            const uint32_t audioMovieDuration = static_cast<uint32_t>(std::clamp<int64_t>(
+                std::llround(static_cast<double>(totalAudioSamples64) * static_cast<double>(fps) /
+                             static_cast<double>(audioConfig->sampleRate)),
+                1,
+                static_cast<int64_t>(count)));
+
+            const auto aTrak = Box("trak");
+            const auto aTkhd = Box("tkhd");
+            U32(3); Zero(8); U32(2); U32(0); U32(audioMovieDuration);
+            Zero(8); U16(0); U16(1); U16(0x0100); U16(0); // volume = 1.0 (fixed 8.8)
+            Matrix(); U32(0); U32(0);
+            End(aTkhd);
+
+            const auto aMdia = Box("mdia");
+            const auto aMdhd = Box("mdhd");
+            U32(0); Zero(8); U32(audioConfig->sampleRate); U32(totalAudioSamples); U16(0x55c4); U16(0);
+            End(aMdhd);
+
+            const auto aHdlr = Box("hdlr");
+            U32(0); U32(0); Four("soun"); Zero(12); Bytes("Sound\0", 6);
+            End(aHdlr);
+
+            const auto aMinf = Box("minf");
+            const auto smhd = Box("smhd"); U32(0); U16(0); U16(0); End(smhd);
+            const auto aDinf = Box("dinf"); const auto aDref = Box("dref"); U32(0); U32(1);
+            const auto aUrl = Box("url "); U32(1); End(aUrl); End(aDref); End(aDinf);
+
+            const auto aStbl = Box("stbl");
+            const auto aStsd = Box("stsd"); U32(0); U32(1);
+            const auto mp4a = Box("mp4a");
+            Zero(6); U16(1); Zero(8);
+            U16(audioConfig->channels);
+            U16(16); // sampleSize
+            U16(0); U16(0);
+            U32(audioConfig->sampleRate << 16);
+
+            const auto& asc = audioConfig->audioSpecificConfig;
+            const auto esds = Box("esds");
+            U32(0); // FullBox version 0, flags 0
+            U8(0x03); // ES_DescrTag
+            U8(static_cast<uint8_t>(23u + asc.size()));
+            U16(0x0002); // ES_ID
+            U8(0x00);    // flags
+            U8(0x04); // DecoderConfigDescrTag
+            U8(static_cast<uint8_t>(15u + asc.size()));
+            U8(0x40); // objectTypeIndication = MPEG-4 Audio (ISO/IEC 14496-3)
+            U8(0x15); // streamType = AudioStream (5 << 2 | 1)
+            U8(0x00); U8(0x18); U8(0x00); // bufferSizeDB = 6144
+            U32(audioConfig->maxBitrate > 0 ? audioConfig->maxBitrate : 192000u);
+            U32(audioConfig->avgBitrate > 0 ? audioConfig->avgBitrate : 192000u);
+            U8(0x05); // DecSpecificInfoTag
+            U8(static_cast<uint8_t>(asc.size()));
+            Bytes(asc.data(), asc.size());
+            U8(0x06); // SLConfigDescrTag
+            U8(0x01);
+            U8(0x02); // Predefined MP4
+            End(esds);
+            End(mp4a);
+            End(aStsd);
+
+            std::vector<std::pair<uint32_t, uint32_t>> sttsRuns;
+            sttsRuns.reserve(4);
+            for (const auto& e : m_audioEntries)
+            {
+                if (!sttsRuns.empty() && sttsRuns.back().second == e.durationSamples)
+                {
+                    ++sttsRuns.back().first;
+                }
+                else
+                {
+                    sttsRuns.emplace_back(1u, e.durationSamples);
+                }
+            }
+            const auto aStts = Box("stts");
+            U32(0);
+            U32(static_cast<uint32_t>(sttsRuns.size()));
+            for (const auto& [runCount, delta] : sttsRuns)
+            {
+                U32(runCount);
+                U32(delta);
+            }
+            End(aStts);
+
+            const auto audioCount = static_cast<uint32_t>(m_audioEntries.size());
+            const auto aStsc = Box("stsc"); U32(0); U32(1); U32(1); U32(1); U32(1); End(aStsc);
+            const auto aStsz = Box("stsz"); U32(0); U32(0); U32(audioCount);
+            for (const auto& e : m_audioEntries) U32(e.bytes);
+            End(aStsz);
+            const auto aCo64 = Box("co64"); U32(0); U32(audioCount);
+            for (const auto& e : m_audioEntries) U64(e.offset);
+            End(aCo64);
+
+            End(aStbl); End(aMinf); End(aMdia); End(aTrak);
+        }
+
+        End(moov);
         m_file.flush();
         m_file.close();
     }

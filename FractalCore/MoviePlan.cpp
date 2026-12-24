@@ -69,4 +69,39 @@ namespace Fractal
         if (cancel.load(std::memory_order_relaxed)) { m_autoTargets.clear(); return false; }
         return true;
     }
+
+    bool MoviePlan::PrepareAudioTimeline(const std::atomic<bool>& cancel, DecodedAudioTrack* outDecodedTrack)
+    {
+        Validate();
+        m_audioFrames.clear();
+        if (outDecodedTrack) *outDecodedTrack = {};
+        if (audioPath.empty()) return true;
+        if (cancel.load(std::memory_order_relaxed)) return false;
+
+        DecodedAudioTrack decoded = LoadAudioTrack(
+            audioPath,
+            audioStartOffsetSeconds,
+            static_cast<double>(seconds),
+            &cancel);
+        if (cancel.load(std::memory_order_relaxed)) return false;
+        if (decoded.Empty())
+        {
+            throw std::runtime_error("Selected audio track contains no audible samples at the requested offset.");
+        }
+
+        if (audioReactEnabled)
+        {
+            m_audioFrames = BuildMovieAudioTimeline(
+                decoded,
+                fps,
+                FrameCount(),
+                audioReactivity,
+                start.juliaSet);
+        }
+        if (outDecodedTrack)
+        {
+            *outDecodedTrack = std::move(decoded);
+        }
+        return !cancel.load(std::memory_order_relaxed);
+    }
 }

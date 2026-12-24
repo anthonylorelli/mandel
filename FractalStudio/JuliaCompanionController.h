@@ -61,6 +61,8 @@ namespace winrt::FractalStudio::implementation
         void RefreshSettings();
         void Render(bool continueTravel = false);
         void OnRenderCompleted();
+        void ApplyAudioJuliaModulation(double offsetX, double offsetY, double tourSpeedMult, bool enablePerturb);
+        void ClearAudioJuliaModulation();
 
         // Viewport pointer & button handlers
         void OnPointerPressed(winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
@@ -98,5 +100,12 @@ namespace winrt::FractalStudio::implementation
         bool m_travelWaiting{ false };
         double m_travelSpeed{ 1.0 };
         std::chrono::steady_clock::time_point m_travelLastAdvance{};
+
+        // Non-destructive live audio modulation state
+        bool m_audioAnchorActive{ false };
+        Fractal::BigFloat m_audioBaseJuliaX{};
+        Fractal::BigFloat m_audioBaseJuliaY{};
+        double m_audioTourSpeedMultiplier{ 1.0 };
+        std::chrono::steady_clock::time_point m_lastAudioJuliaSubmit{};
     };
 }

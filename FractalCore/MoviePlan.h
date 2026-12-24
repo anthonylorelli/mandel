@@ -1,4 +1,6 @@
 #pragma once
+#include "AudioReactivity.h"
+#include "AudioTrack.h"
 #include "FractalEngine.h"
 #include "PaletteSettings.h"
 #include "MovieWriter.h"
@@ -7,6 +9,8 @@
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace Fractal
 {
@@ -41,6 +45,13 @@ namespace Fractal
         int baseIterations{500};
         uint64_t targetSeed{1};
 
+        // Optional audio soundtrack & deterministic audio-reactive timeline settings
+        std::wstring audioPath;
+        double audioStartOffsetSeconds{0.0};
+        bool audioReactEnabled{true};
+        bool audioMuxEnabled{true};
+        AudioReactivitySettings audioReactivity{};
+
         static double EndZoomForSpeed(double startZoom, bool zoomIn, double speed, int seconds)
         {
             if (!std::isfinite(startZoom) || startZoom < FractalEngine::MinZoom || startZoom > FractalEngine::MaxZoom ||
@@ -57,6 +68,14 @@ namespace Fractal
             endZoom = EndZoomForSpeed(start.zoom, zoomIn, speed, seconds);
         }
 
+        bool HasAudioTrack() const noexcept { return !audioPath.empty(); }
+        bool HasAudioColorOrJuliaModulation() const noexcept
+        {
+            if ((!HasAudioTrack() && m_audioFrames.empty()) || !audioReactEnabled) return false;
+            return audioReactivity.HasPaletteOrLightingModulation() ||
+                   (start.juliaSet && audioReactivity.juliaAmount > 1e-4f);
+        }
+
         // Prepared once on the export worker. CameraAt remains a pure lookup for all
         // render bands, shutter samples, and out-of-order frame requests afterwards.
         struct AutoTarget
@@ -67,26 +86,103 @@ namespace Fractal
         bool PrepareAutoTargets(const std::atomic<bool>& cancel);
         const std::vector<AutoTarget>& AutoTargets() const { return m_autoTargets; }
 
+        bool PrepareAudioTimeline(const std::atomic<bool>& cancel, DecodedAudioTrack* outDecodedTrack = nullptr);
+        void SetPreparedAudioTimeline(std::vector<MovieAudioFrame> frames) { m_audioFrames = std::move(frames); }
+        const std::vector<MovieAudioFrame>& AudioTimeline() const noexcept { return m_audioFrames; }
+
         uint32_t FrameCount() const { return static_cast<uint32_t>(static_cast<uint64_t>(fps) * seconds); }
+
+        MovieAudioFrame SampleAudioFrameAt(double frameIndex) const noexcept
+        {
+            MovieAudioFrame out{};
+            const uint32_t count = FrameCount();
+            out.zoomProgress = (count <= 1) ? 0.0 : std::clamp(frameIndex / (count - 1.0), 0.0, 1.0);
+            if (!audioReactEnabled || m_audioFrames.empty()) return out;
+            if (m_audioFrames.size() == 1) return m_audioFrames[0];
+
+            const double clamped = std::clamp(frameIndex, 0.0, static_cast<double>(m_audioFrames.size() - 1));
+            const size_t i0 = static_cast<size_t>(std::floor(clamped));
+            const size_t i1 = std::min(m_audioFrames.size() - 1, i0 + 1);
+            const double frac = clamped - static_cast<double>(i0);
+            const auto& a = m_audioFrames[i0];
+            const auto& b = m_audioFrames[i1];
+
+            auto lerpWrap = [frac](float v0, float v1, float period) noexcept -> float
+            {
+                double d = static_cast<double>(v1) - static_cast<double>(v0);
+                const double half = 0.5 * static_cast<double>(period);
+                if (d > half) d -= period;
+                else if (d < -half) d += period;
+                double v = std::fmod(static_cast<double>(v0) + d * frac, static_cast<double>(period));
+                if (v < 0.0) v += period;
+                return static_cast<float>(v);
+            };
+
+            out.phaseOffsetDelta = lerpWrap(a.phaseOffsetDelta, b.phaseOffsetDelta, 1.0f);
+            out.frequencyScale = static_cast<float>(a.frequencyScale + (b.frequencyScale - a.frequencyScale) * frac);
+            out.lightStrengthScale = static_cast<float>(a.lightStrengthScale + (b.lightStrengthScale - a.lightStrengthScale) * frac);
+            out.lightAzimuthDeltaDeg = lerpWrap(a.lightAzimuthDeltaDeg, b.lightAzimuthDeltaDeg, 360.0f);
+            out.zoomProgress = a.zoomProgress + (b.zoomProgress - a.zoomProgress) * frac;
+            out.juliaOffsetX = a.juliaOffsetX + (b.juliaOffsetX - a.juliaOffsetX) * frac;
+            out.juliaOffsetY = a.juliaOffsetY + (b.juliaOffsetY - a.juliaOffsetY) * frac;
+            return out;
+        }
+
+        double ProgressAt(double frameIndex) const noexcept
+        {
+            const uint32_t count = FrameCount();
+            if (count <= 1) return 0.0;
+            if (audioReactEnabled && !m_audioFrames.empty() && audioReactivity.zoomSurgeAmount > 1e-4f)
+            {
+                return std::clamp(SampleAudioFrameAt(frameIndex).zoomProgress, 0.0, 1.0);
+            }
+            return std::clamp(frameIndex / (count - 1.0), 0.0, 1.0);
+        }
+
         double ZoomAt(double frameIndex) const noexcept
         {
             const uint32_t count = FrameCount();
             if (count <= 1) return start.zoom;
-            const double t = std::clamp(frameIndex / (count - 1.0), 0.0, 1.0);
+            const double t = ProgressAt(frameIndex);
             if (t <= 0.0) return start.zoom;
             if (t >= 1.0) return endZoom;
             const double range = std::log(endZoom) - std::log(start.zoom);
             return std::exp(std::log(start.zoom) + range * t);
         }
+
         float PhaseAt(double frameIndex) const noexcept
         {
-            if (cycleSpeed == 0.0f || fps <= 0) return palette.phaseOffset;
-            const double shifted = static_cast<double>(palette.phaseOffset) +
-                (frameIndex / static_cast<double>(fps)) * static_cast<double>(cycleSpeed);
+            double shifted = static_cast<double>(palette.phaseOffset);
+            if (cycleSpeed != 0.0f && fps > 0)
+            {
+                shifted += (frameIndex / static_cast<double>(fps)) * static_cast<double>(cycleSpeed);
+            }
+            if (audioReactEnabled && !m_audioFrames.empty())
+            {
+                shifted += static_cast<double>(SampleAudioFrameAt(frameIndex).phaseOffsetDelta);
+            }
             const double wrapped = shifted - std::floor(shifted);
             const float result = static_cast<float>(wrapped);
             return (result >= 1.0f) ? 0.0f : result;
         }
+
+        PaletteSettings EffectivePaletteAt(double frameIndex) const
+        {
+            PaletteSettings out = palette;
+            out.phaseOffset = PhaseAt(frameIndex);
+            if (audioReactEnabled && !m_audioFrames.empty())
+            {
+                const auto af = SampleAudioFrameAt(frameIndex);
+                AudioModulationState mod{};
+                mod.phaseDelta = 0.0f; // Already incorporated into out.phaseOffset above
+                mod.frequencyScale = af.frequencyScale;
+                mod.lightStrengthScale = af.lightStrengthScale;
+                mod.lightAzimuthDeltaDeg = af.lightAzimuthDeltaDeg;
+                out = ApplyAudioModulationToPalette(out, mod);
+            }
+            return out;
+        }
+
         void Validate() const
         {
             if (width < 1 || height < 1 || width > 7680 || height > 4320 ||
@@ -104,6 +200,10 @@ namespace Fractal
                 throw std::invalid_argument("Invalid 3D directional lighting parameters.");
             if (autoRetarget && (endZoom <= start.zoom || start.juliaSet))
                 throw std::invalid_argument("Auto-Pick Target requires zooming in on a fractal's main view.");
+            if (!std::isfinite(audioStartOffsetSeconds) || audioStartOffsetSeconds < 0.0)
+                throw std::invalid_argument("Audio start offset must be a non-negative finite number of seconds.");
+            if (HasAudioTrack() && !audioReactEnabled && !audioMuxEnabled)
+                throw std::invalid_argument("Audio soundtrack requires reactivity and/or MP4 audio muxing to be enabled.");
         }
 
         void ValidateForEncoding() const
@@ -119,14 +219,19 @@ namespace Fractal
             camera.width = width; camera.height = height;
             camera.renderStride = 1;
             camera.edgeRefine = false;
-            const uint32_t totalFrames = FrameCount();
-            const double t = (totalFrames <= 1) ? 0.0 : std::clamp(frameIndex / (totalFrames - 1.0), 0.0, 1.0);
+            const double t = ProgressAt(frameIndex);
             const double range = std::log(endZoom) - std::log(start.zoom);
             camera.zoom = ZoomAt(frameIndex);
             if (autoScaleIterations)
             {
                 camera.maxIterations = FractalEngine::RecommendMaxIterations(
                     camera.zoom, camera.fractalType, baseIterations);
+            }
+            if (camera.juliaSet && audioReactEnabled && !m_audioFrames.empty() && audioReactivity.juliaAmount > 1e-4f)
+            {
+                const auto af = SampleAudioFrameAt(frameIndex);
+                camera.juliaX = start.juliaX + BigFloat(af.juliaOffsetX);
+                camera.juliaY = start.juliaY + BigFloat(af.juliaOffsetY);
             }
             if (autoRetarget)
             {
@@ -160,6 +265,7 @@ namespace Fractal
 
     private:
         std::vector<AutoTarget> m_autoTargets;
+        std::vector<MovieAudioFrame> m_audioFrames;
 
         AutoTarget AdvanceAutoTarget(const AutoTarget& anchor, double progress) const
         {

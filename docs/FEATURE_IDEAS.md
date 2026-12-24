@@ -175,13 +175,14 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 - **Touchpoints**: `FractalCore/PaletteTools.h/.cpp`, `FractalCore/FractalFormulas.h`, `FractalCore/Shaders/OrbitColor.hlsli`, `FractalCore/GpuComputeContext.cpp`, `FractalStudio/PaletteEditorController.h/.cpp`.
 - **Scope**: Medium.
 
-### 4.6 Audio-Reactive Visualizer (WASAPI Loopback) & Movie Soundtracks
+### 4.6 Audio-Reactive Visualizer (WASAPI Loopback) & Movie Soundtracks — ✅ Implemented
 - **Idea**:
   - **Live Audio-Reactive Mode**: Capture Windows system audio via WASAPI loopback (no microphone or external hardware needed) and map real-time FFT bass/mid/treble energy to palette phase velocity, 3D lighting strength/azimuth, or gentle Julia parameter `c` modulation along the cardioid.
   - **Movie Audio Muxing**: Allow attaching an `.mp3`/`.wav`/`.aac` soundtrack during Zoom Movie Export (muxed directly into the MP4 container with optional audio-driven palette or zoom-speed curves).
-- **Why it fits**: Pairs naturally with `F11` chrome-free full-screen mode, live 40+ FPS palette cycling, and the existing `Mp4Muxer.cpp` / `MovieWriter.cpp` pipeline.
-- **Touchpoints**: `FractalCore/Mp4Muxer.h/.cpp`, `FractalCore/MovieWriter.cpp`, `FractalCore/MoviePlan.h/.cpp`, `FractalStudio/MainWindow.xaml.cpp`, `FractalStudio/ZoomAnimationController.h/.cpp`, `FractalStudio/ExportDialogController.cpp`.
-- **Scope**: Medium–Large.
+- **Shipped**:
+  - **Portable DSP & Modulation Engine (`FractalCore/AudioReactivity.h/.cpp`)**: 2048-pt Hann-windowed Radix-2 FFT with 32-bar logarithmic spectrum, bass/mid/treble energy bands, `-65 dBFS` silence gate, adaptive AGC, spectral-flux beat detector (140 ms cooldown), 5 presets (`Beat Pulse`, `Ambient`, `Relief Sculpt`, `Julia Dance`, `Custom`), bounded non-destructive palette/lighting/zoom/Julia modulation, and palette-matched premultiplied-BGRA spectrum meter renderer.
+  - **Live WASAPI Capture (`FractalCore/AudioCapture.h/.cpp`, `FractalStudio/AudioVisualizerController.h/.cpp`)**: Lock-free SPSC ring buffer supporting default system loopback (with automatic default-device hot-swap), selectable output loopback endpoints, and optional microphone/line-in capture, paired with sidebar & toggleable full-screen-friendly viewport spectrum overlays and `Ctrl+Shift+A` quick toggle.
+  - **Offline Movie Soundtracks & AAC-LC MP4 Muxing (`FractalCore/AudioTrack.h/.cpp`, `Mp4Muxer.h/.cpp`, `MoviePlan.h/.cpp`, `MovieExport.cpp`, `ExportDialogController.cpp`, `MovieCliParser.cpp`)**: Media Foundation audio decoding + deterministic per-frame reactivity timeline preserving exact zoom endpoints, AAC-LC 192 kbps MP4 Track 2 muxing (`soun` / `smhd` / `mp4a` / `esds`), GUI movie soundtrack picker (`Match Track Duration`, offset, preset, react/mux toggles), and full headless CLI flags (`--audio`, `--audio-offset`, `--audio-preset`, `--audio-sensitivity`, `--audio-smoothing`, `--audio-no-react`, `--audio-no-mux`, `--match-audio-duration`).
 
 ### 4.7 Ambient Gallery / Screensaver Mode
 - **Idea**: Add a one-click zero-chrome ambient loop mode that smoothly journeys through curated or saved user bookmarks, cross-fading palettes and drifting through Julia tours with configurable dwell and transition pacing—ideal for secondary monitors or living-room displays.
@@ -224,5 +225,5 @@ Backlog of candidate features and architectural enhancements for `FractalStudio`
 ## Suggested Next Sequence
 
 1. **Flagship Rendering or Presentation Upgrade (`2.2`, `2.5`, `2.6`, or `3.6`)**: Viewport Rotation & Rotational Movies, Buddhabrot / Nebulabrot Progressive Density Renderer, 3D Raymarched Fractals / 3D DEM Heightfield, or Zero-Readback `SwapChainPanel` + Windows HDR (scRGB FP16).
-2. **Artistic Craft & Interactive Exploration (`3.5`, `4.1`, `4.2`, `4.5`, or `4.6`)**: Photographic Materials / DEM Bloom / Gallery Print Cards, Live Orbit & Period Inspector, Deep-Zoom Minimap, Drop-a-Photo Palette Extractor & Image Orbit Traps, or Audio-Reactive WASAPI Visualizer.
+2. **Artistic Craft & Interactive Exploration (`3.5`, `4.1`, `4.2`, or `4.5`)**: Photographic Materials / DEM Bloom / Gallery Print Cards, Live Orbit & Period Inspector, Deep-Zoom Minimap, or Drop-a-Photo Palette Extractor & Image Orbit Traps.
 3. **Deep-Zoom Discovery, Export & Power-User Workflows (`1.4`, `2.8`, `3.1`, `3.3`, or `5.3`)**: `fractalstudio://` Deep Links, Snap-to-Minibrot Newton Finder, 16-bit PNG Export, Batch Render Queue (`--export-batch`), or `Ctrl+K` Command Palette.

@@ -22,6 +22,9 @@
     <Filter Include="Ascii">
       <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B07}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Audio">
+      <UniqueIdentifier>{4A2C7B10-1E54-4B7A-9C3D-2F6E8A104B08}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="HighPrecision.h"><Filter>Core</Filter></ClInclude>
@@ -76,6 +79,10 @@
     <ClInclude Include="ConsoleAscii.h"><Filter>Ascii</Filter></ClInclude>
     <ClInclude Include="ConsoleTerminal.h"><Filter>Ascii</Filter></ClInclude>
     <ClInclude Include="AsciiRasterizer.h"><Filter>Ascii</Filter></ClInclude>
+
+    <ClInclude Include="AudioReactivity.h"><Filter>Audio</Filter></ClInclude>
+    <ClInclude Include="AudioCapture.h"><Filter>Audio</Filter></ClInclude>
+    <ClInclude Include="AudioTrack.h"><Filter>Audio</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="FractalCatalog.cpp"><Filter>Core</Filter></ClCompile>
@@ -117,6 +124,10 @@
     <ClCompile Include="ConsoleTerminal.cpp"><Filter>Ascii</Filter></ClCompile>
     <ClCompile Include="AsciiRasterizer.cpp"><Filter>Ascii</Filter></ClCompile>
     <ClCompile Include="ConsoleAsciiSession.cpp"><Filter>Ascii</Filter></ClCompile>
+
+    <ClCompile Include="AudioReactivity.cpp"><Filter>Audio</Filter></ClCompile>
+    <ClCompile Include="AudioCapture.cpp"><Filter>Audio</Filter></ClCompile>
+    <ClCompile Include="AudioTrack.cpp"><Filter>Audio</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="Shaders\PhaseCurve.hlsli"><Filter>Shaders</Filter></None>

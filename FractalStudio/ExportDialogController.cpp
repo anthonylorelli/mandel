@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "ExportDialogController.h"
+#include "AudioReactivity.h"
+#include "AudioTrack.h"
 #include "MainWindow.xaml.h"
 #include "FramePresentation.h"
 #include "PngMetadata.h"
@@ -7,6 +9,7 @@
 #include "ViewState.h"
 #include "ViewStateJson.h"
 
+#include <winrt/Microsoft.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Storage.h>
@@ -293,6 +296,7 @@ namespace winrt::FractalStudio::implementation
         wchar_t const* previewPrompt,
         wchar_t const* progressAutoName)
     {
+        m_window.Audio().PauseForExport();
         m_previewBitmap = nullptr;
         m_window.ViewportLayout().Visibility(Visibility::Collapsed);
         m_window.SidebarBorder().Visibility(Visibility::Collapsed);
@@ -323,6 +327,7 @@ namespace winrt::FractalStudio::implementation
             m_window.RenderFractal();
             if (m_window.Julia().IsVisible()) m_window.Julia().Render();
         }
+        m_window.Audio().ResumeAfterExport();
     }
 
     bool ExportDialogController::UploadPreviewPixels(int width, int height, const std::vector<uint32_t>& pixels)
@@ -940,6 +945,200 @@ namespace winrt::FractalStudio::implementation
             motion.IsChecked(true);
             settings.Children().Append(motion);
 
+            // Optional Audio Soundtrack & Offline Reactivity
+            struct AudioExportDialogState
+            {
+                std::wstring path;
+                double probedDurationSeconds{ 0.0 };
+            };
+            auto audioState = std::make_shared<AudioExportDialogState>();
+
+            MenuFlyoutSeparator audioSeparator;
+            settings.Children().Append(audioSeparator);
+
+            TextBlock audioHeader;
+            audioHeader.Text(L"Audio Soundtrack & Reactivity (Optional)");
+            audioHeader.FontWeight(winrt::Microsoft::UI::Text::FontWeights::SemiBold());
+            settings.Children().Append(audioHeader);
+
+            TextBlock audioFileText;
+            audioFileText.Text(L"Soundtrack: None (silent)");
+            audioFileText.TextWrapping(TextWrapping::Wrap);
+            audioFileText.FontSize(12);
+            settings.Children().Append(audioFileText);
+
+            Grid audioButtonRow;
+            audioButtonRow.ColumnSpacing(8);
+            ColumnDefinition colChoose;
+            colChoose.Width(GridLength{ 1.0, GridUnitType::Star });
+            ColumnDefinition colClear;
+            colClear.Width(GridLength{ 0.0, GridUnitType::Auto });
+            audioButtonRow.ColumnDefinitions().Append(colChoose);
+            audioButtonRow.ColumnDefinitions().Append(colClear);
+
+            Button chooseAudioBtn;
+            chooseAudioBtn.Content(box_value(L"Choose Audio..."));
+            chooseAudioBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+            Grid::SetColumn(chooseAudioBtn, 0);
+            audioButtonRow.Children().Append(chooseAudioBtn);
+
+            Button clearAudioBtn;
+            clearAudioBtn.Content(box_value(L"Clear"));
+            clearAudioBtn.IsEnabled(false);
+            Grid::SetColumn(clearAudioBtn, 1);
+            audioButtonRow.Children().Append(clearAudioBtn);
+            settings.Children().Append(audioButtonRow);
+
+            TextBlock audioDurationText;
+            audioDurationText.Visibility(Visibility::Collapsed);
+            audioDurationText.TextWrapping(TextWrapping::Wrap);
+            audioDurationText.FontSize(12);
+            settings.Children().Append(audioDurationText);
+
+            Button matchDurationBtn;
+            matchDurationBtn.Content(box_value(L"Match Track Duration"));
+            matchDurationBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+            matchDurationBtn.Visibility(Visibility::Collapsed);
+            settings.Children().Append(matchDurationBtn);
+
+            StackPanel audioOptionsPanel;
+            audioOptionsPanel.Spacing(8);
+            audioOptionsPanel.Visibility(Visibility::Collapsed);
+
+            NumberBox audioOffset;
+            audioOffset.Header(box_value(L"Audio start offset (seconds)"));
+            ApplyNumericInputTypography(audioOffset, numericTypography);
+            audioOffset.Minimum(0);
+            audioOffset.Maximum(36000);
+            audioOffset.Value(0);
+            audioOffset.SmallChange(1);
+            audioOffset.SpinButtonPlacementMode(NumberBoxSpinButtonPlacementMode::Inline);
+            audioOptionsPanel.Children().Append(audioOffset);
+
+            CheckBox audioReactCheck;
+            audioReactCheck.Content(box_value(L"Drive visual reactivity from soundtrack"));
+            audioReactCheck.IsChecked(true);
+            audioOptionsPanel.Children().Append(audioReactCheck);
+
+            ComboBox audioPresetCombo;
+            audioPresetCombo.Header(box_value(L"Reactivity preset"));
+            audioPresetCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+            for (const auto preset : Fractal::GetAllAudioReactivityPresets())
+            {
+                audioPresetCombo.Items().Append(box_value(Fractal::GetAudioPresetName(preset)));
+            }
+            const auto liveAudioSettings = m_window.Audio().Settings();
+            audioPresetCombo.SelectedIndex(static_cast<int>(liveAudioSettings.preset));
+            audioOptionsPanel.Children().Append(audioPresetCombo);
+
+            CheckBox audioMuxCheck;
+            audioMuxCheck.Content(box_value(L"Include audio track in MP4 (AAC 192 kbps)"));
+            audioMuxCheck.IsChecked(true);
+            audioOptionsPanel.Children().Append(audioMuxCheck);
+
+            settings.Children().Append(audioOptionsPanel);
+
+            const auto updateAudioPresetEnabled = [weakReact = make_weak(audioReactCheck), weakPreset = make_weak(audioPresetCombo)]()
+            {
+                auto r = weakReact.get();
+                auto p = weakPreset.get();
+                if (r && p) p.IsEnabled(r.IsChecked().GetBoolean());
+            };
+            audioReactCheck.Checked([updateAudioPresetEnabled](auto&&, auto&&) { updateAudioPresetEnabled(); });
+            audioReactCheck.Unchecked([updateAudioPresetEnabled](auto&&, auto&&) { updateAudioPresetEnabled(); });
+
+            chooseAudioBtn.Click([
+                audioState,
+                weakWin = m_window.GetWeak(),
+                weakFileText = make_weak(audioFileText),
+                weakClear = make_weak(clearAudioBtn),
+                weakDurText = make_weak(audioDurationText),
+                weakMatch = make_weak(matchDurationBtn),
+                weakPanel = make_weak(audioOptionsPanel)](auto&&, auto&&)
+            {
+                auto win = weakWin.get();
+                if (!win || win->IsClosed()) return;
+                static constexpr COMDLG_FILTERSPEC kAudioFilters[] = {
+                    { L"Audio & Media Files (*.mp3;*.wav;*.m4a;*.aac;*.flac;*.wma;*.mp4)", L"*.mp3;*.wav;*.m4a;*.aac;*.flac;*.wma;*.mp4" },
+                    { L"All Files (*.*)", L"*.*" }
+                };
+                const auto picked = ShowOpenFileDialog(win->RequireWindowHandle(), kAudioFilters, L"Choose Audio Soundtrack");
+                if (!picked || picked->empty()) return;
+
+                audioState->path = *picked;
+                audioState->probedDurationSeconds = 0.0;
+                std::wstring durLabel;
+                try
+                {
+                    const double secs = Fractal::ProbeAudioTrackDuration(*picked);
+                    if (std::isfinite(secs) && secs > 0.0)
+                    {
+                        audioState->probedDurationSeconds = secs;
+                        durLabel = L"Track length: " + std::wstring(FormatElapsedTime(secs).c_str());
+                    }
+                }
+                catch (...)
+                {
+                    durLabel = L"Track length could not be probed; set movie duration manually.";
+                }
+
+                if (auto ft = weakFileText.get())
+                {
+                    const std::wstring name = std::filesystem::path(*picked).filename().wstring();
+                    ft.Text(L"Soundtrack: " + hstring(name.empty() ? *picked : name));
+                }
+                if (auto clr = weakClear.get()) clr.IsEnabled(true);
+                if (auto dt = weakDurText.get())
+                {
+                    dt.Text(durLabel);
+                    dt.Visibility(durLabel.empty() ? Visibility::Collapsed : Visibility::Visible);
+                }
+                if (auto mb = weakMatch.get())
+                {
+                    const bool hasDur = audioState->probedDurationSeconds > 0.0;
+                    mb.Visibility(hasDur ? Visibility::Visible : Visibility::Collapsed);
+                    mb.IsEnabled(hasDur);
+                }
+                if (auto pnl = weakPanel.get()) pnl.Visibility(Visibility::Visible);
+            });
+
+            clearAudioBtn.Click([
+                audioState,
+                weakFileText = make_weak(audioFileText),
+                weakClear = make_weak(clearAudioBtn),
+                weakDurText = make_weak(audioDurationText),
+                weakMatch = make_weak(matchDurationBtn),
+                weakPanel = make_weak(audioOptionsPanel)](auto&&, auto&&)
+            {
+                audioState->path.clear();
+                audioState->probedDurationSeconds = 0.0;
+                if (auto ft = weakFileText.get()) ft.Text(L"Soundtrack: None (silent)");
+                if (auto clr = weakClear.get()) clr.IsEnabled(false);
+                if (auto dt = weakDurText.get())
+                {
+                    dt.Text(L"");
+                    dt.Visibility(Visibility::Collapsed);
+                }
+                if (auto mb = weakMatch.get()) mb.Visibility(Visibility::Collapsed);
+                if (auto pnl = weakPanel.get()) pnl.Visibility(Visibility::Collapsed);
+            });
+
+            matchDurationBtn.Click([
+                audioState,
+                weakOffset = make_weak(audioOffset),
+                weakDuration = make_weak(duration)](auto&&, auto&&)
+            {
+                auto dur = weakDuration.get();
+                if (!dur || audioState->probedDurationSeconds <= 0.0) return;
+                double off = 0.0;
+                if (auto o = weakOffset.get(); o && std::isfinite(o.Value()))
+                {
+                    off = std::max(0.0, o.Value());
+                }
+                const double remaining = std::max(1.0, std::ceil(audioState->probedDurationSeconds - off));
+                dur.Value(std::clamp(remaining, 1.0, 3600.0));
+            });
+
             TextBlock errorText;
             errorText.TextWrapping(TextWrapping::Wrap);
             settings.Children().Append(errorText);
@@ -995,6 +1194,43 @@ namespace winrt::FractalStudio::implementation
                         const double roundedCycle = std::round(cycleSpeed.Value() * 20.0) / 20.0;
                         plan.cycleSpeed = (std::abs(roundedCycle) < 1e-6) ? 0.0f : static_cast<float>(roundedCycle);
                         plan.motionSmoothing = motion.IsChecked().GetBoolean();
+
+                        if (!audioState->path.empty())
+                        {
+                            if (!std::isfinite(audioOffset.Value()) || audioOffset.Value() < 0.0)
+                                throw std::invalid_argument("Enter a non-negative audio start offset.");
+                            const bool reactEnabled = audioReactCheck.IsChecked().GetBoolean();
+                            const bool muxEnabled = audioMuxCheck.IsChecked().GetBoolean();
+                            if (!reactEnabled && !muxEnabled)
+                                throw std::invalid_argument("Enable visual reactivity, MP4 audio muxing, or clear the audio soundtrack.");
+                            plan.audioPath = audioState->path;
+                            plan.audioStartOffsetSeconds = audioOffset.Value();
+                            plan.audioReactEnabled = reactEnabled;
+                            plan.audioMuxEnabled = muxEnabled;
+                            const auto presets = Fractal::GetAllAudioReactivityPresets();
+                            const int presetIdx = audioPresetCombo.SelectedIndex();
+                            const auto chosenPreset = (presetIdx >= 0 && static_cast<size_t>(presetIdx) < presets.size())
+                                ? presets[static_cast<size_t>(presetIdx)]
+                                : Fractal::AudioReactivityPreset::BeatPulse;
+                            if (chosenPreset == Fractal::AudioReactivityPreset::Custom)
+                            {
+                                plan.audioReactivity = liveAudioSettings;
+                                plan.audioReactivity.preset = Fractal::AudioReactivityPreset::Custom;
+                            }
+                            else
+                            {
+                                plan.audioReactivity = Fractal::AudioReactivitySettings::FromPreset(chosenPreset);
+                                plan.audioReactivity.sensitivity = liveAudioSettings.sensitivity;
+                            }
+                        }
+                        else
+                        {
+                            plan.audioPath.clear();
+                            plan.audioStartOffsetSeconds = 0.0;
+                            plan.audioReactEnabled = false;
+                            plan.audioMuxEnabled = false;
+                        }
+
                         plan.Validate();
                         if (plan.autoRetarget)
                         {
@@ -1043,6 +1279,7 @@ namespace winrt::FractalStudio::implementation
                     });
 
                     m_movieFps = plan.fps;
+                    m_movieHasAudio = plan.HasAudioTrack();
                     m_movieExporter = std::make_unique<Fractal::MovieExporter>(std::move(plan), *selectedPath);
 
                     overlayStarted = true;
@@ -1174,7 +1411,10 @@ namespace winrt::FractalStudio::implementation
         }
         else if (progress.planning)
         {
-            m_window.MovieStatusText().Text(L"Finding interesting zoom targets...");
+            m_window.MovieStatusText().Text(
+                m_movieHasAudio
+                    ? L"Analyzing audio soundtrack & planning movie..."
+                    : L"Finding interesting zoom targets...");
         }
         else if (progress.completed == progress.total)
         {

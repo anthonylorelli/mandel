@@ -13,9 +13,11 @@ namespace Fractal
         Hevc
     };
 
+    struct EncodedAacTrack;
+
     // Color-tagged H.264 / HEVC MP4 writer: hardware-accelerated Media Foundation
-    // encoding with software MFT fallback, full-range BT.709/sRGB color metadata,
-    // and 64-bit media sizes and sample offsets for large movies through 8K.
+    // encoding with software MFT fallback, optional AAC-LC audio track muxing,
+    // full-range BT.709/sRGB color metadata, and 64-bit media sizes and sample offsets.
     class MovieWriter
     {
     public:
@@ -30,6 +32,7 @@ namespace Fractal
         MovieWriter(const MovieWriter&) = delete;
         MovieWriter& operator=(const MovieWriter&) = delete;
         void WriteFrame(const std::vector<uint32_t>& bgra);
+        void SetAudioTrack(const EncodedAacTrack& audioTrack);
         void Finish();
         MovieCodec ActiveCodec() const noexcept;
     private:

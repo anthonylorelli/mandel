@@ -63,6 +63,8 @@ namespace winrt::FractalStudio::implementation
     {
         if (m_window.IsClosed()) return;
         StopTravel(false);
+        m_audioAnchorActive = false;
+        m_travelWaiting = false;
         m_drag.Reset();
         if (m_window.JuliaSurface()) m_window.JuliaSurface().ReleasePointerCaptures();
 
@@ -224,6 +226,7 @@ namespace winrt::FractalStudio::implementation
     void JuliaCompanionController::SelectParameter(const Fractal::BigFloat& x, const Fractal::BigFloat& y, bool recordHistory)
     {
         StopTravel(false);
+        m_audioAnchorActive = false;
         m_initialized = true;
         m_preserveViewOnFirstSize = false;
         m_config.fractalType = m_window.Config().fractalType;
@@ -287,6 +290,7 @@ namespace winrt::FractalStudio::implementation
             UpdateTravelControls();
             return;
         }
+        m_audioAnchorActive = false;
         if (m_window.Zoom().IsAnimating()) m_window.Zoom().Stop(false);
         m_window.ResetMainDrag();
         m_drag.Reset();
@@ -386,11 +390,68 @@ namespace winrt::FractalStudio::implementation
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double>(now - m_travelLastAdvance).count();
         m_travelLastAdvance = now;
-        const auto point = m_tour.Advance(std::min(elapsed, 1.0 / 30.0) * m_travelSpeed);
+        const auto point = m_tour.Advance(std::min(elapsed, 1.0 / 30.0) * m_travelSpeed * m_audioTourSpeedMultiplier);
         m_config.juliaX = Fractal::BigFloat(point.real());
         m_config.juliaY = Fractal::BigFloat(point.imag());
         m_config.renderStride = 2;
         Render(true);
+    }
+
+    void JuliaCompanionController::ApplyAudioJuliaModulation(
+        double offsetX,
+        double offsetY,
+        double tourSpeedMult,
+        bool enablePerturb)
+    {
+        m_audioTourSpeedMultiplier = std::clamp(tourSpeedMult, 0.5, 3.0);
+        if (!enablePerturb)
+        {
+            ClearAudioJuliaModulation();
+            return;
+        }
+        if (!m_visible || !m_sized || m_traveling || m_drag.isDragging ||
+            m_window.IsClosed() || m_window.Export().IsBlockingExportActive())
+        {
+            return;
+        }
+
+        if (!m_audioAnchorActive)
+        {
+            m_audioBaseJuliaX = m_config.juliaX;
+            m_audioBaseJuliaY = m_config.juliaY;
+            m_audioAnchorActive = true;
+            m_lastAudioJuliaSubmit = std::chrono::steady_clock::time_point{};
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (m_travelWaiting || (now - m_lastAudioJuliaSubmit) < std::chrono::milliseconds(60))
+        {
+            return;
+        }
+        m_lastAudioJuliaSubmit = now;
+        m_config.juliaX = m_audioBaseJuliaX + Fractal::BigFloat(offsetX);
+        m_config.juliaY = m_audioBaseJuliaY + Fractal::BigFloat(offsetY);
+        m_config.renderStride = 2;
+        UpdateParameterReadout(m_config);
+        UpdateMarker();
+        Render(true);
+    }
+
+    void JuliaCompanionController::ClearAudioJuliaModulation()
+    {
+        m_audioTourSpeedMultiplier = 1.0;
+        if (!m_audioAnchorActive) return;
+        m_audioAnchorActive = false;
+        if (m_traveling || m_window.IsClosed()) return;
+        m_config.juliaX = m_audioBaseJuliaX;
+        m_config.juliaY = m_audioBaseJuliaY;
+        m_config.renderStride = 1;
+        if (m_visible)
+        {
+            UpdateParameterReadout(m_config);
+            UpdateMarker();
+            Render();
+        }
     }
 
     void JuliaCompanionController::UpdateMarker()
@@ -475,9 +536,13 @@ namespace winrt::FractalStudio::implementation
         if (!continueTravel)
         {
             m_hasFrame = false;
+            m_travelWaiting = false;
             m_window.JuliaTimingText().Text(L"Rendering...");
         }
-        if (m_traveling) m_travelWaiting = true;
+        else
+        {
+            m_travelWaiting = true;
+        }
         m_renderer->Submit(m_config, !continueTravel);
     }
 

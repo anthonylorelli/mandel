@@ -236,6 +236,7 @@ namespace winrt::FractalStudio::implementation
             L"Start random Julia tour", L"Stop random Julia tour");
         if (m_exportController) m_exportController->SyncActiveDialogTheme();
         if (m_libraryController) m_libraryController->SyncActiveDialogTheme();
+        if (m_audioController) m_audioController->SyncThemeVisuals();
     }
 
     double MainWindow::QueryRasterizationScale()
@@ -339,6 +340,7 @@ namespace winrt::FractalStudio::implementation
         m_juliaController = std::make_unique<JuliaCompanionController>(*this);
         m_exportController = std::make_unique<ExportDialogController>(*this);
         m_libraryController = std::make_unique<UserLibraryController>(*this);
+        m_audioController = std::make_unique<AudioVisualizerController>(*this);
 
         {
             ScopedEventSuppress suppress(m_suppressEventDepth);
@@ -438,6 +440,7 @@ namespace winrt::FractalStudio::implementation
             self->m_colorValuesChangedRevoker.revoke();
             self->m_highContrastChangedRevoker.revoke();
             self->m_xamlRootChangedRevoker.revoke();
+            if (self->m_audioController) self->m_audioController->Shutdown();
             if (self->m_libraryController) self->m_libraryController->Shutdown();
             if (self->m_exportController) self->m_exportController->Shutdown();
             if (self->m_juliaController) self->m_juliaController->Shutdown();
@@ -453,6 +456,7 @@ namespace winrt::FractalStudio::implementation
         m_colorValuesChangedRevoker.revoke();
         m_highContrastChangedRevoker.revoke();
         m_xamlRootChangedRevoker.revoke();
+        if (m_audioController) m_audioController->Shutdown();
         if (m_libraryController) m_libraryController->Shutdown();
         if (m_exportController) m_exportController->Shutdown();
         if (m_juliaController) m_juliaController->Shutdown();
@@ -500,6 +504,7 @@ namespace winrt::FractalStudio::implementation
             InteriorColoringComboBox().SelectedIndex(0);
 
             m_paletteController->Initialize();
+            m_audioController->Initialize();
             m_zoomController->SyncTargetInputsFromCenter();
         }
 
@@ -1154,6 +1159,7 @@ namespace winrt::FractalStudio::implementation
     void MainWindow::OnJuliaCopyCoordsClick(IInspectable const&, RoutedEventArgs const&) { m_juliaController->OnCopyCoordsClick(); }
 
     void MainWindow::OnOverlayZoomToggleClick(IInspectable const&, RoutedEventArgs const&) { m_zoomController->Toggle(); }
+    void MainWindow::OnOverlayAudioToggleClick(IInspectable const&, RoutedEventArgs const&) { m_audioController->Toggle(); }
     void MainWindow::OnUseCurrentCenterClick(IInspectable const&, RoutedEventArgs const&) { m_zoomController->SyncTargetInputsFromCenter(); }
     void MainWindow::OnRandomTargetToggleChanged(IInspectable const&, RoutedEventArgs const&) { m_zoomController->OnRandomTargetToggleChanged(); }
     void MainWindow::OnZoomDirectionInClick(IInspectable const&, RoutedEventArgs const&) { if (!IsSuppressingEvents()) m_zoomController->SetZoomDirection(true); }
@@ -1182,6 +1188,16 @@ namespace winrt::FractalStudio::implementation
     void MainWindow::OnLightAzimuthSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnLightAzimuthSliderChanged(e.NewValue()); }
     void MainWindow::OnLightElevationSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnLightElevationSliderChanged(e.NewValue()); }
     void MainWindow::OnLightStrengthSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnLightStrengthSliderChanged(e.NewValue()); }
+
+    void MainWindow::OnAudioReactiveToggled(IInspectable const&, RoutedEventArgs const&) { m_audioController->OnToggleChanged(); }
+    void MainWindow::OnAudioSourceSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_audioController->OnSourceSelectionChanged(); }
+    void MainWindow::OnAudioRefreshSourcesClick(IInspectable const&, RoutedEventArgs const&) { m_audioController->OnRefreshSourcesClick(); }
+    void MainWindow::OnAudioPresetSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_audioController->OnPresetSelectionChanged(); }
+    void MainWindow::OnAudioSensitivitySliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_audioController->OnSensitivitySliderChanged(e.NewValue()); }
+    void MainWindow::OnAudioSmoothingSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_audioController->OnSmoothingSliderChanged(e.NewValue()); }
+    void MainWindow::OnAudioTargetSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&) { m_audioController->OnTargetSliderChanged(); }
+    void MainWindow::OnViewportSpectrumToggled(IInspectable const&, RoutedEventArgs const&) { m_audioController->OnViewportSpectrumToggled(); }
+
     void MainWindow::OnStopSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_paletteController->OnStopSelectionChanged(); }
     void MainWindow::OnAddStopClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnAddStopClick(); }
     void MainWindow::OnRemoveStopClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnRemoveStopClick(); }
