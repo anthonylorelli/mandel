@@ -2,6 +2,7 @@
 #include "TestHarness.h"
 #include "FractalEngine.h"
 #include "MandelbrotBla.h"
+#include "MandelbrotSimd.h"
 #include "GpuMandelbrotBla.h"
 #include "MoviePlan.h"
 #include "MovieExport.h"
@@ -289,6 +290,7 @@ TEST_CASE(Bla, QuadPerturbationEarlierBlaAndInteriorStripCertifierMatchReference
     detail::BlaTable deepTable;
     deepTable.Build(orbit.data(), 1000, 4e-100);
     ASSERT_TRUE(deepTable.Enabled());
+    int nonReplayedLanes = 0;
     for (int y = -3; y <= 3; ++y)
         for (int x = -3; x <= 3; ++x)
         {
@@ -307,14 +309,69 @@ TEST_CASE(Bla, QuadPerturbationEarlierBlaAndInteriorStripCertifierMatchReference
                 ASSERT_EQ(sPlain.iterations, qPlain[k].iterations);
                 ASSERT_EQ(std::bit_cast<uint64_t>(sPlain.x), std::bit_cast<uint64_t>(qPlain[k].x));
                 ASSERT_EQ(std::bit_cast<uint64_t>(sPlain.y), std::bit_cast<uint64_t>(qPlain[k].y));
-                if (qBla[k].replay != detail::ReplayReason::None)
+                if (qBla[k].replay == detail::ReplayReason::None)
                 {
-                    qBla[k] = detail::EvalMandelbrotPerturbation<false>(orbit.data(), 1000, 1000, dcxCoords[k], dcy, deepTable);
+                    ++nonReplayedLanes;
+                    ASSERT_EQ(sPlain.iterations, qBla[k].iterations);
+                    ASSERT_NEAR(sPlain.x, qBla[k].x, 1e-3);
+                    ASSERT_NEAR(sPlain.y, qBla[k].y, 1e-3);
                 }
-                ASSERT_EQ(sPlain.iterations, qBla[k].iterations);
+                else
+                {
+                    const auto replayed = detail::EvalMandelbrotPerturbation<false>(orbit.data(), 1000, 1000, dcxCoords[k], dcy, deepTable);
+                    ASSERT_EQ(sPlain.iterations, replayed.iterations);
+                }
             }
         }
+    ASSERT_GT(nonReplayedLanes, 0);
 #endif
+
+    // Portable verification of BlaTable::ApplyPair and BlaTable::ApplyQuad (matching skip, divergence, and no-skip).
+    {
+        detail::BlaTable portableTable;
+        portableTable.Build(orbit.data(), 1000, 4e-100);
+        ASSERT_TRUE(portableTable.Enabled());
+
+        // Matching pair skips the same block as scalar Apply and matches output exactly.
+        double sx0 = 1e-101, sy0 = 2e-101, sx1 = -1e-101, sy1 = 2e-101;
+        const int sSkip0 = portableTable.Apply(1, 999, sx0, sy0, 1e-101, 2e-101);
+        const int sSkip1 = portableTable.Apply(1, 999, sx1, sy1, -1e-101, 2e-101);
+        ASSERT_GT(sSkip0, 0);
+        ASSERT_EQ(sSkip0, sSkip1);
+
+        double px0 = 1e-101, py0 = 2e-101, px1 = -1e-101, py1 = 2e-101;
+        const int pairSkip = portableTable.ApplyPair(1, 999, px0, py0, px1, py1, 1e-101, -1e-101, 2e-101);
+        ASSERT_EQ(sSkip0, pairSkip);
+        ASSERT_EQ(std::bit_cast<uint64_t>(sx0), std::bit_cast<uint64_t>(px0));
+        ASSERT_EQ(std::bit_cast<uint64_t>(sy0), std::bit_cast<uint64_t>(py0));
+        ASSERT_EQ(std::bit_cast<uint64_t>(sx1), std::bit_cast<uint64_t>(px1));
+        ASSERT_EQ(std::bit_cast<uint64_t>(sy1), std::bit_cast<uint64_t>(py1));
+
+        // Divergent pair (one lane inside radius, one outside) returns -1 without mutating lanes.
+        double dx0 = 1e-101, dy0 = 0.0, dx1 = 1.0, dy1 = 1.0;
+        ASSERT_EQ(-1, portableTable.ApplyPair(1, 999, dx0, dy0, dx1, dy1, 1e-101, 1e-101, 0.0));
+        ASSERT_EQ(1e-101, dx0);
+        ASSERT_EQ(1.0, dx1);
+
+        // Matching quad skips the same block as scalar Apply across all 4 lanes.
+        double qx0 = 1e-101, qy0 = 1e-101, qx1 = 2e-101, qy1 = 1e-101;
+        double qx2 = -1e-101, qy2 = -1e-101, qx3 = -2e-101, qy3 = -1e-101;
+        const int quadSkip = portableTable.ApplyQuad(
+            1, 999, qx0, qy0, qx1, qy1, qx2, qy2, qx3, qy3,
+            1e-101, 2e-101, -1e-101, -2e-101, 1e-101, -1e-101);
+        ASSERT_EQ(sSkip0, quadSkip);
+        ASSERT_TRUE(std::isfinite(qx0) && std::isfinite(qx3));
+
+        // Divergent quad (lane 3 outside radius) returns -1.
+        double dqx0 = 1e-101, dqy0 = 0.0, dqx1 = 1e-101, dqy1 = 0.0, dqx2 = 1e-101, dqy2 = 0.0, dqx3 = 1.0, dqy3 = 0.0;
+        ASSERT_EQ(-1, portableTable.ApplyQuad(
+            1, 999, dqx0, dqy0, dqx1, dqy1, dqx2, dqy2, dqx3, dqy3,
+            1e-101, 1e-101, 1e-101, 1e-101, 0.0, 0.0));
+    }
+
+    // Standard Mandelbrot interior strip certifier: inside main cardioid -> true; crossing boundary -> false.
+    ASSERT_TRUE(detail::CertifyMandelbrotStandardInteriorStrip(-0.2, 0.0, 0.05, 256));
+    ASSERT_FALSE(detail::CertifyMandelbrotStandardInteriorStrip(-0.75, 0.1, 0.05, 256));
 
     // Period-3 nucleus interior strip certifies true; dendritic escaping strip certifies false.
     const auto nucleus = ParameterRoot(-.12256, .74486, 1);
@@ -490,6 +547,24 @@ TEST_CASE(Bla, GpuBla_RejectsPartialFloat32Underflow)
     ASSERT_GT(f32Builder.numLevels, 2u);
     ASSERT_TRUE(f32Builder.fitsFloat32);
     ASSERT_FALSE(f32Builder.blocksF32.empty());
+
+    // forceDeepExp = true forces extended-exponent blocks even when FP32 would otherwise fit.
+    detail::GpuMandelbrotBlaBuilder forcedDeep;
+    forcedDeep.Build(wellConditioned.data(), static_cast<int>(wellConditioned.size()) - 1, 1e-12, nullptr, true);
+    ASSERT_GT(forcedDeep.numLevels, 2u);
+    ASSERT_FALSE(forcedDeep.fitsFloat32);
+    ASSERT_TRUE(forcedDeep.blocksF32.empty());
+    ASSERT_FALSE(forcedDeep.blocksExp.empty());
+
+    // Null pointer, tiny refLen, and pre-canceled builds cleanly yield an empty/disabled builder.
+    detail::GpuMandelbrotBlaBuilder badBuilder;
+    badBuilder.Build(nullptr, 159, 1e-12, nullptr, false);
+    ASSERT_EQ(0u, badBuilder.numLevels);
+    badBuilder.Build(wellConditioned.data(), 3, 1e-12, nullptr, false);
+    ASSERT_EQ(0u, badBuilder.numLevels);
+    std::atomic<bool> cancel{ true };
+    badBuilder.Build(wellConditioned.data(), 159, 1e-12, &cancel, false);
+    ASSERT_EQ(0u, badBuilder.numLevels);
 }
 
 

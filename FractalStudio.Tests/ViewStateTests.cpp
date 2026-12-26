@@ -2,6 +2,7 @@
 #include "TestHarness.h"
 #include "ViewState.h"
 #include "ViewStateJson.h"
+#include "SimpleJson.h"
 #include "UserLibrary.h"
 #include <atomic>
 #include <chrono>
@@ -120,11 +121,15 @@ TEST_CASE(ViewState, AppThemeDefaultsToSystemAndResolvesLightAndDarkModes)
     ASSERT_TRUE(CycleAppTheme(AppTheme::Light) == AppTheme::Dark);
     ASSERT_TRUE(CycleAppTheme(AppTheme::Dark) == AppTheme::System);
 
-    // UISettings perceptual background luma check.
+    // UISettings perceptual background luma check (0.299 R + 0.587 G + 0.114 B < 128).
     ASSERT_TRUE(IsSystemBackgroundDark(0, 0, 0));
     ASSERT_TRUE(IsSystemBackgroundDark(32, 32, 32));
     ASSERT_TRUE(!IsSystemBackgroundDark(255, 255, 255));
     ASSERT_TRUE(!IsSystemBackgroundDark(243, 243, 243));
+    // Pure green has higher perceptual luminance than pure red or pure blue at equal intensity.
+    ASSERT_FALSE(IsSystemBackgroundDark(0, 230, 0));
+    ASSERT_TRUE(IsSystemBackgroundDark(230, 0, 0));
+    ASSERT_TRUE(IsSystemBackgroundDark(0, 0, 230));
 }
 
 TEST_CASE(ViewState, DirectionalLightingSerializesOnlyWhenEnabled)
@@ -304,6 +309,8 @@ TEST_CASE(ViewState, SerializeViewStateSanitizesNonFiniteInputsAndRoundTrips)
     ASSERT_TRUE(richIters);
     ASSERT_TRUE(roundTripped.config.fractalType == FractalType::BurningShip);
     ASSERT_TRUE(roundTripped.config.juliaSet);
+    ASSERT_LT(std::abs((roundTripped.config.juliaX - rich.config.juliaX).ToDouble()), 1e-18);
+    ASSERT_LT(std::abs((roundTripped.config.juliaY - rich.config.juliaY).ToDouble()), 1e-18);
     ASSERT_NEAR(rich.config.CenterX(), roundTripped.config.CenterX(), 1e-12);
     ASSERT_NEAR(rich.config.CenterY(), roundTripped.config.CenterY(), 1e-12);
     ASSERT_NEAR(rich.config.zoom, roundTripped.config.zoom, 1e-9);
@@ -347,6 +354,13 @@ TEST_CASE(ViewState, WideToUtf8AndUtf8ToWideRoundTripUnicodeAndSurrogates)
     ASSERT_TRUE(utf8.find("Mandelbrot ") == 0);
     ASSERT_TRUE(detail::Utf8ToWide(utf8) == sample);
 
+    // Malformed UTF-8 sequences (invalid lead byte, truncated multibyte, overlong 2-byte) recover cleanly with '?'.
+    const std::string badUtf8 = std::string("A") + "\xFF" + "\xC0\xAF" + "\xE2\x82" + "Z";
+    const std::wstring recovered = detail::Utf8ToWide(badUtf8);
+    ASSERT_TRUE(recovered.front() == L'A');
+    ASSERT_TRUE(recovered.back() == L'Z');
+    ASSERT_TRUE(recovered.find(L'?') != std::wstring::npos);
+
     // SerializeViewStateUtf8 matches SerializeViewState and round-trips cleanly.
     ViewState vs{};
     vs.config.fractalType = FractalType::Celtic;
@@ -388,6 +402,15 @@ TEST_CASE(ViewState, InterpolationRoundTripsThroughJsonAndDefaultsToSrgb)
     // OKLab & OKLCh emit "interpolation" and round-trip identically (both preset and custom stops).
     for (GradientInterpolation mode : { GradientInterpolation::OkLab, GradientInterpolation::OkLch })
     {
+        ViewState presetVs{};
+        presetVs.palette.theme.SetPreset(PresetTheme::Inferno);
+        presetVs.palette.theme.SetInterpolation(mode);
+        ViewState parsedPreset{};
+        bool presetIters = false;
+        ApplyViewStateJson(SerializeViewStateUtf8(presetVs), parsedPreset, presetIters);
+        ASSERT_TRUE(parsedPreset.palette.theme.CurrentPreset() == PresetTheme::Inferno);
+        ASSERT_TRUE(parsedPreset.palette.theme.Interpolation() == mode);
+
         ViewState vs{};
         vs.palette.theme.SetInterpolation(mode);
         vs.palette.theme.SetStops({ { 0.0f, 10, 20, 30 }, { 0.5f, 240, 120, 40 }, { 1.0f, 10, 20, 30 } });
@@ -573,7 +596,7 @@ TEST_CASE(UserLibrary, BookmarksAndPalettesCrudAtomicPersistenceAndBundleRoundTr
     ASSERT_TRUE(importedStore.RemovePalette(importedStore.Palettes()[0].id));
     ASSERT_EQ(static_cast<size_t>(3), importedStore.Palettes().size());
 
-    // Single ViewState JSON can also be imported into either bookmarks or palettes.
+    // Single ViewState JSON can also be imported into either bookmarks or palettes and preserves all fields.
     const auto singleViewPath = tempRoot / L"single_view.json";
     {
         const std::string singleJson = SerializeViewStateUtf8(bm1.state);
@@ -581,7 +604,36 @@ TEST_CASE(UserLibrary, BookmarksAndPalettesCrudAtomicPersistenceAndBundleRoundTr
         f.write(singleJson.data(), static_cast<std::streamsize>(singleJson.size()));
     }
     ASSERT_EQ(static_cast<size_t>(1), importedStore.ImportBookmarksFromFile(singleViewPath));
+    ASSERT_NEAR(1e120, importedStore.Bookmarks().back().state.config.zoom, 1e108);
+    ASSERT_EQ(4500, importedStore.Bookmarks().back().state.config.maxIterations);
     ASSERT_EQ(static_cast<size_t>(1), importedStore.ImportPalettesFromFile(singleViewPath));
+    ASSERT_TRUE(importedStore.Palettes().back().interpolation == GradientInterpolation::OkLch);
+    ASSERT_EQ(static_cast<size_t>(3), importedStore.Palettes().back().stops.size());
+
+    // FindBookmark / FindPalette, forward MoveBookmark, and negative CRUD / validation guards.
+    const std::string firstBmId = importedStore.Bookmarks().front().id;
+    ASSERT_TRUE(importedStore.FindBookmark(firstBmId) != nullptr);
+    ASSERT_TRUE(importedStore.FindBookmark("nonexistent-id") == nullptr);
+    ASSERT_TRUE(importedStore.MoveBookmark(0, 2));
+    ASSERT_EQ(firstBmId, importedStore.Bookmarks()[2].id);
+    ASSERT_FALSE(importedStore.MoveBookmark(99, 0));
+    ASSERT_FALSE(importedStore.RenameBookmark("nonexistent-id", L"Valid"));
+    ASSERT_FALSE(importedStore.RenameBookmark(firstBmId, L"   "));
+    ASSERT_FALSE(importedStore.RemoveBookmark("nonexistent-id"));
+
+    const std::string firstPalId = importedStore.Palettes().front().id;
+    ASSERT_TRUE(importedStore.FindPalette(firstPalId) != nullptr);
+    ASSERT_TRUE(importedStore.FindPalette("nonexistent-pal") == nullptr);
+    ASSERT_FALSE(importedStore.RenamePalette(firstPalId, L"   "));
+    ASSERT_FALSE(importedStore.RemovePalette("nonexistent-pal"));
+    ASSERT_THROWS(importedStore.ImportBookmarksFromFile(tempRoot / L"does_not_exist.json"), std::runtime_error);
+    ASSERT_THROWS(importedStore.ImportPalettesFromFile(tempRoot / L"does_not_exist.json"), std::runtime_error);
+    {
+        UserPalette oneStop{};
+        oneStop.name = L"TooFew";
+        oneStop.stops = { { 0.0f, 10, 20, 30 } };
+        ASSERT_THROWS(importedStore.AddPalette(oneStop), std::invalid_argument);
+    }
 
     // 4. Corrupt bookmarks.json recovery backs up to .corrupt.bak and starts clean.
     {
@@ -596,4 +648,85 @@ TEST_CASE(UserLibrary, BookmarksAndPalettesCrudAtomicPersistenceAndBundleRoundTr
     ASSERT_TRUE(std::filesystem::exists(tempRoot / L"bookmarks.json.corrupt.bak"));
     // Palettes remained intact despite bookmarks.json corruption.
     ASSERT_EQ(static_cast<size_t>(2), recovered.Palettes().size());
+
+    // 5. Corrupt palettes.json recovery backs up to .corrupt.bak while preserving saved bookmarks.
+    recovered.AddBookmark(bm2);
+    recovered.SaveBookmarks();
+    {
+        std::ofstream corruptPal(tempRoot / L"palettes.json", std::ios::binary | std::ios::trunc);
+        corruptPal << "[ truncated";
+    }
+    UserLibraryStore recoveredPal(tempRoot);
+    const auto recPalRes = recoveredPal.LoadAll();
+    ASSERT_TRUE(recPalRes.recoveredFromCorruption);
+    ASSERT_TRUE(recoveredPal.Palettes().empty());
+    ASSERT_TRUE(std::filesystem::exists(tempRoot / L"palettes.json.corrupt.bak"));
+    ASSERT_EQ(static_cast<size_t>(1), recoveredPal.Bookmarks().size());
+}
+
+TEST_CASE(SimpleJson, ParserEscapesSurrogatesDepthLimitsAndViewStateValidation)
+{
+    // UTF-8 BOM stripping, \uXXXX BMP + surrogate pair decoding, standard escapes, literals, and numbers.
+    const std::string bomJson =
+        "\xEF\xBB\xBF"
+        R"({"esc":"a\"b\\c\/d\b\f\n\r\t","bmp":"\u00E9","smp":"\uD83C\uDF00","flag":true,"nil":null,"num":-1.25e2,"arr":[1,2]})";
+    const detail::JsonValue root = detail::JsonParser(bomJson).Parse();
+    const auto* obj = std::get_if<detail::JsonValue::Object>(&root.data);
+    ASSERT_TRUE(obj != nullptr);
+    ASSERT_EQ(std::string("a\"b\\c/d\b\f\n\r\t"), std::get<std::string>(obj->at("esc").data));
+    ASSERT_EQ(std::string("\xC3\xA9"), std::get<std::string>(obj->at("bmp").data));
+    ASSERT_EQ(std::string("\xF0\x9F\x8C\x80"), std::get<std::string>(obj->at("smp").data));
+    ASSERT_TRUE(std::get<bool>(obj->at("flag").data));
+    ASSERT_TRUE(std::holds_alternative<std::nullptr_t>(obj->at("nil").data));
+    ASSERT_NEAR(-125.0, std::get<detail::JsonValue::Number>(obj->at("num").data).numeric, 1e-12);
+    ASSERT_EQ(static_cast<size_t>(2), std::get<detail::JsonValue::Array>(obj->at("arr").data).size());
+
+    // EscapeJsonUtf8 round-trips back through JsonParser identically.
+    const std::string rawCtrl = std::string("quote\"slash\\ctrl") + '\x01' + '\x1F' + '\n';
+    const std::string encoded = "\"" + detail::EscapeJsonUtf8(rawCtrl) + "\"";
+    ASSERT_EQ(rawCtrl, std::get<std::string>(detail::JsonParser(encoded).Parse().data));
+
+    // Malformed JSON documents throw std::invalid_argument.
+    for (const char* bad : {
+             "",
+             R"({"a":1,})",
+             R"([1,2,])",
+             R"({"a":01})",
+             R"({"a":1.})",
+             R"({"a":1e})",
+             R"("unterminated)",
+             R"("\u123")",
+             R"("\uD83C")",        // lone high surrogate
+             R"("\uDC00")",        // lone low surrogate
+             R"({"a":1} trailing)",
+             R"(tru)",
+         })
+    {
+        ASSERT_THROWS(detail::JsonParser(bad).Parse(), std::invalid_argument);
+    }
+
+    // Nesting depth > 64 is rejected cleanly without stack overflow.
+    std::string deepNest(70, '[');
+    deepNest.append(70, ']');
+    ASSERT_THROWS(detail::JsonParser(deepNest).Parse(), std::invalid_argument);
+
+    // ViewStateJson hex interiorColor parsing (#AARRGGBB, #RRGGBB, 0x...) and validation rejections.
+    ViewState hexOut{};
+    bool loadedIters = false;
+    ApplyViewStateJson(R"({"interiorColor":"#FF12AB34"})", hexOut, loadedIters);
+    ASSERT_EQ(0xFF12AB34u, hexOut.palette.interiorColor);
+    ApplyViewStateJson(R"({"interiorColor":"#12AB34"})", hexOut, loadedIters);
+    ASSERT_EQ(0xFF12AB34u, hexOut.palette.interiorColor);
+    ApplyViewStateJson(R"({"interiorColor":"0x80ABCDEF"})", hexOut, loadedIters);
+    ASSERT_EQ(0x80ABCDEFu, hexOut.palette.interiorColor);
+
+    ViewState badState{};
+    ASSERT_THROWS(ApplyViewStateJson(R"({"fractalType":"NotAFractal"})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"coloringMode":"NotAMode"})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"zoom":0})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"zoom":-5})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"interiorColor":"not-a-color"})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"theme":"Custom","gradientStops":[]})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"theme":"Custom"})", badState, loadedIters), std::invalid_argument);
+    ASSERT_THROWS(ApplyViewStateJson(R"({"gradientStops":[{"position":0.0,"r":300,"g":0,"b":0}]})", badState, loadedIters), std::invalid_argument);
 }

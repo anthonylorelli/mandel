@@ -238,11 +238,30 @@ TEST_CASE(JuliaTour, InvalidTimesDoNotMoveAndLongDelaysCannotJump)
     for (double seconds : { 0.0, -1.0, std::numeric_limits<double>::infinity(),
         std::numeric_limits<double>::quiet_NaN() })
         ASSERT_TRUE(tour.Advance(seconds) == start);
+    double totalTravel = 0.0;
     for (int tick = 0; tick < 2000; ++tick)
     {
         const auto previous = tour.Current();
-        ASSERT_LE(std::abs(tour.Advance(1000.0) - previous), JuliaTour::MaxParameterStep + 1e-14);
+        const auto next = tour.Advance(1000.0);
+        const double step = std::abs(next - previous);
+        ASSERT_LE(step, JuliaTour::MaxParameterStep + 1e-14);
+        totalTravel += step;
     }
+    ASSERT_GT(totalTravel, 0.5);
+    ASSERT_GT(std::abs(tour.Current() - start), 1e-3);
+
+    // Non-finite or far-exterior Burning Ship start falls back cleanly to a valid bounded starting parameter.
+    JuliaTour bsNaN;
+    const auto bsFallback = bsNaN.Start(
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        7,
+        Fractal::FractalType::BurningShip);
+    ASSERT_TRUE(std::isfinite(bsFallback.real()) && std::isfinite(bsFallback.imag()));
+    ASSERT_LT(std::abs(bsFallback), 4.0);
+    const auto bsNext = bsNaN.Advance(0.25);
+    ASSERT_TRUE(std::isfinite(bsNext.real()) && std::isfinite(bsNext.imag()));
+    ASSERT_GT(std::abs(bsNext - bsFallback), 0.0);
 }
 
 TEST_CASE(JuliaTour, BurningShipTourStaysContinuousAndVisitsExteriorParameters)

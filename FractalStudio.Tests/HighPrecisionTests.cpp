@@ -41,6 +41,9 @@ TEST_CASE(HighPrecision, BigFloat_TryParse_StringsAndScientific)
     BigFloat out;
     ASSERT_TRUE(BigFloat::TryParse(L" -0.743643887037158704752191506114774 ", out));
     ASSERT_NEAR(-0.7436438870371587, out.ToDouble(), 1e-15);
+    // Verify high-precision decimal digits far beyond 53-bit double precision survived parsing.
+    const std::string parsedStr = out.ToString(33);
+    ASSERT_EQ(std::string("-0.743643887037158704752191506114774").substr(0, 32), parsedStr.substr(0, 32));
 
     ASSERT_TRUE(BigFloat::TryParse(L"+1.25e-4", out));
     ASSERT_NEAR(1.25e-4, out.ToDouble(), 1e-18);
@@ -48,10 +51,22 @@ TEST_CASE(HighPrecision, BigFloat_TryParse_StringsAndScientific)
     ASSERT_TRUE(BigFloat::TryParse("-2.5E+2", out));
     ASSERT_NEAR(-250.0, out.ToDouble(), 1e-12);
 
+    // Leading decimal point and zero with large exponent parse cleanly.
+    ASSERT_TRUE(BigFloat::TryParse(".5", out));
+    ASSERT_NEAR(0.5, out.ToDouble(), 1e-15);
+    ASSERT_TRUE(BigFloat::TryParse("0e50000", out));
+    ASSERT_TRUE(out.IsZero());
+
+    // Malformed strings are rejected cleanly.
     ASSERT_FALSE(BigFloat::TryParse(L"", out));
     ASSERT_FALSE(BigFloat::TryParse(L"   ", out));
     ASSERT_FALSE(BigFloat::TryParse(L"not_a_number", out));
     ASSERT_FALSE(BigFloat::TryParse(L"1.23e", out));
+    ASSERT_FALSE(BigFloat::TryParse(L"1.23e+", out));
+    ASSERT_FALSE(BigFloat::TryParse(L"1.2.3", out));
+    ASSERT_FALSE(BigFloat::TryParse(L".e5", out));
+    ASSERT_FALSE(BigFloat::TryParse(L"--1.5", out));
+    ASSERT_FALSE(BigFloat::TryParse(L"1.5abc", out));
 }
 
 TEST_CASE(HighPrecision, BigFloat_EqualityOperator)
@@ -91,12 +106,20 @@ TEST_CASE(HighPrecision, BigFloat_64BitLimbSqrAndPrecision)
         ASSERT_TRUE(allOnes.Sqr(limbs) == allOnes.Mul(allOnes, limbs));
     }
 
-    // Verify activeLimbs-aware Add/Sub preserve precision at deep zoom
+    // Verify activeLimbs-aware Add/Sub preserve multi-limb precision (not just 53-bit double precision)
     const BigFloat x("-1.749759145130366516130633058415226389506262666801809093836100185");
     const BigFloat y("0.000000003685137949292318500001859506262666801809093836100185");
-    ASSERT_NEAR((x + y).ToDouble(), x.Add(y, 14).ToDouble(), 1e-15);
-    ASSERT_NEAR((x - y).ToDouble(), x.Sub(y, 14).ToDouble(), 1e-15);
-    ASSERT_TRUE((x.Add(y, 24).Sub(x, 24) - y).Abs().ToDouble() < 1e-150);
+    ASSERT_LT(((x + y) - x.Add(y, 14)).Abs().ToDouble(), 1e-110);
+    ASSERT_LT(((x - y) - x.Sub(y, 14)).Abs().ToDouble(), 1e-110);
+    ASSERT_LT((x.Add(y, 24).Sub(x, 24) - y).Abs().ToDouble(), 1e-150);
+
+    // Multi-limb carry propagation across 64-bit word boundaries and borrow cancellation.
+    const BigFloat bigOne = BigFloat::FromMantExp(1.0, 0);
+    const BigFloat nearOne = bigOne - BigFloat::FromMantExp(1.0, -300);
+    const BigFloat carrySum = nearOne + BigFloat::FromMantExp(1.0, -300);
+    ASSERT_TRUE(carrySum == bigOne);
+    const BigFloat borrowDiff = bigOne - nearOne;
+    ASSERT_NEAR(std::ldexp(1.0, -300), borrowDiff.ToDouble(), std::ldexp(1.0, -340));
 }
 
 TEST_CASE(HighPrecision, BigFloat_ToStringAndTryParseEdgeCases)
@@ -133,6 +156,13 @@ TEST_CASE(HighPrecision, BigFloat_ToStringAndTryParseEdgeCases)
     ASSERT_TRUE(BigFloat::TryParse("1e-308", tiny308));
     ASSERT_FALSE(tiny350.isZero);
     ASSERT_TRUE(tiny350 != tiny308);
+    // Verify binary exponent of 1e-350 (~ -1162.67) via ToFrexp.
+    double tinyMant = 0.0;
+    int64_t tinyExp = 0;
+    tiny350.ToFrexp(tinyMant, tinyExp);
+    ASSERT_GT(tinyMant, 0.5);
+    ASSERT_LT(tinyMant, 1.0);
+    ASSERT_EQ(int64_t(-1162), tinyExp);
     const BigFloat scaledBack = tiny350 * BigFloat("1e350");
     ASSERT_NEAR(1.0, scaledBack.ToDouble(), 1e-12);
 
@@ -140,6 +170,11 @@ TEST_CASE(HighPrecision, BigFloat_ToStringAndTryParseEdgeCases)
     BigFloat overflowed;
     ASSERT_FALSE(BigFloat::TryParse("1e50000", overflowed));
     ASSERT_FALSE(BigFloat::TryParse("1e-50000", overflowed));
+
+    // Extreme positive exponent formatting (exp > 64) falls back cleanly without UB or empty output.
+    const BigFloat giant = BigFloat::FromMantExp(1.5, 5000);
+    const std::string giantStr = giant.ToString(4);
+    ASSERT_FALSE(giantStr.empty());
 }
 
 TEST_CASE(HighPrecision, BigFloat_SqrAndMulUnderflowFlushToZeroWithoutExponentWrap)
@@ -152,15 +187,59 @@ TEST_CASE(HighPrecision, BigFloat_SqrAndMulUnderflowFlushToZeroWithoutExponentWr
     {
         v = v.Sqr();
         ASSERT_LT(BigFloat::CompareMagnitude(v, limit), 0);
+        if (i < 4)
+        {
+            ASSERT_FALSE(v.IsZero());
+        }
     }
     ASSERT_TRUE(v.IsZero());
 
     // Multiplication of two tiny values must also flush cleanly to zero.
     BigFloat tiny = BigFloat::FromMantExp(1.0, -640000000);
+    ASSERT_FALSE(tiny.IsZero());
     for (int i = 0; i < 16; ++i)
     {
         tiny = tiny.Mul(tiny);
     }
     ASSERT_TRUE(tiny.IsZero());
+}
+
+TEST_CASE(HighPrecision, BigFloat_SpecialDoublesAndFrexpMantExpRoundTrip)
+{
+    // Non-finite doubles flush safely to zero; subnormals and negative values preserve exact sign and magnitude.
+    ASSERT_TRUE(BigFloat(std::numeric_limits<double>::quiet_NaN()).IsZero());
+    ASSERT_TRUE(BigFloat(std::numeric_limits<double>::infinity()).IsZero());
+    ASSERT_TRUE(BigFloat(-std::numeric_limits<double>::infinity()).IsZero());
+    ASSERT_TRUE(BigFloat(-0.0).IsZero());
+
+    const double subnormal = std::ldexp(1.0, -1050);
+    const BigFloat bfSub(subnormal);
+    ASSERT_FALSE(bfSub.IsZero());
+    ASSERT_NEAR(subnormal, bfSub.ToDouble(), std::ldexp(1.0, -1070));
+
+    // ToFrexp / FromMantExp round-trip across negative, positive, and extreme exponents beyond double range.
+    const BigFloat extreme = BigFloat::FromMantExp(-0.75, -2500);
+    ASSERT_FALSE(extreme.IsZero());
+    ASSERT_EQ(0.0, extreme.ToDouble()); // Underflows IEEE double cleanly to 0.0
+    double mant = 0.0;
+    int64_t exp = 0;
+    extreme.ToFrexp(mant, exp);
+    ASSERT_NEAR(-0.75, mant, 1e-15);
+    ASSERT_EQ(int64_t(-2500), exp);
+    const BigFloat restored = BigFloat::FromMantExp(mant, exp);
+    ASSERT_TRUE(restored == extreme);
+
+    // Overflowing ToDouble saturates to +/- infinity rather than producing NaN or wrapping.
+    const BigFloat hugePos = BigFloat::FromMantExp(0.75, 2000);
+    const BigFloat hugeNeg = BigFloat::FromMantExp(-0.75, 2000);
+    ASSERT_TRUE(std::isinf(hugePos.ToDouble()) && hugePos.ToDouble() > 0.0);
+    ASSERT_TRUE(std::isinf(hugeNeg.ToDouble()) && hugeNeg.ToDouble() < 0.0);
+
+    // Zero ToFrexp returns (0.0, 0).
+    double zMant = 1.0;
+    int64_t zExp = 99;
+    BigFloat(0.0).ToFrexp(zMant, zExp);
+    ASSERT_EQ(0.0, zMant);
+    ASSERT_EQ(int64_t(0), zExp);
 }
 

@@ -176,22 +176,83 @@ TEST_CASE(BackgroundRenderer, StopCancelsActiveWorkAndDropsPendingRequests)
 TEST_CASE(BackgroundRenderer, CancelWithoutReplacementKeepsDisplayedPixels)
 {
     Notifications notifications;
-    ControlledCompute compute;
+    std::mutex mu;
+    std::condition_variable cv;
+    int callCount = 0;
+    bool secondStarted = false;
+    bool secondFinished = false;
+    bool secondCanceled = false;
+
     BackgroundRenderer renderer([&] { notifications.Ready(); },
-        [&](const auto& config, auto& out, auto cancel) { return compute.Run(config, out, cancel); });
+        [&](const auto& config, auto& out, const std::atomic<bool>* cancel)
+        {
+            int thisCall = 0;
+            {
+                std::lock_guard lock(mu);
+                thisCall = ++callCount;
+                if (thisCall == 2)
+                {
+                    secondStarted = true;
+                    cv.notify_all();
+                }
+            }
+            if (thisCall == 2)
+            {
+                std::unique_lock lock(mu);
+                while (!cancel->load()) cv.wait_for(lock, 1ms);
+                secondCanceled = cancel->load();
+                out.assign(static_cast<size_t>(config.width) * config.height, 999.0f);
+                secondFinished = true;
+                cv.notify_all();
+                return 0.0;
+            }
+            out.assign(static_cast<size_t>(config.width) * config.height, static_cast<float>(config.zoom));
+            return config.zoom;
+        });
+
+    // 1. Render and display initial frame (zoom = 1.0)
     FractalConfig config;
-    renderer.Submit(config);
-    ASSERT_TRUE(compute.WaitStarted());
-    renderer.Cancel();
-    config.zoom = 2.0;
+    config.width = 4;
+    config.height = 4;
+    config.zoom = 1.0;
     renderer.Submit(config);
     ASSERT_TRUE(notifications.Wait(1));
-    std::vector<float> pixels;
-    auto result = renderer.TakeCompleted(pixels);
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(2.0, result->config.zoom);
+    std::vector<float> displayed;
+    auto first = renderer.TakeCompleted(displayed);
+    ASSERT_TRUE(first.has_value());
+    ASSERT_EQ(static_cast<size_t>(16), displayed.size());
+    ASSERT_EQ(1.0f, displayed.front());
+
+    // 2. Submit a second frame, wait until worker is actively running it, then Cancel() WITHOUT replacement.
+    config.zoom = 2.0;
+    renderer.Submit(config);
+    {
+        std::unique_lock lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, 5s, [&] { return secondStarted; }));
+    }
+    renderer.Cancel();
+    {
+        std::unique_lock lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, 5s, [&] { return secondFinished; }));
+        ASSERT_TRUE(secondCanceled);
+    }
+
+    // Worker must NOT publish the canceled frame and displayed pixels must remain intact.
+    std::this_thread::sleep_for(10ms);
+    ASSERT_EQ(static_cast<size_t>(1), notifications.count);
+    ASSERT_FALSE(renderer.TakeCompleted(displayed).has_value());
+    ASSERT_EQ(static_cast<size_t>(16), displayed.size());
+    ASSERT_EQ(1.0f, displayed.front());
+
+    // 3. Subsequent render after standalone Cancel() still succeeds normally.
+    config.zoom = 3.0;
+    renderer.Submit(config);
+    ASSERT_TRUE(notifications.Wait(2));
+    auto third = renderer.TakeCompleted(displayed);
+    ASSERT_TRUE(third.has_value());
+    ASSERT_EQ(3.0, third->config.zoom);
+    ASSERT_EQ(3.0f, displayed.front());
     renderer.Stop();
-    ASSERT_TRUE(compute.canceled);
 }
 
 TEST_CASE(BackgroundRenderer, ErrorsPreserveDisplayedPixelsAndWorkerCanRecover)
@@ -346,10 +407,22 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     ASSERT_TRUE(renderer.IsGpuAvailable());
     const size_t total1 = static_cast<size_t>(animCfg.width) * static_cast<size_t>(animCfg.height);
     ASSERT_EQ(total1, displayed.size());
-    for (float v : displayed)
+
+    FractalEngine cpuEngine(ExecutionMode::Automatic);
+    std::vector<float> cpuAnim;
+    cpuEngine.Compute(animCfg, cpuAnim);
+    ASSERT_EQ(total1, cpuAnim.size());
+    size_t matchedAnim = 0;
+    for (size_t i = 0; i < total1; ++i)
     {
-        ASSERT_TRUE(std::isfinite(v));
+        ASSERT_TRUE(std::isfinite(displayed[i]));
+        if ((displayed[i] < 0.0f && cpuAnim[i] < 0.0f) ||
+            (displayed[i] >= 0.0f && cpuAnim[i] >= 0.0f && std::abs(displayed[i] - cpuAnim[i]) < 0.1f))
+        {
+            ++matchedAnim;
+        }
     }
+    ASSERT_GT(matchedAnim, total1 * 98 / 100);
 
     // 2. Deep perturbation frame (zoom > GpuPerturbationThreshold) renders cleanly and can be canceled/stopped
     FractalConfig deepCfg;
@@ -365,7 +438,23 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     auto res2 = renderer.TakeCompleted(displayed, {}, &displayedSamples);
     ASSERT_TRUE(res2.has_value());
     ASSERT_FALSE(res2->error != nullptr);
-    ASSERT_EQ(static_cast<size_t>(deepCfg.width) * static_cast<size_t>(deepCfg.height), displayed.size());
+    const size_t total2 = static_cast<size_t>(deepCfg.width) * static_cast<size_t>(deepCfg.height);
+    ASSERT_EQ(total2, displayed.size());
+    float minDeep = 1e30f;
+    float maxDeep = -1e30f;
+    size_t escapedDeep = 0;
+    for (float v : displayed)
+    {
+        ASSERT_TRUE(std::isfinite(v));
+        if (v >= 0.0f)
+        {
+            ++escapedDeep;
+            minDeep = std::min(minDeep, v);
+            maxDeep = std::max(maxDeep, v);
+        }
+    }
+    ASSERT_GT(escapedDeep, total2 / 4);
+    ASSERT_GT(maxDeep - minDeep, 5.0f);
 
     // Rapid replacement + stop verifies clean cancellation and deep-cache invalidation
     deepCfg.zoom = 2e18;
@@ -417,15 +506,32 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     ASSERT_EQ(gpuCount, displayedIters.size());
     ASSERT_EQ(gpuCount, displayedPixels.size());
 
-    // Verify rendered pixels are non-trivial opaque BGRA colors
+    // Verify rendered pixels are opaque, non-trivial, and closely match CPU Inferno recoloring of displayedIters.
+    std::vector<uint32_t> expectedGpuPixels(gpuCount);
+    colorReq->palette.theme.Recolor(
+        displayedIters, expectedGpuPixels.data(), gpuCount,
+        colorReq->palette,
+        RecolorContext{ gpuCfg.fractalType, gpuCfg.width, nullptr, true });
+
     uint32_t firstPixel = displayedPixels.front();
     bool hasDistinctColor = false;
-    for (uint32_t px : displayedPixels)
+    double channelDiffSum = 0.0;
+    for (size_t i = 0; i < gpuCount; ++i)
     {
+        const uint32_t px = displayedPixels[i];
         ASSERT_EQ(uint32_t{ 0xFF000000u }, px & 0xFF000000u);
         if (px != firstPixel) hasDistinctColor = true;
+        const uint32_t expPx = expectedGpuPixels[i];
+        for (int shift = 0; shift < 24; shift += 8)
+        {
+            const int c1 = static_cast<int>((px >> shift) & 0xFFu);
+            const int c2 = static_cast<int>((expPx >> shift) & 0xFFu);
+            channelDiffSum += std::abs(c1 - c2);
+        }
     }
     ASSERT_TRUE(hasDistinctColor);
+    // Allow boundary pixels to differ due to GPU fast-live subpixel averaging, while overall Inferno coloring matches closely.
+    ASSERT_LT(channelDiffSum / static_cast<double>(gpuCount * 3u), 12.0);
 
     // 2. CPU-fallback fractal (Newton at zoom >= 16) still pre-colors off the UI thread
     FractalConfig cpuFallbackCfg;

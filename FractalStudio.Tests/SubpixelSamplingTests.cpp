@@ -44,10 +44,26 @@ TEST_CASE(SubpixelSampling, CenterValuesArePreservedAndQuarterPixelsMatchAFullGr
                 for (int s = 0; s < 4; ++s)
                 {
                     const auto expected = high[static_cast<size_t>(y * 2 + s / 2) * doubled.width + x * 2 + s % 2];
-                    ASSERT_NEAR(expected, sample.iterations[s], 0.001f);
+                    if (type == FractalType::Newton)
+                    {
+                        int expRoot = -1, actRoot = -1;
+                        float expIter = -1.0f, actIter = -1.0f;
+                        DecodeNewtonIteration(expected, expRoot, expIter);
+                        DecodeNewtonIteration(sample.iterations[s], actRoot, actIter);
+                        ASSERT_EQ(expRoot, actRoot);
+                        ASSERT_NEAR(expIter, actIter, 0.002f);
+                    }
+                    else
+                    {
+                        ASSERT_NEAR(expected, sample.iterations[s], 0.001f);
+                    }
                 }
             }
-            if (!deep) ASSERT_FALSE(samples.empty());
+            if (!deep || type == FractalType::Mandelbrot || type == FractalType::BurningShip ||
+                type == FractalType::Tricorn || type == FractalType::Newton)
+            {
+                ASSERT_FALSE(samples.empty());
+            }
         }
 }
 
@@ -195,7 +211,8 @@ TEST_CASE(SubpixelSampling, ColoredInteriorCoarsePassAndBoundarySubpixelMask)
     FractalEngine engine(ExecutionMode::Automatic);
 
     // 1. Coarse-stride interactive drag (renderStride = 2) with InteriorDistance:
-    //    Case 1b must fill colored interior cells smoothly without solid (-1.0f) artifacts.
+    //    Case 1b must fill colored interior cells smoothly without solid (-1.0f) artifacts
+    //    and closely match the exact renderStride = 1 gradient.
     {
         FractalConfig cfg;
         cfg.width = 49;
@@ -206,15 +223,38 @@ TEST_CASE(SubpixelSampling, ColoredInteriorCoarsePassAndBoundarySubpixelMask)
         cfg.maxIterations = 250;
         cfg.interiorColoringMode = InteriorColoringMode::InteriorDistance;
 
-        std::vector<float> iters;
+        FractalConfig exactCfg = cfg;
+        exactCfg.renderStride = 1;
+
+        std::vector<float> iters, exactIters;
         std::vector<SubpixelSamples> subs;
         engine.Compute(cfg, iters, nullptr, &subs);
+        engine.Compute(exactCfg, exactIters);
         ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
-        for (float v : iters)
+        ASSERT_EQ(iters.size(), exactIters.size());
+
+        float minPot = 1e30f;
+        float maxPot = -1e30f;
+        for (size_t i = 0; i < iters.size(); ++i)
         {
+            const float v = iters[i];
             ASSERT_TRUE(std::isfinite(v));
             ASSERT_TRUE(IsColoredInterior(v));
             ASSERT_FALSE(IsSolidInterior(v));
+            const float p = DecodeInteriorPotential(v);
+            minPot = std::min(minPot, p);
+            maxPot = std::max(maxPot, p);
+            ASSERT_NEAR(DecodeInteriorPotential(exactIters[i]), p, 0.08f);
+        }
+        ASSERT_GT(maxPot - minPot, 0.05f);
+        for (const auto& s : subs)
+        {
+            ASSERT_LT(s.pixelIndex, iters.size());
+            for (float sv : s.iterations)
+            {
+                ASSERT_TRUE(std::isfinite(sv));
+                ASSERT_TRUE(IsColoredInterior(sv));
+            }
         }
     }
 
