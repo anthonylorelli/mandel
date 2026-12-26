@@ -7,6 +7,7 @@
 #include "MovieZoomPyramid.h"
 #include "VideoBitstream.h"
 #include "Mp4Muxer.h"
+#include "AudioTrack.h"
 #include <filesystem>
 #include <fstream>
 #include <wincodec.h>
@@ -2061,6 +2062,167 @@ TEST_CASE(Movie, UnifiedBandRendererMatchesSingleBandAcrossMultiBandSubRectAndHa
     ASSERT_TRUE(pyr.enabled);
     ASSERT_EQ(pyr.estimatedKeyframePixels, EstimateZoomPyramidWorkPixels(pyr, pyrPlan.autoScaleIterations));
 }
+
+TEST_CASE(Movie, AudioReactiveMovieExportProducesDifferentFramesAndDecodableAudioTrack)
+{
+    // Generate a deterministic 2-second 48 kHz stereo WAV with punchy bass kicks
+    File wavHolder;
+    const std::filesystem::path wavPath = wavHolder.dir / L"soundtrack.wav";
+    {
+        DecodedAudioTrack track;
+        track.sampleRate = 48000;
+        track.channels = 2;
+        const size_t totalFrames = 48000 * 2;
+        track.interleavedPcm.assign(totalFrames * 2, 0.0f);
+        constexpr double kTwoPi = 6.283185307179586476925286766559;
+        for (size_t i = 0; i < totalFrames; ++i)
+        {
+            const double t = static_cast<double>(i) / 48000.0;
+            const double inBeat = std::fmod(t, 0.5);
+            float s = 0.0f;
+            if (inBeat < 0.09)
+            {
+                s += static_cast<float>(0.85 * std::exp(-inBeat * 24.0) * std::sin(kTwoPi * 65.0 * inBeat));
+            }
+            s += static_cast<float>(0.12 * std::sin(kTwoPi * 440.0 * t));
+            track.interleavedPcm[i * 2] = s;
+            track.interleavedPcm[i * 2 + 1] = s;
+        }
+        WriteWavPcm(wavPath.wstring(), track);
+    }
+
+    // Export a silent baseline movie and an audio-reactive movie from the same camera
+    MoviePlan basePlan = SmallMovie();
+    basePlan.width = 96;
+    basePlan.height = 64;
+    basePlan.seconds = 2;
+    basePlan.fps = 24;
+    basePlan.useGpu = false;
+    basePlan.palette.theme.SetPreset(PresetTheme::ElectricBlue);
+
+    File silentOut;
+    {
+        MovieExporter exporter(basePlan, silentOut.path.wstring());
+        WaitFor(exporter);
+        const auto status = exporter.Progress();
+        ASSERT_TRUE(status.error.empty());
+        ASSERT_FALSE(status.canceled);
+        ASSERT_EQ(basePlan.FrameCount(), status.completed);
+    }
+
+    MoviePlan audioPlan = basePlan;
+    audioPlan.audioPath = wavPath.wstring();
+    audioPlan.audioReactEnabled = true;
+    audioPlan.audioMuxEnabled = HasAacEncoderMft();
+    audioPlan.audioReactivity = AudioReactivitySettings::FromPreset(AudioReactivityPreset::BeatPulse);
+    audioPlan.audioReactivity.sensitivity = 1.6f;
+
+    File audioOut;
+    {
+        MovieExporter exporter(audioPlan, audioOut.path.wstring());
+        WaitFor(exporter);
+        const auto status = exporter.Progress();
+        ASSERT_TRUE(status.error.empty());
+        ASSERT_FALSE(status.canceled);
+        ASSERT_EQ(audioPlan.FrameCount(), status.completed);
+    }
+
+    // Compare mid-movie frames: audio reactivity must visibly modulate palette/motion
+    std::atomic<bool> cancel{};
+    ASSERT_TRUE(audioPlan.PrepareAudioTimeline(cancel));
+    const auto silentMid = RenderMovieFrame(basePlan, 24.0, cancel);
+    const auto reactiveMid = RenderMovieFrame(audioPlan, 24.0, cancel);
+    ASSERT_EQ(silentMid.size(), reactiveMid.size());
+    ASSERT_GT(FilteredPixelError(silentMid, reactiveMid, basePlan.width, basePlan.height), 2.0);
+
+    // Verify MP4 video stream decodes cleanly via IMFSourceReader, and if AAC MFT is present,
+    // verify Track 2 (soun / mp4a / esds) decodes as non-silent 48 kHz stereo PCM.
+    const auto mp4Bytes = Read(audioOut.path);
+    ASSERT_GT(mp4Bytes.size(), 512u);
+
+    ScopedComMf comMf;
+    ComPtr<IMFSourceReader> reader;
+    ComPtr<IMFAttributes> attributes;
+    ASSERT_TRUE(SUCCEEDED(MFCreateAttributes(&attributes, 1)));
+    attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+    ASSERT_TRUE(SUCCEEDED(MFCreateSourceReaderFromURL(audioOut.path.c_str(), attributes.Get(), &reader)));
+
+    const DWORD videoStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    int videoFrames = 0;
+    for (;;)
+    {
+        DWORD flags{};
+        LONGLONG ts{};
+        ComPtr<IMFSample> sample;
+        ASSERT_TRUE(SUCCEEDED(reader->ReadSample(videoStream, 0, nullptr, &flags, &ts, &sample)));
+        if (sample) ++videoFrames;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+    }
+    ASSERT_EQ(static_cast<int>(audioPlan.FrameCount()), videoFrames);
+
+    if (audioPlan.audioMuxEnabled)
+    {
+        ASSERT_TRUE(std::search(mp4Bytes.begin(), mp4Bytes.end(), "soun", "soun" + 4) != mp4Bytes.end());
+        ASSERT_TRUE(std::search(mp4Bytes.begin(), mp4Bytes.end(), "mp4a", "mp4a" + 4) != mp4Bytes.end());
+        ASSERT_TRUE(std::search(mp4Bytes.begin(), mp4Bytes.end(), "esds", "esds" + 4) != mp4Bytes.end());
+
+        ComPtr<IMFSourceReader> audioReader;
+        ASSERT_TRUE(SUCCEEDED(MFCreateSourceReaderFromURL(audioOut.path.c_str(), nullptr, &audioReader)));
+        const DWORD audioStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+        ComPtr<IMFMediaType> pcmType;
+        ASSERT_TRUE(SUCCEEDED(MFCreateMediaType(&pcmType)));
+        ASSERT_TRUE(SUCCEEDED(pcmType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)));
+        ASSERT_TRUE(SUCCEEDED(pcmType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float)));
+        ASSERT_TRUE(SUCCEEDED(audioReader->SetCurrentMediaType(audioStream, nullptr, pcmType.Get())));
+
+        ComPtr<IMFMediaType> actualType;
+        ASSERT_TRUE(SUCCEEDED(audioReader->GetCurrentMediaType(audioStream, &actualType)));
+        UINT32 ch = 0, sr = 0;
+        ASSERT_TRUE(SUCCEEDED(actualType->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch)));
+        ASSERT_TRUE(SUCCEEDED(actualType->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &sr)));
+        ASSERT_EQ(2u, ch);
+        ASSERT_EQ(48000u, sr);
+
+        size_t totalDecodedFloats = 0;
+        float peakAbs = 0.0f;
+        for (;;)
+        {
+            DWORD flags{};
+            LONGLONG ts{};
+            ComPtr<IMFSample> sample;
+            ASSERT_TRUE(SUCCEEDED(audioReader->ReadSample(audioStream, 0, nullptr, &flags, &ts, &sample)));
+            if (sample)
+            {
+                ComPtr<IMFMediaBuffer> buf;
+                if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buf)) && buf)
+                {
+                    BYTE* ptr = nullptr;
+                    DWORD len = 0;
+                    if (SUCCEEDED(buf->Lock(&ptr, nullptr, &len)) && ptr)
+                    {
+                        const size_t n = len / sizeof(float);
+                        const auto* f = reinterpret_cast<const float*>(ptr);
+                        for (size_t i = 0; i < n; ++i)
+                        {
+                            peakAbs = std::max(peakAbs, std::abs(f[i]));
+                        }
+                        totalDecodedFloats += n;
+                        buf->Unlock();
+                    }
+                }
+            }
+            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        }
+        // Expect ~2 seconds of stereo 48 kHz audio (192,000 floats) and audible non-zero peak
+        ASSERT_GT(totalDecodedFloats, 150000u);
+        ASSERT_GT(peakAbs, 0.1f);
+    }
+    else
+    {
+        std::cout << "             [ SKIP     ] No AAC encoder MFT on this host; skipped AAC mux verification.\n";
+    }
+}
+
 
 
 

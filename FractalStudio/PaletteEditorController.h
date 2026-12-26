@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioReactivity.h"
 #include "BackgroundRenderer.h"
 #include "ColorTheme.h"
 #include "FractalEngine.h"
@@ -38,6 +39,10 @@ namespace winrt::FractalStudio::implementation
             std::string activeUserPaletteId = {});
         void RebuildPresetComboBox(std::string_view selectUserPaletteId = {});
         std::shared_ptr<const Fractal::RenderColorRequest> GetLiveColorRequest();
+
+        // Non-destructive live audio modulation overlay (never alters SnapshotSettings or base sliders)
+        void SetAudioModulation(const Fractal::AudioModulationState& mod);
+        void ClearAudioModulation();
 
         void SyncPhaseSliderFromOffset();
         void UpdateGradientPreview();
@@ -100,5 +105,7 @@ namespace winrt::FractalStudio::implementation
         uint32_t m_interiorColor{ 0xFF000000 };
         bool m_histogramEqualize{ false };
         Fractal::DirectionalLightingParams m_lighting{};
+        bool m_audioModActive{ false };
+        Fractal::AudioModulationState m_audioMod{};
     };
 }

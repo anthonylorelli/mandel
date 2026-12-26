@@ -347,7 +347,9 @@ namespace winrt::FractalStudio::implementation
         auto* renderer = m_window.MainRenderer();
         const double brake = jump ? 1.0 : Fractal::DirectionalFrameBrake(m_window.DisplayedConfig(), cfg, probeCamera);
         const double inFlightMs = renderer ? renderer->ActiveRenderElapsedMs() : 0.0;
-        const double speed = m_zoomPacer.AdvanceSpeed(m_zoomSpeed, dt, inFlightMs, brake);
+        const double audioSpeedMult = m_window.Audio().CurrentZoomSpeedMultiplier();
+        const double modulatedZoomSpeed = std::clamp(m_zoomSpeed * audioSpeedMult, 0.1, Fractal::MaxMovieZoomSpeed * 1.5);
+        const double speed = m_zoomPacer.AdvanceSpeed(modulatedZoomSpeed, dt, inFlightMs, brake);
         const double exponent = (m_zoomInDirection ? 1.0 : -1.0) * speed * dt;
         const double factor = std::exp2(exponent);
 

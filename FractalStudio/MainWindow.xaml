@@ -21,6 +21,7 @@
             <KeyboardAccelerator Key="V" Modifiers="Control,Shift" Invoked="OnPasteConfigAcceleratorInvoked"/>
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnImportFileAcceleratorInvoked"/>
             <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="OnSaveBookmarkAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="A" Modifiers="Control,Shift" Invoked="OnAudioToggleAcceleratorInvoked"/>
         </Grid.KeyboardAccelerators>
 
         <Grid.ColumnDefinitions>
@@ -182,6 +183,14 @@
                         Foreground="{ThemeResource OverlayButtonForegroundBrush}" Padding="10,6" CornerRadius="6">
                     <FontIcon x:Name="OverlayPlayZoomIcon" Glyph="&#xE768;" FontSize="14" Foreground="{ThemeResource PlayActionForegroundBrush}" />
                 </Button>
+                <Button x:Name="OverlayAudioToggleButton" Click="OnOverlayAudioToggleClick"
+                        AutomationProperties.Name="Start Audio-Reactive Visualizer"
+                        ToolTipService.ToolTip="Start Audio-Reactive Visualizer (Ctrl+Shift+A)"
+                        Background="{ThemeResource OverlayButtonBackgroundBrush}"
+                        BorderBrush="{ThemeResource OverlayButtonBorderBrush}" BorderThickness="1"
+                        Foreground="{ThemeResource OverlayButtonForegroundBrush}" Padding="10,6" CornerRadius="6">
+                    <FontIcon x:Name="OverlayAudioToggleIcon" Glyph="&#xE8D6;" FontSize="14" />
+                </Button>
                 <Button x:Name="ZoomInButton" Click="OnZoomInClick" ToolTipService.ToolTip="Zoom In (+25%)"
                         Background="{ThemeResource OverlayButtonBackgroundBrush}"
                         BorderBrush="{ThemeResource OverlayButtonBorderBrush}" BorderThickness="1"
@@ -222,6 +231,16 @@
                            Foreground="{ThemeResource HudPrimaryForegroundBrush}"/>
             </Border>
         </Grid>
+        </Border>
+
+        <!-- Toggleable Bottom-Left Live Audio Spectrum Overlay (Full-Screen & Julia Tour PiP Friendly) -->
+        <Border x:Name="ViewportSpectrumOverlay" Grid.Column="0" Grid.ColumnSpan="2"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                Margin="16" CornerRadius="8" Padding="8,8"
+                Background="{ThemeResource HudCardBackgroundBrush}"
+                BorderBrush="{ThemeResource HudCardBorderBrush}" BorderThickness="1"
+                IsHitTestVisible="False" Visibility="Collapsed">
+            <Image x:Name="ViewportSpectrumImage" Width="288" Height="48" Stretch="Fill" IsHitTestVisible="False"/>
         </Border>
 
         </Grid>
@@ -603,6 +622,157 @@
                             </Grid>
                             <Slider x:Name="LightStrengthSlider" Minimum="0.1" Maximum="2.5" StepFrequency="0.05" Value="1.0"
                                     ValueChanged="OnLightStrengthSliderChanged" AutomationProperties.Name="3D relief strength"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <MenuFlyoutSeparator />
+
+                    <!-- Audio-Reactive Visualizer -->
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="Audio-Reactive Visualizer" FontWeight="SemiBold" FontSize="13"/>
+
+                        <ToggleSwitch x:Name="AudioReactiveToggle" Header="Live Audio Reactivity"
+                                      OnContent="Listening (Ctrl+Shift+A)"
+                                      OffContent="Off (Ctrl+Shift+A)"
+                                      IsOn="False"
+                                      Toggled="OnAudioReactiveToggled"/>
+
+                        <TextBlock x:Name="AudioStatusText" Visibility="Collapsed" FontSize="11"
+                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                        <StackPanel x:Name="AudioSettingsPanel" Spacing="10">
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="AudioSourceComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
+                                          Header="Audio Source"
+                                          AutomationProperties.Name="Audio input source"
+                                          SelectionChanged="OnAudioSourceSelectionChanged"/>
+                                <Button Grid.Column="1" VerticalAlignment="Bottom"
+                                        Click="OnAudioRefreshSourcesClick"
+                                        AutomationProperties.Name="Refresh audio devices"
+                                        ToolTipService.ToolTip="Refresh Audio Devices"
+                                        Padding="8,7">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="13"/>
+                                </Button>
+                            </Grid>
+
+                            <!-- Live 32-Band Mini Spectrum Meter -->
+                            <Border Height="44" CornerRadius="6" BorderThickness="1"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    Background="{ThemeResource LayerFillColorAltBrush}">
+                                <Image x:Name="SidebarSpectrumImage" Stretch="Fill"
+                                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                            </Border>
+
+                            <TextBlock x:Name="AudioBandsReadoutText" Text="Bass 0%  |  Mid 0%  |  Treble 0%"
+                                       FontFamily="Consolas" FontSize="11"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                            <ComboBox x:Name="AudioPresetComboBox" Header="Reactivity Preset"
+                                      HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="Audio reactivity preset"
+                                      SelectionChanged="OnAudioPresetSelectionChanged"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Sensitivity" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="AudioSensitivityValueText" Grid.Column="1" Text="1.00x" FontFamily="Consolas"/>
+                            </Grid>
+                            <Slider x:Name="AudioSensitivitySlider" Minimum="0.1" Maximum="3.0" StepFrequency="0.05" Value="1.0"
+                                    ValueChanged="OnAudioSensitivitySliderChanged" AutomationProperties.Name="Audio sensitivity"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Smoothing" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="AudioSmoothingValueText" Grid.Column="1" Text="30%" FontFamily="Consolas"/>
+                            </Grid>
+                            <Slider x:Name="AudioSmoothingSlider" Minimum="0.0" Maximum="0.92" StepFrequency="0.02" Value="0.30"
+                                    ValueChanged="OnAudioSmoothingSliderChanged" AutomationProperties.Name="Audio smoothing"/>
+
+                            <ToggleSwitch x:Name="ViewportSpectrumToggle" Header="Viewport Spectrum Overlay"
+                                          OnContent="Shown in bottom-left (F11 friendly)"
+                                          OffContent="Sidebar meter only"
+                                          IsOn="True"
+                                          Toggled="OnViewportSpectrumToggled"/>
+
+                            <Expander Header="Per-Target Modulation" HorizontalAlignment="Stretch" IsExpanded="False">
+                                <StackPanel Spacing="8" Padding="0,8,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Color Phase" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock x:Name="AudioPhaseValueText" Grid.Column="1" Text="85%" FontFamily="Consolas" FontSize="12"/>
+                                    </Grid>
+                                    <Slider x:Name="AudioPhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.85"
+                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color phase amount"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Color Frequency" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock x:Name="AudioFrequencyValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
+                                    </Grid>
+                                    <Slider x:Name="AudioFrequencySlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
+                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color frequency amount"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="3D Relief Strength" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock x:Name="AudioLightStrengthValueText" Grid.Column="1" Text="70%" FontFamily="Consolas" FontSize="12"/>
+                                    </Grid>
+                                    <Slider x:Name="AudioLightStrengthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.70"
+                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D relief strength amount"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="3D Light Angle" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock x:Name="AudioLightAzimuthValueText" Grid.Column="1" Text="30%" FontFamily="Consolas" FontSize="12"/>
+                                    </Grid>
+                                    <Slider x:Name="AudioLightAzimuthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.30"
+                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D light angle amount"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Zoom Surge" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock x:Name="AudioZoomSurgeValueText" Grid.Column="1" Text="75%" FontFamily="Consolas" FontSize="12"/>
+                                    </Grid>
+                                    <Slider x:Name="AudioZoomSurgeSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.75"
+                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio zoom surge amount"/>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Julia c Motion" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock x:Name="AudioJuliaValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
+                                    </Grid>
+                                    <Slider x:Name="AudioJuliaSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
+                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio Julia motion amount"/>
+                                </StackPanel>
+                            </Expander>
                         </StackPanel>
                     </StackPanel>
 

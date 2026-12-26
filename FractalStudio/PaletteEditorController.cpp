@@ -305,13 +305,58 @@ namespace winrt::FractalStudio::implementation
         if (!m_cachedLiveColorRequest || m_cachedLiveColorVersion != m_paletteVersion)
         {
             auto req = std::make_shared<Fractal::RenderColorRequest>();
-            req->palette = SnapshotSettings();
+            const auto base = SnapshotSettings();
+            req->palette = m_audioModActive
+                ? Fractal::ApplyAudioModulationToPalette(base, m_audioMod)
+                : base;
             req->fastLiveSubpixels = true;
             req->paletteVersion = m_paletteVersion;
             m_cachedLiveColorRequest = std::move(req);
             m_cachedLiveColorVersion = m_paletteVersion;
         }
         return m_cachedLiveColorRequest;
+    }
+
+    void PaletteEditorController::SetAudioModulation(const Fractal::AudioModulationState& mod)
+    {
+        if (m_window.IsClosed()) return;
+        m_audioModActive = true;
+        m_audioMod = mod;
+        m_cachedLiveColorRequest.reset();
+
+        if (m_window.Zoom().IsAnimating())
+        {
+            // Keep VSync smooth during live zoom: off-thread GPU renders pick up the updated
+            // live color request without invalidating in-flight paletteVersion checks, and
+            // perform a fast in-place recolor on the cached iteration buffer when cheap (< 6 ms).
+            if (m_window.HasCurrentFrame() && m_window.LastColorTimeMs() < 6.0)
+            {
+                RecolorBitmap(
+                    m_window.MainBitmap(),
+                    m_window.DisplayedConfig(),
+                    m_window.Iterations(),
+                    m_window.SubpixelSamples());
+            }
+            m_window.Julia().RecolorIfVisible();
+            return;
+        }
+
+        RecolorBuffers();
+    }
+
+    void PaletteEditorController::ClearAudioModulation()
+    {
+        if (!m_audioModActive) return;
+        m_audioModActive = false;
+        m_audioMod = {};
+        if (!m_window.IsClosed())
+        {
+            RecolorBuffers();
+        }
+        else
+        {
+            m_cachedLiveColorRequest.reset();
+        }
     }
 
     void PaletteEditorController::SyncPhaseSliderFromOffset()

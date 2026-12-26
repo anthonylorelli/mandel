@@ -2,6 +2,7 @@
 #include "TestHarness.h"
 #include "ConsoleLauncher.h"
 #include "ImageExport.h"
+#include "AudioTrack.h"
 #include "MovieCli.h"
 #include "MovieExport.h"
 #include "ViewState.h"
@@ -1007,3 +1008,87 @@ TEST_CASE(MovieCli, ParsesInterpolationAndExternalPaletteFileFlags)
     ASSERT_TRUE(badInterp.action == CliAction::Error);
     ASSERT_FALSE(badInterp.errorMessage.empty());
 }
+
+TEST_CASE(MovieCli, ParsesAudioSoundtrackFlagsAndValidatesConflicts)
+{
+    // Usage text documents audio soundtrack options
+    const std::wstring usage = MovieCliUsage();
+    ASSERT_TRUE(usage.find(L"--audio") != std::wstring::npos);
+    ASSERT_TRUE(usage.find(L"--audio-preset") != std::wstring::npos);
+    ASSERT_TRUE(usage.find(L"--match-audio-duration") != std::wstring::npos);
+
+    // Create a valid 3.2-second temporary WAV file to exercise --match-audio-duration
+    TempFile wavFile(L".wav");
+    {
+        DecodedAudioTrack track;
+        track.sampleRate = 48000;
+        track.channels = 2;
+        track.interleavedPcm.assign(static_cast<size_t>(48000 * 3.2) * 2, 0.1f);
+        WriteWavPcm(wavFile.path.wstring(), track);
+    }
+
+    const auto parsed = ParseMovieCli({
+        L"--export-movie", L"beat.mp4",
+        L"--audio", wavFile.path.wstring(),
+        L"--audio-offset", L"0.5",
+        L"--audio-preset", L"relief-sculpt",
+        L"--audio-sensitivity", L"1.8",
+        L"--audio-smoothing", L"0.6",
+        L"--match-audio-duration"
+    });
+    ASSERT_TRUE(parsed.action == CliAction::ExportMovie);
+    const MoviePlan& p = parsed.options.plan;
+    ASSERT_TRUE(p.HasAudioTrack());
+    ASSERT_TRUE(p.audioPath == wavFile.path.wstring());
+    ASSERT_NEAR(0.5, p.audioStartOffsetSeconds, 1e-9);
+    ASSERT_TRUE(p.audioReactEnabled);
+    ASSERT_TRUE(p.audioMuxEnabled);
+    ASSERT_TRUE(p.audioReactivity.preset == AudioReactivityPreset::ReliefSculpt);
+    ASSERT_NEAR(1.8f, p.audioReactivity.sensitivity, 1e-5f);
+    ASSERT_NEAR(0.6f, p.audioReactivity.smoothing, 1e-5f);
+    // Remaining duration = ceil(3.2 - 0.5) = 3 seconds
+    ASSERT_EQ(3, p.seconds);
+
+    // --audio-no-react keeps audio muxing only; --audio-no-mux keeps reactivity only
+    const auto muxOnly = ParseMovieCli({
+        L"--export-movie", L"mux.mp4",
+        L"--audio", wavFile.path.wstring(),
+        L"--audio-no-react",
+        L"--duration", L"2"
+    });
+    ASSERT_TRUE(muxOnly.action == CliAction::ExportMovie);
+    ASSERT_FALSE(muxOnly.options.plan.audioReactEnabled);
+    ASSERT_TRUE(muxOnly.options.plan.audioMuxEnabled);
+
+    const auto reactOnly = ParseMovieCli({
+        L"--export-movie", L"react.mp4",
+        L"--audio", wavFile.path.wstring(),
+        L"--audio-no-mux",
+        L"--duration", L"2"
+    });
+    ASSERT_TRUE(reactOnly.action == CliAction::ExportMovie);
+    ASSERT_TRUE(reactOnly.options.plan.audioReactEnabled);
+    ASSERT_FALSE(reactOnly.options.plan.audioMuxEnabled);
+
+    // Invalid and conflicting audio arguments must be rejected cleanly
+    const std::vector<std::vector<std::wstring>> invalidAudioCases = {
+        { L"--export-movie", L"a.mp4", L"--audio-preset", L"beat-pulse" }, // missing --audio
+        { L"--export-movie", L"a.mp4", L"--audio-offset", L"1.0" },        // missing --audio
+        { L"--export-movie", L"a.mp4", L"--match-audio-duration" },        // missing --audio
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-no-react", L"--audio-no-mux" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--duration", L"5", L"--match-audio-duration" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-offset", L"-1" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-preset", L"nonexistent" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-sensitivity", L"9.0" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-smoothing", L"0.99" },
+        { L"--export-image", L"a.png", L"--audio", wavFile.path.wstring() },
+        { L"--ascii", L"--once", L"--audio", wavFile.path.wstring() }
+    };
+    for (const auto& args : invalidAudioCases)
+    {
+        const auto res = ParseMovieCli(args);
+        ASSERT_TRUE(res.action == CliAction::Error);
+        ASSERT_FALSE(res.errorMessage.empty());
+    }
+}
+

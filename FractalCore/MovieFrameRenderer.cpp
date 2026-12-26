@@ -462,7 +462,7 @@ namespace Fractal
         const size_t totalPixels = static_cast<size_t>(plan.width) * plan.height;
         std::vector<uint32_t> output(totalPixels), rawOutput;
         const FractalConfig camera = plan.CameraAt(frameIndex);
-        const float framePhase = plan.PhaseAt(frameIndex);
+        const PaletteSettings framePalette = plan.EffectivePaletteAt(frameIndex);
         const BigFloat step = detail::ComputeHorizontalBandStep(camera);
         GpuMovieShutterParams shutter{};
         const bool hasShutter = detail::BuildShutterParams(plan, frameIndex, camera, shutter);
@@ -510,9 +510,9 @@ namespace Fractal
                         uint32_t* outBand = bandTargetBase + static_cast<size_t>(slice.globalRow) * plan.width;
                         const bool ok = engine.RenderGpuMovieBand(
                             band, slice.topHalo, slice.visibleRows, slice.globalRow,
-                            plan.palette.theme, plan.palette.frequency, framePhase,
-                            plan.palette.invert, plan.palette.interiorColor,
-                            outBand, &cancel, false, nullptr, &plan.palette.lighting, histPtr);
+                            framePalette.theme, framePalette.frequency, framePalette.phaseOffset,
+                            framePalette.invert, framePalette.interiorColor,
+                            outBand, &cancel, false, nullptr, &framePalette.lighting, histPtr);
                         if (!ok || cancel.load(std::memory_order_relaxed)) return false;
 
                         if (progress)
@@ -553,13 +553,12 @@ namespace Fractal
         engine.PrepareDeepReference(camera, &cancel);
         if (cancel.load(std::memory_order_relaxed)) return {};
 
-        RecolorStyle frameStyle = plan.palette;
-        frameStyle.phaseOffset = framePhase;
+        const RecolorStyle frameStyle = framePalette;
 
         // Halo rows provide complete 3x3 neighborhoods across band boundaries, making
         // adaptive subpixel refinement and colors independent of render bands.
         const bool cpuOk = detail::RenderBandedRect(
-            camera, 0, 0, plan.width, plan.height, 0, bandRows, plan.palette.theme, frameStyle, histPtr, engine, cancel,
+            camera, 0, 0, plan.width, plan.height, 0, bandRows, framePalette.theme, frameStyle, histPtr, engine, cancel,
             [&](const detail::HorizontalBandSlice& slice,
                 const uint32_t* visiblePixels,
                 int subWidth,

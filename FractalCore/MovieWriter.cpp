@@ -1,9 +1,11 @@
 #include "MovieWriter.h"
+#include "AudioTrack.h"
 #include "MfEncoderSession.h"
 #include "Mp4Muxer.h"
 #include "VideoBitstream.h"
 
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -28,6 +30,7 @@ namespace Fractal
         std::vector<uint8_t> vps;
         std::vector<uint8_t> sps;
         std::vector<uint8_t> pps;
+        std::optional<EncodedAacTrack> pendingAudioTrack;
         std::vector<std::pair<const uint8_t*, size_t>> scratchNalus;
         std::vector<uint8_t> scratchMp4Sample;
 
@@ -180,6 +183,12 @@ namespace Fractal
             }
         }
 
+        void SetAudioTrack(const EncodedAacTrack& track)
+        {
+            if (finished || track.Empty()) return;
+            pendingAudioTrack = track;
+        }
+
         void Finish()
         {
             if (finished || encoder.IsCanceled()) return;
@@ -191,7 +200,23 @@ namespace Fractal
             encoder.DrainAndEndStreaming();
             if (encoder.IsCanceled()) return;
 
-            muxer.Finalize(width, height, fps, encoder.ActiveCodec(), vps, sps, pps);
+            Mp4AudioConfig audioCfg{};
+            const Mp4AudioConfig* audioCfgPtr = nullptr;
+            if (pendingAudioTrack && !pendingAudioTrack->Empty())
+            {
+                for (const auto& frame : pendingAudioTrack->frames)
+                {
+                    muxer.WriteAudioSample(frame.data.data(), frame.data.size(), frame.durationSamples);
+                }
+                audioCfg.sampleRate = pendingAudioTrack->sampleRate;
+                audioCfg.channels = pendingAudioTrack->channels;
+                audioCfg.avgBitrate = pendingAudioTrack->avgBitrate;
+                audioCfg.maxBitrate = pendingAudioTrack->maxBitrate;
+                audioCfg.audioSpecificConfig = pendingAudioTrack->audioSpecificConfig;
+                audioCfgPtr = &audioCfg;
+            }
+
+            muxer.Finalize(width, height, fps, encoder.ActiveCodec(), vps, sps, pps, audioCfgPtr);
             finished = true;
         }
     };
@@ -209,6 +234,7 @@ namespace Fractal
 
     MovieWriter::~MovieWriter() = default;
     void MovieWriter::WriteFrame(const std::vector<uint32_t>& bgra) { m_impl->Write(bgra); }
+    void MovieWriter::SetAudioTrack(const EncodedAacTrack& audioTrack) { m_impl->SetAudioTrack(audioTrack); }
     void MovieWriter::Finish() { m_impl->Finish(); }
     MovieCodec MovieWriter::ActiveCodec() const noexcept { return m_impl->encoder.ActiveCodec(); }
 }

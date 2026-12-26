@@ -52,7 +52,7 @@ namespace winrt::FractalStudio::implementation
         snap.zoom = m_config.zoom;
         if (m_juliaController && m_juliaController->IsVisible())
         {
-            const auto& jCfg = m_juliaController->CurrentConfig();
+            const auto jCfg = m_juliaController->SnapshotBaseConfig(false);
             snap.juliaVisible = true;
             snap.juliaX = jCfg.juliaX;
             snap.juliaY = jCfg.juliaY;
@@ -581,6 +581,15 @@ namespace winrt::FractalStudio::implementation
     {
         if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         if (m_libraryController) m_libraryController->SaveCurrentBookmarkAsync();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnAudioToggleAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (m_audioController) m_audioController->Toggle();
         e.Handled(true);
     }
 }

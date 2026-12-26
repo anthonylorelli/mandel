@@ -63,6 +63,8 @@ namespace winrt::FractalStudio::implementation
     {
         if (m_window.IsClosed()) return;
         StopTravel(false);
+        m_audioAnchorActive = false;
+        m_travelWaiting = false;
         m_drag.Reset();
         if (m_window.JuliaSurface()) m_window.JuliaSurface().ReleasePointerCaptures();
 
@@ -114,6 +116,17 @@ namespace winrt::FractalStudio::implementation
         }
     }
 
+    Fractal::FractalConfig JuliaCompanionController::SnapshotBaseConfig(bool fromDisplayed) const noexcept
+    {
+        Fractal::FractalConfig out = fromDisplayed ? m_displayedConfig : m_config;
+        if (m_audioAnchorActive)
+        {
+            out.juliaX = m_audioBaseJuliaX;
+            out.juliaY = m_audioBaseJuliaY;
+        }
+        return out;
+    }
+
     void JuliaCompanionController::OnViewToggled()
     {
         if (m_window.IsSuppressingEvents() || m_window.IsClosed()) return;
@@ -127,6 +140,14 @@ namespace winrt::FractalStudio::implementation
         if (!m_visible)
         {
             StopTravel(false);
+            if (m_audioAnchorActive)
+            {
+                m_config.juliaX = m_audioBaseJuliaX;
+                m_config.juliaY = m_audioBaseJuliaY;
+                m_audioAnchorActive = false;
+            }
+            m_travelWaiting = false;
+            m_config.renderStride = 1;
             if (m_renderer) m_renderer->Cancel();
             m_hasFrame = false;
             m_preserveViewOnFirstSize = false;
@@ -190,15 +211,18 @@ namespace winrt::FractalStudio::implementation
         pane.Margin(touring ? Thickness{ 16.0, 16.0, 16.0, 16.0 } : Thickness{});
         pane.BorderThickness(touring ? Thickness{ 1.0, 1.0, 1.0, 1.0 } : Thickness{});
         pane.CornerRadius(touring ? CornerRadius{ 8.0, 8.0, 8.0, 8.0 } : CornerRadius{});
+        double pipWidth = 0.0;
+        double pipHeight = 0.0;
         if (touring)
         {
             // A bounded 4:3 overview stays small as the main Julia view grows,
             // and shrinks with narrow/short windows instead of covering the view.
-            const double width = std::max(0.0, std::min({ 360.0,
+            pipWidth = std::max(0.0, std::min({ 360.0,
                 (m_window.ViewportLayout().ActualWidth() - 32.0) * 0.34,
                 (m_window.ViewportLayout().ActualHeight() - 32.0) * 0.5 }));
-            pane.Width(width);
-            pane.Height(width * 0.75);
+            pipHeight = pipWidth * 0.75;
+            pane.Width(pipWidth);
+            pane.Height(pipHeight);
             if (!pane.Shadow()) pane.Shadow(Media::ThemeShadow());
         }
         else
@@ -213,6 +237,28 @@ namespace winrt::FractalStudio::implementation
         m_window.JuliaWindowControls().Visibility(touring ? Visibility::Visible : Visibility::Collapsed);
         m_window.JuliaHud().Margin(Thickness{ 12.0, 12.0, touring ? 112.0 : 12.0, 12.0 });
         m_window.ShowJuliaToggle().OnContent(box_value(touring ? L"Tour with picture in picture" : L"Side-by-side view"));
+
+        // Keep ViewportSpectrumOverlay unobstructed when the Julia Tour PiP occupies the bottom-left corner.
+        if (auto spectrumOverlay = m_window.ViewportSpectrumOverlay())
+        {
+            if (touring && pipWidth > 0.0)
+            {
+                const double layoutW = m_window.ViewportLayout().ActualWidth();
+                const double besideLeft = 16.0 + pipWidth + 12.0;
+                if (layoutW - (besideLeft + 306.0) >= 240.0)
+                {
+                    spectrumOverlay.Margin(Thickness{ besideLeft, 16.0, 16.0, 16.0 });
+                }
+                else
+                {
+                    spectrumOverlay.Margin(Thickness{ 16.0, 16.0, 16.0, 16.0 + pipHeight + 12.0 });
+                }
+            }
+            else
+            {
+                spectrumOverlay.Margin(Thickness{ 16.0, 16.0, 16.0, 16.0 });
+            }
+        }
     }
 
     void JuliaCompanionController::OnUseCenterClick()
@@ -224,6 +270,7 @@ namespace winrt::FractalStudio::implementation
     void JuliaCompanionController::SelectParameter(const Fractal::BigFloat& x, const Fractal::BigFloat& y, bool recordHistory)
     {
         StopTravel(false);
+        m_audioAnchorActive = false;
         m_initialized = true;
         m_preserveViewOnFirstSize = false;
         m_config.fractalType = m_window.Config().fractalType;
@@ -287,6 +334,7 @@ namespace winrt::FractalStudio::implementation
             UpdateTravelControls();
             return;
         }
+        m_audioAnchorActive = false;
         if (m_window.Zoom().IsAnimating()) m_window.Zoom().Stop(false);
         m_window.ResetMainDrag();
         m_drag.Reset();
@@ -386,11 +434,68 @@ namespace winrt::FractalStudio::implementation
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double>(now - m_travelLastAdvance).count();
         m_travelLastAdvance = now;
-        const auto point = m_tour.Advance(std::min(elapsed, 1.0 / 30.0) * m_travelSpeed);
+        const auto point = m_tour.Advance(std::min(elapsed, 1.0 / 30.0) * m_travelSpeed * m_audioTourSpeedMultiplier);
         m_config.juliaX = Fractal::BigFloat(point.real());
         m_config.juliaY = Fractal::BigFloat(point.imag());
         m_config.renderStride = 2;
         Render(true);
+    }
+
+    void JuliaCompanionController::ApplyAudioJuliaModulation(
+        double offsetX,
+        double offsetY,
+        double tourSpeedMult,
+        bool enablePerturb)
+    {
+        m_audioTourSpeedMultiplier = std::clamp(tourSpeedMult, 0.5, 3.0);
+        if (!enablePerturb)
+        {
+            ClearAudioJuliaModulation();
+            return;
+        }
+        if (!m_visible || !m_sized || m_traveling || m_drag.isDragging ||
+            m_window.IsClosed() || m_window.Export().IsBlockingExportActive())
+        {
+            return;
+        }
+
+        if (!m_audioAnchorActive)
+        {
+            m_audioBaseJuliaX = m_config.juliaX;
+            m_audioBaseJuliaY = m_config.juliaY;
+            m_audioAnchorActive = true;
+            m_lastAudioJuliaSubmit = std::chrono::steady_clock::time_point{};
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (m_travelWaiting || (now - m_lastAudioJuliaSubmit) < std::chrono::milliseconds(60))
+        {
+            return;
+        }
+        m_lastAudioJuliaSubmit = now;
+        m_config.juliaX = m_audioBaseJuliaX + Fractal::BigFloat(offsetX);
+        m_config.juliaY = m_audioBaseJuliaY + Fractal::BigFloat(offsetY);
+        m_config.renderStride = 2;
+        UpdateParameterReadout(m_config);
+        UpdateMarker();
+        Render(true);
+    }
+
+    void JuliaCompanionController::ClearAudioJuliaModulation()
+    {
+        m_audioTourSpeedMultiplier = 1.0;
+        if (!m_audioAnchorActive) return;
+        m_audioAnchorActive = false;
+        if (m_traveling || m_window.IsClosed()) return;
+        m_config.juliaX = m_audioBaseJuliaX;
+        m_config.juliaY = m_audioBaseJuliaY;
+        m_config.renderStride = 1;
+        if (m_visible)
+        {
+            UpdateParameterReadout(m_config);
+            UpdateMarker();
+            Render();
+        }
     }
 
     void JuliaCompanionController::UpdateMarker()
@@ -475,9 +580,13 @@ namespace winrt::FractalStudio::implementation
         if (!continueTravel)
         {
             m_hasFrame = false;
+            m_travelWaiting = false;
             m_window.JuliaTimingText().Text(L"Rendering...");
         }
-        if (m_traveling) m_travelWaiting = true;
+        else
+        {
+            m_travelWaiting = true;
+        }
         m_renderer->Submit(m_config, !continueTravel);
     }
 
@@ -595,7 +704,7 @@ namespace winrt::FractalStudio::implementation
     {
         if (!m_hasFrame) return;
         Fractal::ViewState state{};
-        state.config = m_displayedConfig;
+        state.config = SnapshotBaseConfig(true);
         state.palette = m_window.Palette().SnapshotSettings();
         m_window.CopyTextToClipboard(
             Fractal::SerializeViewState(state),
