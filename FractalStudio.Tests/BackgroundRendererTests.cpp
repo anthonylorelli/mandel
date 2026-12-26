@@ -454,13 +454,12 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     }
     ASSERT_GT(matchedAnim, total1 * 98 / 100);
 
-    // 2. Deep perturbation frame (zoom > GpuPerturbationThreshold) renders cleanly and can be canceled/stopped
+    // 2. Deep perturbation frame (zoom > GpuPerturbationThreshold) at Misiurewicz point c = i
+    //    renders rich escaping structure matching CPU deep perturbation, and can be canceled/stopped
     FractalConfig deepCfg;
     deepCfg.width = 40;
     deepCfg.height = 30;
-    deepCfg.SetCenter(
-        BigFloat("-0.743643887037158704752191506114774"),
-        BigFloat("0.131825904205311970493132056385139"));
+    deepCfg.SetCenter(BigFloat(0.0), BigFloat(1.0));
     deepCfg.zoom = 1e18;
     deepCfg.maxIterations = 1200;
     renderer.Submit(deepCfg);
@@ -470,11 +469,17 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     ASSERT_FALSE(res2->error != nullptr);
     const size_t total2 = static_cast<size_t>(deepCfg.width) * static_cast<size_t>(deepCfg.height);
     ASSERT_EQ(total2, displayed.size());
+
+    std::vector<float> cpuDeep;
+    cpuEngine.Compute(deepCfg, cpuDeep);
+    ASSERT_EQ(total2, cpuDeep.size());
     float minDeep = 1e30f;
     float maxDeep = -1e30f;
     size_t escapedDeep = 0;
-    for (float v : displayed)
+    size_t matchedDeep = 0;
+    for (size_t i = 0; i < total2; ++i)
     {
+        const float v = displayed[i];
         ASSERT_TRUE(std::isfinite(v));
         if (v >= 0.0f)
         {
@@ -482,9 +487,15 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
             minDeep = std::min(minDeep, v);
             maxDeep = std::max(maxDeep, v);
         }
+        if ((v < 0.0f && cpuDeep[i] < 0.0f) ||
+            (v >= 0.0f && cpuDeep[i] >= 0.0f && std::abs(v - cpuDeep[i]) < 0.1f))
+        {
+            ++matchedDeep;
+        }
     }
     ASSERT_GT(escapedDeep, total2 / 4);
     ASSERT_GT(maxDeep - minDeep, 5.0f);
+    ASSERT_GT(matchedDeep, total2 * 98 / 100);
 
     // Rapid replacement + stop verifies clean cancellation and deep-cache invalidation
     deepCfg.zoom = 2e18;
