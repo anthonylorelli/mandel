@@ -80,10 +80,10 @@ inline std::vector<uint32_t> DecodePlayerFrame(const std::filesystem::path& path
         }
         ASSERT_FALSE(notify->failed.load(std::memory_order_acquire));
         ASSERT_TRUE(ready); ASSERT_TRUE(SUCCEEDED(player->Pause()));
-        UINT32 nativeWidth = 0, nativeHeight = 0;
+        DWORD nativeWidth = 0, nativeHeight = 0;
         ASSERT_EQ(S_OK, player->GetNativeVideoSize(&nativeWidth, &nativeHeight));
-        ASSERT_EQ(static_cast<UINT32>(width), nativeWidth);
-        ASSERT_EQ(static_cast<UINT32>(height), nativeHeight);
+        ASSERT_EQ(static_cast<DWORD>(width), nativeWidth);
+        ASSERT_EQ(static_cast<DWORD>(height), nativeHeight);
         D3D11_TEXTURE2D_DESC desc{}; desc.Width = width; desc.Height = height; desc.MipLevels = 1; desc.ArraySize = 1;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1; desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         ComPtr<ID3D11Texture2D> target; ASSERT_EQ(S_OK, device->CreateTexture2D(&desc, nullptr, &target));
