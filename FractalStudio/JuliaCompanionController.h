@@ -32,6 +32,7 @@ namespace winrt::FractalStudio::implementation
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& Bitmap() const noexcept { return m_bitmap; }
         const Fractal::FractalConfig& CurrentConfig() const noexcept { return m_config; }
         const Fractal::FractalConfig& DisplayedConfig() const noexcept { return m_displayedConfig; }
+        Fractal::FractalConfig SnapshotBaseConfig(bool fromDisplayed = false) const noexcept;
 
         void RestoreState(
             bool visible,

@@ -482,7 +482,9 @@ namespace Fractal
 
         if (!m_initDone.load(std::memory_order_acquire))
         {
-            return m_running.load(std::memory_order_acquire);
+            SetLastError(L"Timed out while initializing audio capture device.");
+            Stop();
+            return false;
         }
         if (!m_initOk.load(std::memory_order_acquire))
         {
@@ -639,15 +641,67 @@ namespace Fractal
                 continue;
             }
 
-            const DWORD streamFlags = isLoopback ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0u;
+            struct EventGuard
+            {
+                HANDLE h{ nullptr };
+                ~EventGuard() noexcept { if (h) CloseHandle(h); }
+            } captureEvent{};
+
+            bool useEventCallback = false;
             const REFERENCE_TIME bufferDuration = 1000000; // 100 ms shared buffer
-            hr = audioClient->Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                streamFlags,
-                bufferDuration,
-                0,
-                rawMixFmt,
-                nullptr);
+            if (isLoopback)
+            {
+                hr = audioClient->Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK,
+                    bufferDuration,
+                    0,
+                    rawMixFmt,
+                    nullptr);
+            }
+            else
+            {
+                // Prefer shared event-driven capture for microphone/line-in inputs,
+                // falling back to shared polling mode if the endpoint rejects event callbacks.
+                captureEvent.h = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                if (captureEvent.h)
+                {
+                    hr = audioClient->Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                        bufferDuration,
+                        0,
+                        rawMixFmt,
+                        nullptr);
+                    if (SUCCEEDED(hr))
+                    {
+                        hr = audioClient->SetEventHandle(captureEvent.h);
+                        if (SUCCEEDED(hr))
+                        {
+                            useEventCallback = true;
+                        }
+                    }
+                }
+                if (!useEventCallback && hr != E_ACCESSDENIED)
+                {
+                    audioClient.Reset();
+                    hr = device->Activate(
+                        __uuidof(IAudioClient),
+                        CLSCTX_ALL,
+                        nullptr,
+                        reinterpret_cast<void**>(audioClient.GetAddressOf()));
+                    if (SUCCEEDED(hr) && audioClient)
+                    {
+                        hr = audioClient->Initialize(
+                            AUDCLNT_SHAREMODE_SHARED,
+                            0u,
+                            bufferDuration,
+                            0,
+                            rawMixFmt,
+                            nullptr);
+                    }
+                }
+            }
             if (FAILED(hr))
             {
                 SetLastError(FormatWasapiError(hr, isLoopback));
@@ -742,7 +796,14 @@ namespace Fractal
                             lastSilencePush = now;
                         }
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                    if (useEventCallback && captureEvent.h)
+                    {
+                        WaitForSingleObject(captureEvent.h, 20u);
+                    }
+                    else
+                    {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                    }
                     continue;
                 }
 

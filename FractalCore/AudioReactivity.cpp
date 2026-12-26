@@ -354,7 +354,7 @@ namespace Fractal
             const double f0 = minBarHz * std::pow(ratio, static_cast<double>(i) / static_cast<double>(kBars));
             const double f1 = minBarHz * std::pow(ratio, static_cast<double>(i + 1) / static_cast<double>(kBars));
             const double fCenter = std::sqrt(f0 * f1);
-            const float tilt = std::clamp(static_cast<float>(std::sqrt(fCenter / 250.0)), 1.0f, 3.0f);
+            const float tilt = std::clamp(static_cast<float>(std::sqrt(fCenter / 250.0)), 1.0f, 3.2f);
             m_barRanges[i] = makeRange(f0, f1, tilt);
         }
     }

@@ -116,6 +116,17 @@ namespace winrt::FractalStudio::implementation
         }
     }
 
+    Fractal::FractalConfig JuliaCompanionController::SnapshotBaseConfig(bool fromDisplayed) const noexcept
+    {
+        Fractal::FractalConfig out = fromDisplayed ? m_displayedConfig : m_config;
+        if (m_audioAnchorActive)
+        {
+            out.juliaX = m_audioBaseJuliaX;
+            out.juliaY = m_audioBaseJuliaY;
+        }
+        return out;
+    }
+
     void JuliaCompanionController::OnViewToggled()
     {
         if (m_window.IsSuppressingEvents() || m_window.IsClosed()) return;
@@ -129,6 +140,14 @@ namespace winrt::FractalStudio::implementation
         if (!m_visible)
         {
             StopTravel(false);
+            if (m_audioAnchorActive)
+            {
+                m_config.juliaX = m_audioBaseJuliaX;
+                m_config.juliaY = m_audioBaseJuliaY;
+                m_audioAnchorActive = false;
+            }
+            m_travelWaiting = false;
+            m_config.renderStride = 1;
             if (m_renderer) m_renderer->Cancel();
             m_hasFrame = false;
             m_preserveViewOnFirstSize = false;
@@ -192,15 +211,18 @@ namespace winrt::FractalStudio::implementation
         pane.Margin(touring ? Thickness{ 16.0, 16.0, 16.0, 16.0 } : Thickness{});
         pane.BorderThickness(touring ? Thickness{ 1.0, 1.0, 1.0, 1.0 } : Thickness{});
         pane.CornerRadius(touring ? CornerRadius{ 8.0, 8.0, 8.0, 8.0 } : CornerRadius{});
+        double pipWidth = 0.0;
+        double pipHeight = 0.0;
         if (touring)
         {
             // A bounded 4:3 overview stays small as the main Julia view grows,
             // and shrinks with narrow/short windows instead of covering the view.
-            const double width = std::max(0.0, std::min({ 360.0,
+            pipWidth = std::max(0.0, std::min({ 360.0,
                 (m_window.ViewportLayout().ActualWidth() - 32.0) * 0.34,
                 (m_window.ViewportLayout().ActualHeight() - 32.0) * 0.5 }));
-            pane.Width(width);
-            pane.Height(width * 0.75);
+            pipHeight = pipWidth * 0.75;
+            pane.Width(pipWidth);
+            pane.Height(pipHeight);
             if (!pane.Shadow()) pane.Shadow(Media::ThemeShadow());
         }
         else
@@ -215,6 +237,28 @@ namespace winrt::FractalStudio::implementation
         m_window.JuliaWindowControls().Visibility(touring ? Visibility::Visible : Visibility::Collapsed);
         m_window.JuliaHud().Margin(Thickness{ 12.0, 12.0, touring ? 112.0 : 12.0, 12.0 });
         m_window.ShowJuliaToggle().OnContent(box_value(touring ? L"Tour with picture in picture" : L"Side-by-side view"));
+
+        // Keep ViewportSpectrumOverlay unobstructed when the Julia Tour PiP occupies the bottom-left corner.
+        if (auto spectrumOverlay = m_window.ViewportSpectrumOverlay())
+        {
+            if (touring && pipWidth > 0.0)
+            {
+                const double layoutW = m_window.ViewportLayout().ActualWidth();
+                const double besideLeft = 16.0 + pipWidth + 12.0;
+                if (layoutW - (besideLeft + 306.0) >= 240.0)
+                {
+                    spectrumOverlay.Margin(Thickness{ besideLeft, 16.0, 16.0, 16.0 });
+                }
+                else
+                {
+                    spectrumOverlay.Margin(Thickness{ 16.0, 16.0, 16.0, 16.0 + pipHeight + 12.0 });
+                }
+            }
+            else
+            {
+                spectrumOverlay.Margin(Thickness{ 16.0, 16.0, 16.0, 16.0 });
+            }
+        }
     }
 
     void JuliaCompanionController::OnUseCenterClick()
@@ -660,7 +704,7 @@ namespace winrt::FractalStudio::implementation
     {
         if (!m_hasFrame) return;
         Fractal::ViewState state{};
-        state.config = m_displayedConfig;
+        state.config = SnapshotBaseConfig(true);
         state.palette = m_window.Palette().SnapshotSettings();
         m_window.CopyTextToClipboard(
             Fractal::SerializeViewState(state),

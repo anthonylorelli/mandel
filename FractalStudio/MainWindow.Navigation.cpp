@@ -52,7 +52,7 @@ namespace winrt::FractalStudio::implementation
         snap.zoom = m_config.zoom;
         if (m_juliaController && m_juliaController->IsVisible())
         {
-            const auto& jCfg = m_juliaController->CurrentConfig();
+            const auto jCfg = m_juliaController->SnapshotBaseConfig(false);
             snap.juliaVisible = true;
             snap.juliaX = jCfg.juliaX;
             snap.juliaY = jCfg.juliaY;

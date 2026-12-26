@@ -159,15 +159,6 @@
                 </StackPanel>
             </Button>
 
-            <!-- Toggleable Bottom-Left Live Audio Spectrum Overlay (Full-Screen Friendly) -->
-            <Border x:Name="ViewportSpectrumOverlay" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                    Margin="16" CornerRadius="8" Padding="8,8"
-                    Background="{ThemeResource HudCardBackgroundBrush}"
-                    BorderBrush="{ThemeResource HudCardBorderBrush}" BorderThickness="1"
-                    IsHitTestVisible="False" Visibility="Collapsed">
-                <Image x:Name="ViewportSpectrumImage" Width="288" Height="48" Stretch="Fill" IsHitTestVisible="False"/>
-            </Border>
-
             <!-- Floating Overlay Navigation Buttons -->
             <StackPanel Orientation="Horizontal" Spacing="8"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
@@ -240,6 +231,16 @@
                            Foreground="{ThemeResource HudPrimaryForegroundBrush}"/>
             </Border>
         </Grid>
+        </Border>
+
+        <!-- Toggleable Bottom-Left Live Audio Spectrum Overlay (Full-Screen & Julia Tour PiP Friendly) -->
+        <Border x:Name="ViewportSpectrumOverlay" Grid.Column="0" Grid.ColumnSpan="2"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                Margin="16" CornerRadius="8" Padding="8,8"
+                Background="{ThemeResource HudCardBackgroundBrush}"
+                BorderBrush="{ThemeResource HudCardBorderBrush}" BorderThickness="1"
+                IsHitTestVisible="False" Visibility="Collapsed">
+            <Image x:Name="ViewportSpectrumImage" Width="288" Height="48" Stretch="Fill" IsHitTestVisible="False"/>
         </Border>
 
         </Grid>
@@ -692,15 +693,15 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="Smoothing" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="AudioSmoothingValueText" Grid.Column="1" Text="45%" FontFamily="Consolas"/>
+                                <TextBlock x:Name="AudioSmoothingValueText" Grid.Column="1" Text="30%" FontFamily="Consolas"/>
                             </Grid>
-                            <Slider x:Name="AudioSmoothingSlider" Minimum="0.0" Maximum="0.92" StepFrequency="0.02" Value="0.45"
+                            <Slider x:Name="AudioSmoothingSlider" Minimum="0.0" Maximum="0.92" StepFrequency="0.02" Value="0.30"
                                     ValueChanged="OnAudioSmoothingSliderChanged" AutomationProperties.Name="Audio smoothing"/>
 
                             <ToggleSwitch x:Name="ViewportSpectrumToggle" Header="Viewport Spectrum Overlay"
                                           OnContent="Shown in bottom-left (F11 friendly)"
                                           OffContent="Sidebar meter only"
-                                          IsOn="False"
+                                          IsOn="True"
                                           Toggled="OnViewportSpectrumToggled"/>
 
                             <Expander Header="Per-Target Modulation" HorizontalAlignment="Stretch" IsExpanded="False">
@@ -711,9 +712,9 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="Color Phase" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioPhaseValueText" Grid.Column="1" Text="75%" FontFamily="Consolas" FontSize="12"/>
+                                        <TextBlock x:Name="AudioPhaseValueText" Grid.Column="1" Text="85%" FontFamily="Consolas" FontSize="12"/>
                                     </Grid>
-                                    <Slider x:Name="AudioPhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.75"
+                                    <Slider x:Name="AudioPhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.85"
                                             ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color phase amount"/>
 
                                     <Grid>
@@ -733,9 +734,9 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="3D Relief Strength" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioLightStrengthValueText" Grid.Column="1" Text="45%" FontFamily="Consolas" FontSize="12"/>
+                                        <TextBlock x:Name="AudioLightStrengthValueText" Grid.Column="1" Text="70%" FontFamily="Consolas" FontSize="12"/>
                                     </Grid>
-                                    <Slider x:Name="AudioLightStrengthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.45"
+                                    <Slider x:Name="AudioLightStrengthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.70"
                                             ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D relief strength amount"/>
 
                                     <Grid>
@@ -744,9 +745,9 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="3D Light Angle" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioLightAzimuthValueText" Grid.Column="1" Text="20%" FontFamily="Consolas" FontSize="12"/>
+                                        <TextBlock x:Name="AudioLightAzimuthValueText" Grid.Column="1" Text="30%" FontFamily="Consolas" FontSize="12"/>
                                     </Grid>
-                                    <Slider x:Name="AudioLightAzimuthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.20"
+                                    <Slider x:Name="AudioLightAzimuthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.30"
                                             ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D light angle amount"/>
 
                                     <Grid>
@@ -755,9 +756,9 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="Zoom Surge" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioZoomSurgeValueText" Grid.Column="1" Text="40%" FontFamily="Consolas" FontSize="12"/>
+                                        <TextBlock x:Name="AudioZoomSurgeValueText" Grid.Column="1" Text="75%" FontFamily="Consolas" FontSize="12"/>
                                     </Grid>
-                                    <Slider x:Name="AudioZoomSurgeSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.40"
+                                    <Slider x:Name="AudioZoomSurgeSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.75"
                                             ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio zoom surge amount"/>
 
                                     <Grid>
@@ -766,9 +767,9 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="Julia c Motion" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioJuliaValueText" Grid.Column="1" Text="0%" FontFamily="Consolas" FontSize="12"/>
+                                        <TextBlock x:Name="AudioJuliaValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
                                     </Grid>
-                                    <Slider x:Name="AudioJuliaSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.0"
+                                    <Slider x:Name="AudioJuliaSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
                                             ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio Julia motion amount"/>
                                 </StackPanel>
                             </Expander>

@@ -327,7 +327,16 @@ namespace winrt::FractalStudio::implementation
         if (m_window.Zoom().IsAnimating())
         {
             // Keep VSync smooth during live zoom: off-thread GPU renders pick up the updated
-            // live color request without invalidating in-flight paletteVersion checks.
+            // live color request without invalidating in-flight paletteVersion checks, and
+            // perform a fast in-place recolor on the cached iteration buffer when cheap (< 6 ms).
+            if (m_window.HasCurrentFrame() && m_window.LastColorTimeMs() < 6.0)
+            {
+                RecolorBitmap(
+                    m_window.MainBitmap(),
+                    m_window.DisplayedConfig(),
+                    m_window.Iterations(),
+                    m_window.SubpixelSamples());
+            }
             m_window.Julia().RecolorIfVisible();
             return;
         }

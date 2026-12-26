@@ -84,7 +84,14 @@ namespace Fractal
             }
             const size_t maxFrames = static_cast<size_t>(std::max<long long>(1LL, std::llround(maxDurationSeconds * track.sampleRate)));
             const size_t curFrames = track.FrameCount();
-            if (curFrames <= maxFrames) return;
+            if (curFrames == maxFrames) return;
+
+            if (curFrames < maxFrames)
+            {
+                // Zero-pad trailing silence when the soundtrack is shorter than the movie.
+                track.interleavedPcm.resize(maxFrames * track.channels, 0.0f);
+                return;
+            }
 
             track.interleavedPcm.resize(maxFrames * track.channels);
             // Smooth 50 ms raised-cosine fade-out so trimmed soundtracks end cleanly without pops.

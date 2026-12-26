@@ -378,7 +378,7 @@ namespace winrt::FractalStudio::implementation
         {
             // Snapshot viewport pixels and camera state before the first suspension so
             // animations or window resizes cannot invalidate the captured view.
-            const auto view = julia ? m_window.Julia().DisplayedConfig() : m_window.PresentationCamera();
+            const auto view = julia ? m_window.Julia().SnapshotBaseConfig(true) : m_window.PresentationCamera();
             const auto frame = julia ? m_window.Julia().DisplayedConfig() : m_window.DisplayedConfig();
             const auto bitmap = julia ? m_window.Julia().Bitmap() : m_window.MainBitmap();
             const auto viewportBytes = ReadWriteableBitmapSnapshot(bitmap, frame, view);

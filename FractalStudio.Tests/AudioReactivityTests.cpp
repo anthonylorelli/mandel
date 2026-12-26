@@ -288,7 +288,7 @@ TEST_CASE(AudioReactivity, ModulationAndPaletteOverlayAreBoundedAndNonDestructiv
     }
 
     PaletteSettings base;
-    base.frequency = 0.8f;
+    base.frequency = 1.8f;
     base.phaseOffset = 0.25f;
     base.lighting.enabled = true;
     base.lighting.strength = 1.1f;
@@ -302,9 +302,9 @@ TEST_CASE(AudioReactivity, ModulationAndPaletteOverlayAreBoundedAndNonDestructiv
     ASSERT_EQ(snapshotBefore.lighting.strength, base.lighting.strength);
     ASSERT_EQ(snapshotBefore.lighting.azimuthDeg, base.lighting.azimuthDeg);
 
-    // Modulated stays within valid PaletteSettings clamps
+    // Modulated stays within valid ApplyAudioModulationToPalette clamps (frequency <= 5.0f)
     ASSERT_GE(modulated.frequency, 0.0005f);
-    ASSERT_LE(modulated.frequency, 2.0f);
+    ASSERT_LE(modulated.frequency, 5.0f);
     ASSERT_GE(modulated.phaseOffset, 0.0f);
     ASSERT_LT(modulated.phaseOffset, 1.0f);
     ASSERT_GE(modulated.lighting.strength, 0.1f);
@@ -368,6 +368,18 @@ TEST_CASE(AudioReactivity, WavRoundTripAndTimelineDeterminismPreserveZoomEndpoin
     ASSERT_NEAR(1.0, trimmed.DurationSeconds(), 0.02);
     // Last sample of trimmed track should be faded near zero
     ASSERT_LT(std::abs(trimmed.interleavedPcm.back()), 0.05f);
+
+    // Verify short track requested for a longer movie duration is zero-padded with trailing silence
+    const DecodedAudioTrack padded = LoadWavPcm(wavPath, 0.0, 3.0);
+    ASSERT_NEAR(3.0, padded.DurationSeconds(), 0.01);
+    ASSERT_NEAR(2.0, padded.totalSourceDurationSeconds, 0.02);
+    // Tail samples in the final 0.5 seconds must be exact zero silence
+    const size_t tailStart = static_cast<size_t>(48000 * 2.5) * 2u;
+    ASSERT_LT(tailStart, padded.interleavedPcm.size());
+    for (size_t i = tailStart; i < padded.interleavedPcm.size(); ++i)
+    {
+        ASSERT_EQ(0.0f, padded.interleavedPcm[i]);
+    }
 
     // Build movie audio timeline twice -> must be bit-identical
     const AudioReactivitySettings settings = AudioReactivitySettings::FromPreset(AudioReactivityPreset::BeatPulse);
@@ -475,32 +487,89 @@ TEST_CASE(AudioReactivity, Mp4MuxerWritesValidAacTrackBoxesAndConfig)
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     ASSERT_GT(bytes.size(), 256u);
 
-    // Check required audio track ISO BMFF boxes exist
-    auto hasTag = [&](const char* tag)
+    auto findTag = [&](const char* tag, size_t from = 0) -> size_t
     {
-        return std::search(bytes.begin(), bytes.end(), tag, tag + 4) != bytes.end();
+        if (from >= bytes.size()) return std::string::npos;
+        const auto it = std::search(bytes.begin() + static_cast<ptrdiff_t>(from), bytes.end(), tag, tag + 4);
+        return (it == bytes.end()) ? std::string::npos : static_cast<size_t>(it - bytes.begin());
     };
-    ASSERT_TRUE(hasTag("mvhd"));
-    ASSERT_TRUE(hasTag("vide"));
-    ASSERT_TRUE(hasTag("soun"));
-    ASSERT_TRUE(hasTag("smhd"));
-    ASSERT_TRUE(hasTag("mp4a"));
-    ASSERT_TRUE(hasTag("esds"));
+
+    ASSERT_NE(std::string::npos, findTag("mvhd"));
+    ASSERT_NE(std::string::npos, findTag("vide"));
+    ASSERT_NE(std::string::npos, findTag("soun"));
+    ASSERT_NE(std::string::npos, findTag("smhd"));
+    ASSERT_NE(std::string::npos, findTag("mp4a"));
+    ASSERT_NE(std::string::npos, findTag("esds"));
 
     // Verify mvhd next_track_ID == 3 (track 1 = video, track 2 = audio)
-    const auto mvhdIt = std::search(bytes.begin(), bytes.end(), "mvhd", "mvhd" + 4);
-    ASSERT_TRUE(mvhdIt != bytes.end());
-    const size_t mvhdPos = static_cast<size_t>(mvhdIt - bytes.begin());
+    const size_t mvhdPos = findTag("mvhd");
     const uint32_t mvhdSize = ReadBe32(bytes, mvhdPos - 4);
     ASSERT_LE(mvhdPos - 4 + mvhdSize, bytes.size());
     const uint32_t nextTrackId = ReadBe32(bytes, mvhdPos - 4 + mvhdSize - 4);
     ASSERT_EQ(3u, nextTrackId);
 
-    // Verify esds payload embeds the AudioSpecificConfig bytes (0x11, 0x90)
-    const auto esdsIt = std::search(bytes.begin(), bytes.end(), "esds", "esds" + 4);
-    ASSERT_TRUE(esdsIt != bytes.end());
-    const auto ascIt = std::search(esdsIt, bytes.end(), asc.begin(), asc.end());
+    // Locate Track 2 (second "trak" box) and verify tkhd, stts, stsz, co64, and esds
+    const size_t trak1Pos = findTag("trak");
+    ASSERT_NE(std::string::npos, trak1Pos);
+    const size_t trak2Pos = findTag("trak", trak1Pos + 4);
+    ASSERT_NE(std::string::npos, trak2Pos);
+
+    // Track 2 tkhd: version=0, track_ID=2 at offset +16 from "tkhd", volume=0x0100 at offset +40 from "tkhd"
+    const size_t tkhd2Pos = findTag("tkhd", trak2Pos);
+    ASSERT_NE(std::string::npos, tkhd2Pos);
+    ASSERT_EQ(2u, ReadBe32(bytes, tkhd2Pos + 16));
+    const uint16_t tkhd2Volume = static_cast<uint16_t>((static_cast<uint16_t>(bytes[tkhd2Pos + 40]) << 8) | bytes[tkhd2Pos + 41]);
+    ASSERT_EQ(0x0100u, static_cast<unsigned>(tkhd2Volume));
+
+    // Track 2 esds payload embeds the AudioSpecificConfig bytes (0x11, 0x90)
+    const size_t esdsPos = findTag("esds", trak2Pos);
+    ASSERT_NE(std::string::npos, esdsPos);
+    const auto ascIt = std::search(bytes.begin() + static_cast<ptrdiff_t>(esdsPos), bytes.end(), asc.begin(), asc.end());
     ASSERT_TRUE(ascIt != bytes.end());
+
+    // Track 2 stts: entry_count == 1, sample_count == 3, sample_delta == 1024
+    const size_t stts2Pos = findTag("stts", trak2Pos);
+    ASSERT_NE(std::string::npos, stts2Pos);
+    ASSERT_EQ(1u, ReadBe32(bytes, stts2Pos + 8));
+    ASSERT_EQ(3u, ReadBe32(bytes, stts2Pos + 12));
+    ASSERT_EQ(1024u, ReadBe32(bytes, stts2Pos + 16));
+
+    // Track 2 stsz: sample_count == 3, each size == aacFrame.size()
+    const size_t stsz2Pos = findTag("stsz", trak2Pos);
+    ASSERT_NE(std::string::npos, stsz2Pos);
+    ASSERT_EQ(3u, ReadBe32(bytes, stsz2Pos + 12));
+    for (size_t i = 0; i < 3; ++i)
+    {
+        ASSERT_EQ(static_cast<uint32_t>(aacFrame.size()), ReadBe32(bytes, stsz2Pos + 16 + i * 4));
+    }
+
+    // Track 2 co64: entry_count == 3, each 64-bit offset points directly to written AAC frame bytes
+    const size_t co642Pos = findTag("co64", trak2Pos);
+    ASSERT_NE(std::string::npos, co642Pos);
+    ASSERT_EQ(3u, ReadBe32(bytes, co642Pos + 8));
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const uint64_t off = (static_cast<uint64_t>(ReadBe32(bytes, co642Pos + 12 + i * 8)) << 32) |
+                             static_cast<uint64_t>(ReadBe32(bytes, co642Pos + 16 + i * 8));
+        ASSERT_LE(off + aacFrame.size(), bytes.size());
+        ASSERT_TRUE(std::memcmp(bytes.data() + off, aacFrame.data(), aacFrame.size()) == 0);
+    }
+
+    // Regression guarantee: single-track video-only MP4 keeps next_track_ID == 2 and emits no audio boxes
+    const std::wstring videoOnlyPath = (tmp.dir / L"mux_video_only.mp4").wstring();
+    detail::Mp4FileWriter videoMux;
+    videoMux.Open(videoOnlyPath, MovieCodec::H264);
+    videoMux.WriteSample(vidSample.data(), vidSample.size(), 0, true);
+    videoMux.Finalize(64, 48, 24, MovieCodec::H264, {}, fakeSps, fakePps, nullptr);
+    std::ifstream inVid(std::filesystem::path(videoOnlyPath), std::ios::binary);
+    const std::vector<uint8_t> vidBytes((std::istreambuf_iterator<char>(inVid)), std::istreambuf_iterator<char>());
+    const auto vidMvhd = std::search(vidBytes.begin(), vidBytes.end(), "mvhd", "mvhd" + 4);
+    ASSERT_TRUE(vidMvhd != vidBytes.end());
+    const size_t vidMvhdPos = static_cast<size_t>(vidMvhd - vidBytes.begin());
+    const uint32_t vidMvhdSize = ReadBe32(vidBytes, vidMvhdPos - 4);
+    ASSERT_EQ(2u, ReadBe32(vidBytes, vidMvhdPos - 4 + vidMvhdSize - 4));
+    ASSERT_TRUE(std::search(vidBytes.begin(), vidBytes.end(), "soun", "soun" + 4) == vidBytes.end());
+    ASSERT_TRUE(std::search(vidBytes.begin(), vidBytes.end(), "mp4a", "mp4a" + 4) == vidBytes.end());
 }
 
 #ifdef _WIN32
