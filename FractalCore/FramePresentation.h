@@ -88,7 +88,7 @@ namespace Fractal
     // Centers must be weighted by zoom to make translation linear along with scale.
     inline FractalConfig InterpolateCamera(const FractalConfig& from, const FractalConfig& to, double progress)
     {
-        if (progress <= 0.0 || !(from.zoom > 0.0) || !(to.zoom > 0.0)) return from;
+        if (!(progress > 0.0) || !(from.zoom > 0.0) || !(to.zoom > 0.0)) return from;
         if (progress >= 1.0) return to;
         auto view = to;
         const double ratio = to.zoom / from.zoom;

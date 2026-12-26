@@ -216,6 +216,12 @@ TEST_CASE(AudioReactivity, PresetsAndSanitizationStayWithinSafeBounds)
         ASSERT_TRUE(TryParseAudioPreset(std::string_view(token), parsed));
         ASSERT_TRUE(parsed == preset);
 
+        // Wide-string overload must also parse canonical token and case/separator variants.
+        std::wstring wideToken(token, token + std::strlen(token));
+        AudioReactivityPreset parsedWide{};
+        ASSERT_TRUE(TryParseAudioPreset(std::wstring_view(wideToken), parsedWide));
+        ASSERT_TRUE(parsedWide == preset);
+
         AudioReactivitySettings s = AudioReactivitySettings::FromPreset(preset);
         ASSERT_GE(s.sensitivity, AudioReactivitySettings::MinSensitivity);
         ASSERT_LE(s.sensitivity, AudioReactivitySettings::MaxSensitivity);
@@ -223,12 +229,31 @@ TEST_CASE(AudioReactivity, PresetsAndSanitizationStayWithinSafeBounds)
         ASSERT_LE(s.smoothing, AudioReactivitySettings::MaxSmoothing);
         ASSERT_GE(s.phaseAmount, 0.0f);
         ASSERT_LE(s.phaseAmount, 1.0f);
+        ASSERT_GE(s.frequencyAmount, 0.0f);
+        ASSERT_LE(s.frequencyAmount, 1.0f);
+        ASSERT_GE(s.lightingStrengthAmount, 0.0f);
+        ASSERT_LE(s.lightingStrengthAmount, 1.0f);
+        ASSERT_GE(s.lightingAzimuthAmount, 0.0f);
+        ASSERT_LE(s.lightingAzimuthAmount, 1.0f);
         ASSERT_GE(s.zoomSurgeAmount, 0.0f);
         ASSERT_LE(s.zoomSurgeAmount, 1.0f);
+        ASSERT_GE(s.juliaAmount, 0.0f);
+        ASSERT_LE(s.juliaAmount, 1.0f);
     }
 
-    // Corrupt / NaN / out-of-range inputs must sanitize cleanly
+    // Aliases and invalid tokens (narrow, wide, and non-ASCII)
+    AudioReactivityPreset parsedAlias{};
+    ASSERT_TRUE(TryParseAudioPreset(std::wstring_view(L"  RELIEF_SCULPT "), parsedAlias));
+    ASSERT_TRUE(parsedAlias == AudioReactivityPreset::ReliefSculpt);
+    ASSERT_TRUE(TryParseAudioPreset(std::string_view("club"), parsedAlias));
+    ASSERT_TRUE(parsedAlias == AudioReactivityPreset::BeatPulse);
+    ASSERT_FALSE(TryParseAudioPreset(std::string_view("not-a-preset"), parsedAlias));
+    ASSERT_FALSE(TryParseAudioPreset(std::wstring_view(L"not-a-preset"), parsedAlias));
+    ASSERT_FALSE(TryParseAudioPreset(std::wstring_view(L"beat\x00E9"), parsedAlias));
+
+    // Corrupt / NaN / out-of-range inputs (including corrupt enum cast) must sanitize cleanly
     AudioReactivitySettings bad;
+    bad.preset = static_cast<AudioReactivityPreset>(99);
     bad.sensitivity = std::numeric_limits<float>::quiet_NaN();
     bad.smoothing = 99.0f;
     bad.phaseAmount = -5.0f;
@@ -239,10 +264,11 @@ TEST_CASE(AudioReactivity, PresetsAndSanitizationStayWithinSafeBounds)
     bad.juliaAmount = std::numeric_limits<float>::quiet_NaN();
     bad.Sanitize();
 
+    ASSERT_TRUE(bad.preset == AudioReactivityPreset::BeatPulse);
     ASSERT_TRUE(std::isfinite(bad.sensitivity));
     ASSERT_GE(bad.sensitivity, AudioReactivitySettings::MinSensitivity);
     ASSERT_LE(bad.sensitivity, AudioReactivitySettings::MaxSensitivity);
-    ASSERT_LE(bad.smoothing, AudioReactivitySettings::MaxSmoothing);
+    ASSERT_EQ(AudioReactivitySettings::MaxSmoothing, bad.smoothing);
     ASSERT_EQ(0.0f, bad.phaseAmount);
     ASSERT_GE(bad.frequencyAmount, 0.0f);
     ASSERT_LE(bad.frequencyAmount, 1.0f);
@@ -278,14 +304,27 @@ TEST_CASE(AudioReactivity, ModulationAndPaletteOverlayAreBoundedAndNonDestructiv
         ASSERT_LT(mod.phaseDelta, 1.0f);
         ASSERT_GE(mod.frequencyScale, 0.25f);
         ASSERT_LE(mod.frequencyScale, 2.5f);
-        ASSERT_GE(mod.lightStrengthScale, 0.2f);
+        ASSERT_GE(mod.lightStrengthScale, 0.25f);
         ASSERT_LE(mod.lightStrengthScale, 2.5f);
         ASSERT_GE(mod.lightAzimuthDeltaDeg, 0.0f);
         ASSERT_LT(mod.lightAzimuthDeltaDeg, 360.0f);
-        ASSERT_GE(mod.zoomSpeedMultiplier, 0.5);
-        ASSERT_LE(mod.zoomSpeedMultiplier, 4.0);
-        ASSERT_LE(std::hypot(mod.juliaOffsetX, mod.juliaOffsetY), 0.16);
+        ASSERT_GE(mod.zoomSpeedMultiplier, 0.35);
+        ASSERT_LE(mod.zoomSpeedMultiplier, 2.75);
+        ASSERT_LE(std::abs(mod.juliaOffsetX), 0.06 + 1e-6);
+        ASSERT_LE(std::abs(mod.juliaOffsetY), 0.06 + 1e-6);
+        ASSERT_LE(std::hypot(mod.juliaOffsetX, mod.juliaOffsetY), 0.06 * std::sqrt(2.0) + 1e-6);
+        ASSERT_GE(mod.juliaTourSpeedMultiplier, 0.5);
+        ASSERT_LE(mod.juliaTourSpeedMultiplier, 3.0);
     }
+
+    // Loud metrics must genuinely drive every modulation channel away from neutral
+    ASSERT_GT(mod.phaseDelta, 0.01f);
+    ASSERT_GT(mod.frequencyScale, 1.05f);
+    ASSERT_GT(mod.lightStrengthScale, 1.1f);
+    ASSERT_GT(mod.lightAzimuthDeltaDeg, 1.0f);
+    ASSERT_GT(mod.zoomSpeedMultiplier, 1.1);
+    ASSERT_GT(std::hypot(mod.juliaOffsetX, mod.juliaOffsetY), 0.01);
+    ASSERT_GT(mod.juliaTourSpeedMultiplier, 1.1);
 
     PaletteSettings base;
     base.frequency = 1.8f;
@@ -302,15 +341,49 @@ TEST_CASE(AudioReactivity, ModulationAndPaletteOverlayAreBoundedAndNonDestructiv
     ASSERT_EQ(snapshotBefore.lighting.strength, base.lighting.strength);
     ASSERT_EQ(snapshotBefore.lighting.azimuthDeg, base.lighting.azimuthDeg);
 
-    // Modulated stays within valid ApplyAudioModulationToPalette clamps (frequency <= 5.0f)
+    // Modulated palette actually changes from base while staying within valid clamps
+    ASSERT_NE(base.frequency, modulated.frequency);
+    ASSERT_NE(base.phaseOffset, modulated.phaseOffset);
+    ASSERT_NE(base.lighting.strength, modulated.lighting.strength);
+    ASSERT_NE(base.lighting.azimuthDeg, modulated.lighting.azimuthDeg);
     ASSERT_GE(modulated.frequency, 0.0005f);
     ASSERT_LE(modulated.frequency, 5.0f);
     ASSERT_GE(modulated.phaseOffset, 0.0f);
     ASSERT_LT(modulated.phaseOffset, 1.0f);
-    ASSERT_GE(modulated.lighting.strength, 0.1f);
-    ASSERT_LE(modulated.lighting.strength, 2.5f);
+    ASSERT_GE(modulated.lighting.strength, DirectionalLightingParams::MinStrength);
+    ASSERT_LE(modulated.lighting.strength, DirectionalLightingParams::MaxStrength);
     ASSERT_GE(modulated.lighting.azimuthDeg, 0.0f);
     ASSERT_LT(modulated.lighting.azimuthDeg, 360.0f);
+
+    // Disabled lighting must remain unmodified, and NaN modulation fields must sanitize cleanly
+    PaletteSettings unlitBase = base;
+    unlitBase.lighting.enabled = false;
+    const PaletteSettings unlitMod = ApplyAudioModulationToPalette(unlitBase, mod);
+    ASSERT_EQ(unlitBase.lighting.strength, unlitMod.lighting.strength);
+    ASSERT_EQ(unlitBase.lighting.azimuthDeg, unlitMod.lighting.azimuthDeg);
+
+    AudioModulationState nanMod{};
+    nanMod.phaseDelta = std::numeric_limits<float>::quiet_NaN();
+    nanMod.frequencyScale = std::numeric_limits<float>::quiet_NaN();
+    nanMod.lightStrengthScale = std::numeric_limits<float>::quiet_NaN();
+    nanMod.lightAzimuthDeltaDeg = std::numeric_limits<float>::quiet_NaN();
+    const PaletteSettings safeNan = ApplyAudioModulationToPalette(base, nanMod);
+    ASSERT_NEAR(base.frequency, safeNan.frequency, 1e-6f);
+    ASSERT_NEAR(base.phaseOffset, safeNan.phaseOffset, 1e-6f);
+    ASSERT_NEAR(base.lighting.strength, safeNan.lighting.strength, 1e-6f);
+    ASSERT_NEAR(base.lighting.azimuthDeg, safeNan.lighting.azimuthDeg, 1e-6f);
+
+    // Feeding silence must decay reactive multipliers and Julia radius back toward neutral
+    AudioFrameMetrics silent{};
+    silent.silent = true;
+    for (int i = 0; i < 90; ++i)
+    {
+        mod = eval.Step(silent, settings, 1.0 / 60.0);
+    }
+    ASSERT_NEAR(1.0f, mod.frequencyScale, 1e-5f);
+    ASSERT_NEAR(1.0f, mod.lightStrengthScale, 1e-5f);
+    ASSERT_NEAR(1.0, mod.juliaTourSpeedMultiplier, 1e-5);
+    ASSERT_LT(std::hypot(mod.juliaOffsetX, mod.juliaOffsetY), 1e-4);
 }
 
 TEST_CASE(AudioReactivity, SpectrumRasterizerHandlesEdgeSizesAndDrawsBars)
@@ -320,10 +393,13 @@ TEST_CASE(AudioReactivity, SpectrumRasterizerHandlesEdgeSizesAndDrawsBars)
 
     AudioFrameMetrics silent{};
     std::vector<uint32_t> buf(256 * 44, 0xDEADBEEFu);
-    // Edge case: zero/negative dimensions must not crash or touch memory
+    // Edge case: null/zero/negative dimensions must not crash or touch memory
     RenderSpectrumBarsBgra(silent, theme, 0.0f, false, nullptr, 256, 44, true);
     RenderSpectrumBarsBgra(silent, theme, 0.0f, false, buf.data(), 0, 44, true);
     RenderSpectrumBarsBgra(silent, theme, 0.0f, false, buf.data(), 256, 0, true);
+    RenderSpectrumBarsBgra(silent, theme, 0.0f, false, buf.data(), -1, 44, true);
+    RenderSpectrumBarsBgra(silent, theme, 0.0f, false, buf.data(), 256, -1, true);
+    ASSERT_TRUE(std::all_of(buf.begin(), buf.end(), [](uint32_t px) { return px == 0xDEADBEEFu; }));
 
     RenderSpectrumBarsBgra(silent, theme, 0.0f, false, buf.data(), 256, 44, true);
     const size_t silentLit = static_cast<size_t>(std::count_if(buf.begin(), buf.end(), [](uint32_t px)
@@ -362,12 +438,68 @@ TEST_CASE(AudioReactivity, WavRoundTripAndTimelineDeterminismPreserveZoomEndpoin
     ASSERT_EQ(48000u, loaded.sampleRate);
     ASSERT_EQ(2u, loaded.channels);
     ASSERT_NEAR(2.0, loaded.DurationSeconds(), 0.02);
+    ASSERT_EQ(generated.interleavedPcm.size(), loaded.interleavedPcm.size());
+    // Verify 16-bit PCM round-trip fidelity against generated samples
+    float maxRoundTripErr = 0.0f;
+    for (size_t i = 0; i < loaded.interleavedPcm.size(); ++i)
+    {
+        maxRoundTripErr = std::max(maxRoundTripErr, std::abs(loaded.interleavedPcm[i] - generated.interleavedPcm[i]));
+    }
+    ASSERT_LT(maxRoundTripErr, 1e-4f);
 
-    // Verify trimmed offset + fade-out works cleanly
-    const DecodedAudioTrack trimmed = LoadWavPcm(wavPath, 0.5, 1.0);
-    ASSERT_NEAR(1.0, trimmed.DurationSeconds(), 0.02);
-    // Last sample of trimmed track should be faded near zero
-    ASSERT_LT(std::abs(trimmed.interleavedPcm.back()), 0.05f);
+    // Use a non-periodic two-section steady-amplitude WAV to genuinely verify seek offset AND 50 ms cosine fade-out:
+    // [0.0s, 0.5s) = quiet 220 Hz (amp 0.15), [0.5s, 2.0s) = steady 880 Hz (amp 0.60).
+    const std::wstring twoStagePath = (tmp.dir / L"two_stage.wav").wstring();
+    {
+        DecodedAudioTrack twoStage;
+        twoStage.sampleRate = 48000;
+        twoStage.channels = 2;
+        const size_t totalFrames = 48000 * 2;
+        twoStage.interleavedPcm.resize(totalFrames * 2);
+        for (size_t i = 0; i < totalFrames; ++i)
+        {
+            const double t = static_cast<double>(i) / 48000.0;
+            const float s = (t < 0.5)
+                ? static_cast<float>(0.15 * std::sin(kTwoPi * 220.0 * t))
+                : static_cast<float>(0.60 * std::sin(kTwoPi * 880.0 * t));
+            twoStage.interleavedPcm[i * 2] = s;
+            twoStage.interleavedPcm[i * 2 + 1] = s;
+        }
+        WriteWavPcm(twoStagePath, twoStage);
+    }
+
+    const DecodedAudioTrack trimmed = LoadWavPcm(twoStagePath, 0.5, 1.0);
+    ASSERT_NEAR(1.0, trimmed.DurationSeconds(), 0.01);
+    ASSERT_EQ(48000u, trimmed.FrameCount());
+    // First 100 ms of trimmed track must match the 0.60-amp 880 Hz section starting at t=0.5s, NOT the 0.15-amp 220 Hz intro
+    float headPeak = 0.0f;
+    float headErr = 0.0f;
+    for (size_t i = 0; i < 4800; ++i)
+    {
+        const double t = 0.5 + static_cast<double>(i) / 48000.0;
+        const float expected = static_cast<float>(0.60 * std::sin(kTwoPi * 880.0 * t));
+        headPeak = std::max(headPeak, std::abs(trimmed.interleavedPcm[i * 2]));
+        headErr = std::max(headErr, std::abs(trimmed.interleavedPcm[i * 2] - expected));
+    }
+    ASSERT_GT(headPeak, 0.58f);
+    ASSERT_LT(headErr, 2e-4f);
+
+    // Before the 50 ms fade-out window (around 0.85..0.90s), amplitude must remain full 0.60
+    float preFadePeak = 0.0f;
+    for (size_t i = 40800; i < 43200; ++i)
+    {
+        preFadePeak = std::max(preFadePeak, std::abs(trimmed.interleavedPcm[i * 2]));
+    }
+    ASSERT_GT(preFadePeak, 0.58f);
+
+    // Inside the final 5 ms of the 50 ms cosine fade-out, peak amplitude must decay strongly toward 0
+    float tailFadePeak = 0.0f;
+    for (size_t i = trimmed.FrameCount() - 240; i < trimmed.FrameCount(); ++i)
+    {
+        tailFadePeak = std::max(tailFadePeak, std::abs(trimmed.interleavedPcm[i * 2]));
+    }
+    ASSERT_LT(tailFadePeak, 0.05f);
+    ASSERT_LT(std::abs(trimmed.interleavedPcm.back()), 1e-4f);
 
     // Verify short track requested for a longer movie duration is zero-padded with trailing silence
     const DecodedAudioTrack padded = LoadWavPcm(wavPath, 0.0, 3.0);
@@ -455,6 +587,20 @@ TEST_CASE(AudioReactivity, Mp4MuxerWritesValidAacTrackBoxesAndConfig)
     ASSERT_EQ(0x11u, static_cast<unsigned>(asc[0]));
     ASSERT_EQ(0x90u, static_cast<unsigned>(asc[1]));
 
+    // Verify 44.1 kHz mono (freqIdx=4, ch=1 -> 0x12 0x08) and out-of-range fallback/clamping
+    const auto asc441Mono = BuildAacLcAudioSpecificConfig(44100, 1);
+    ASSERT_EQ(2u, asc441Mono.size());
+    ASSERT_EQ(0x12u, static_cast<unsigned>(asc441Mono[0]));
+    ASSERT_EQ(0x08u, static_cast<unsigned>(asc441Mono[1]));
+
+    const auto ascFallback = BuildAacLcAudioSpecificConfig(12345, 0); // defaults srIdx=3 (48k), clamps ch=1 -> 0x11 0x88
+    ASSERT_EQ(0x11u, static_cast<unsigned>(ascFallback[0]));
+    ASSERT_EQ(0x88u, static_cast<unsigned>(ascFallback[1]));
+
+    const auto ascClampedCh = BuildAacLcAudioSpecificConfig(48000, 9); // clamps ch=6 -> 0x11 0xB0
+    ASSERT_EQ(0x11u, static_cast<unsigned>(ascClampedCh[0]));
+    ASSERT_EQ(0xB0u, static_cast<unsigned>(ascClampedCh[1]));
+
     ScopedTempDir tmp;
     const std::wstring mp4Path = (tmp.dir / L"mux_audio.mp4").wstring();
 
@@ -521,11 +667,18 @@ TEST_CASE(AudioReactivity, Mp4MuxerWritesValidAacTrackBoxesAndConfig)
     const uint16_t tkhd2Volume = static_cast<uint16_t>((static_cast<uint16_t>(bytes[tkhd2Pos + 40]) << 8) | bytes[tkhd2Pos + 41]);
     ASSERT_EQ(0x0100u, static_cast<unsigned>(tkhd2Volume));
 
-    // Track 2 esds payload embeds the AudioSpecificConfig bytes (0x11, 0x90)
+    // Track 2 esds payload strictly contains the AudioSpecificConfig bytes (0x11, 0x90) within the esds box bounds
     const size_t esdsPos = findTag("esds", trak2Pos);
     ASSERT_NE(std::string::npos, esdsPos);
-    const auto ascIt = std::search(bytes.begin() + static_cast<ptrdiff_t>(esdsPos), bytes.end(), asc.begin(), asc.end());
-    ASSERT_TRUE(ascIt != bytes.end());
+    ASSERT_GE(esdsPos, 4u);
+    const uint32_t esdsSize = ReadBe32(bytes, esdsPos - 4);
+    const size_t esdsEnd = esdsPos - 4 + esdsSize;
+    ASSERT_LE(esdsEnd, bytes.size());
+    const auto ascIt = std::search(
+        bytes.begin() + static_cast<ptrdiff_t>(esdsPos),
+        bytes.begin() + static_cast<ptrdiff_t>(esdsEnd),
+        asc.begin(), asc.end());
+    ASSERT_TRUE(ascIt != bytes.begin() + static_cast<ptrdiff_t>(esdsEnd));
 
     // Track 2 stts: entry_count == 1, sample_count == 3, sample_delta == 1024
     const size_t stts2Pos = findTag("stts", trak2Pos);
@@ -572,8 +725,275 @@ TEST_CASE(AudioReactivity, Mp4MuxerWritesValidAacTrackBoxesAndConfig)
     ASSERT_TRUE(std::search(vidBytes.begin(), vidBytes.end(), "mp4a", "mp4a" + 4) == vidBytes.end());
 }
 
-#ifdef _WIN32
-TEST_CASE(AudioReactivity, EnumerateAudioSourcesIsSafeOnHeadlessSystems)
+TEST_CASE(AudioReactivity, LoadWavPcmHandlesFormatsResamplingAndRejectsCorruptFiles)
+{
+    ScopedTempDir tmp;
+
+    auto writeCustomWav = [](const std::filesystem::path& p,
+                             uint16_t formatTag,
+                             uint16_t channels,
+                             uint32_t sampleRate,
+                             uint16_t bitsPerSample,
+                             const std::vector<uint8_t>& dataBytes,
+                             bool includeOddJunkChunk = false,
+                             bool extensible = false)
+    {
+        auto pushLe16 = [](std::vector<uint8_t>& v, uint16_t x)
+        {
+            v.push_back(static_cast<uint8_t>(x & 0xFFu));
+            v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+        };
+        auto pushLe32 = [](std::vector<uint8_t>& v, uint32_t x)
+        {
+            v.push_back(static_cast<uint8_t>(x & 0xFFu));
+            v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+            v.push_back(static_cast<uint8_t>((x >> 16) & 0xFFu));
+            v.push_back(static_cast<uint8_t>((x >> 24) & 0xFFu));
+        };
+
+        std::vector<uint8_t> body;
+        body.insert(body.end(), { 'W', 'A', 'V', 'E' });
+
+        if (includeOddJunkChunk)
+        {
+            // Odd-sized JUNK chunk (5 bytes + 1 pad byte) verifies chunk alignment handling
+            body.insert(body.end(), { 'J', 'U', 'N', 'K' });
+            pushLe32(body, 5u);
+            body.insert(body.end(), { 1, 2, 3, 4, 5, 0 });
+        }
+
+        const uint32_t fmtSize = extensible ? 40u : 16u;
+        const uint16_t blockAlign = static_cast<uint16_t>(channels * (bitsPerSample / 8u));
+        body.insert(body.end(), { 'f', 'm', 't', ' ' });
+        pushLe32(body, fmtSize);
+        pushLe16(body, extensible ? 0xFFFEu : formatTag);
+        pushLe16(body, channels);
+        pushLe32(body, sampleRate);
+        pushLe32(body, sampleRate * blockAlign);
+        pushLe16(body, blockAlign);
+        pushLe16(body, bitsPerSample);
+        if (extensible)
+        {
+            pushLe16(body, 22u);
+            pushLe16(body, bitsPerSample);
+            pushLe32(body, 3u); // stereo channel mask
+            pushLe16(body, formatTag); // SubFormat low 16 bits
+            body.insert(body.end(), 14u, 0u);
+        }
+
+        body.insert(body.end(), { 'd', 'a', 't', 'a' });
+        pushLe32(body, static_cast<uint32_t>(dataBytes.size()));
+        body.insert(body.end(), dataBytes.begin(), dataBytes.end());
+
+        std::ofstream out(p, std::ios::binary);
+        out.write("RIFF", 4);
+        const uint32_t riffSize = static_cast<uint32_t>(body.size());
+        const uint8_t szBytes[4]{
+            static_cast<uint8_t>(riffSize & 0xFFu),
+            static_cast<uint8_t>((riffSize >> 8) & 0xFFu),
+            static_cast<uint8_t>((riffSize >> 16) & 0xFFu),
+            static_cast<uint8_t>((riffSize >> 24) & 0xFFu)
+        };
+        out.write(reinterpret_cast<const char*>(szBytes), 4);
+        out.write(reinterpret_cast<const char*>(body.data()), static_cast<std::streamsize>(body.size()));
+    };
+
+    // 1. 24-bit mono PCM @ 44100 Hz with odd JUNK chunk -> resampled to 48 kHz stereo
+    {
+        const std::filesystem::path p24 = tmp.dir / L"mono24_441.wav";
+        const size_t nFrames = 4410; // 0.1 s
+        std::vector<uint8_t> raw(nFrames * 3u);
+        for (size_t i = 0; i < nFrames; ++i)
+        {
+            const int32_t s = (i < nFrames / 2) ? 4194304 : -2097152; // +0.5, -0.25
+            raw[i * 3 + 0] = static_cast<uint8_t>(s & 0xFF);
+            raw[i * 3 + 1] = static_cast<uint8_t>((s >> 8) & 0xFF);
+            raw[i * 3 + 2] = static_cast<uint8_t>((s >> 16) & 0xFF);
+        }
+        writeCustomWav(p24, 1u, 1u, 44100u, 24u, raw, true, false);
+        const auto loaded = LoadWavPcm(p24.wstring());
+        ASSERT_EQ(48000u, loaded.sampleRate);
+        ASSERT_EQ(2u, loaded.channels);
+        ASSERT_NEAR(0.1, loaded.DurationSeconds(), 0.002);
+        // Mono upmix sets L == R and matches +0.5 in first quarter, -0.25 in last quarter
+        ASSERT_NEAR(0.5f, loaded.interleavedPcm[400 * 2], 1e-3f);
+        ASSERT_EQ(loaded.interleavedPcm[400 * 2], loaded.interleavedPcm[400 * 2 + 1]);
+        const size_t lateIdx = (loaded.FrameCount() - 400) * 2;
+        ASSERT_NEAR(-0.25f, loaded.interleavedPcm[lateIdx], 1e-3f);
+        ASSERT_EQ(loaded.interleavedPcm[lateIdx], loaded.interleavedPcm[lateIdx + 1]);
+    }
+
+    // 2. 32-bit stereo PCM @ 48000 Hz wrapped in WAVE_FORMAT_EXTENSIBLE (0xFFFE)
+    {
+        const std::filesystem::path p32 = tmp.dir / L"stereo32_ext.wav";
+        std::vector<uint8_t> raw;
+        auto pushI32 = [&](int32_t v)
+        {
+            const uint32_t u = static_cast<uint32_t>(v);
+            raw.push_back(static_cast<uint8_t>(u & 0xFFu));
+            raw.push_back(static_cast<uint8_t>((u >> 8) & 0xFFu));
+            raw.push_back(static_cast<uint8_t>((u >> 16) & 0xFFu));
+            raw.push_back(static_cast<uint8_t>((u >> 24) & 0xFFu));
+        };
+        for (int i = 0; i < 64; ++i)
+        {
+            pushI32(1073741824);  // +0.5 L
+            pushI32(-536870912);  // -0.25 R
+        }
+        writeCustomWav(p32, 1u, 2u, 48000u, 32u, raw, false, true);
+        const auto loaded = LoadWavPcm(p32.wstring());
+        ASSERT_EQ(64u, loaded.FrameCount());
+        ASSERT_NEAR(0.5f, loaded.interleavedPcm[0], 1e-5f);
+        ASSERT_NEAR(-0.25f, loaded.interleavedPcm[1], 1e-5f);
+    }
+
+    // 3. 32-bit IEEE float stereo with NaN and >1.0 out-of-range clamping
+    {
+        const std::filesystem::path pFloat = tmp.dir / L"float32.wav";
+        const float samples[6]{ 0.25f, -0.75f, std::numeric_limits<float>::quiet_NaN(), 2.5f, -3.0f, 0.5f };
+        std::vector<uint8_t> raw(sizeof(samples));
+        std::memcpy(raw.data(), samples, sizeof(samples));
+        writeCustomWav(pFloat, 3u, 2u, 48000u, 32u, raw);
+        const auto loaded = LoadWavPcm(pFloat.wstring());
+        ASSERT_EQ(3u, loaded.FrameCount());
+        ASSERT_NEAR(0.25f, loaded.interleavedPcm[0], 1e-6f);
+        ASSERT_NEAR(-0.75f, loaded.interleavedPcm[1], 1e-6f);
+        ASSERT_EQ(0.0f, loaded.interleavedPcm[2]);
+        ASSERT_EQ(1.0f, loaded.interleavedPcm[3]);
+        ASSERT_EQ(-1.0f, loaded.interleavedPcm[4]);
+        ASSERT_NEAR(0.5f, loaded.interleavedPcm[5], 1e-6f);
+    }
+
+    // 4. Reject missing file, corrupt header, and unsupported 8-bit PCM format
+    ASSERT_THROWS(LoadWavPcm((tmp.dir / L"missing.wav").wstring()), std::runtime_error);
+    {
+        const std::filesystem::path badHdr = tmp.dir / L"bad.wav";
+        std::ofstream out(badHdr, std::ios::binary);
+        out << "NOT_A_RIFF_WAVE_FILE_AT_ALL_012345678901234567890123456789";
+        out.close();
+        ASSERT_THROWS(LoadWavPcm(badHdr.wstring()), std::runtime_error);
+        ASSERT_EQ(0.0, ProbeAudioTrackDuration(badHdr.wstring()));
+    }
+    {
+        const std::filesystem::path pcm8 = tmp.dir / L"pcm8.wav";
+        writeCustomWav(pcm8, 1u, 2u, 48000u, 8u, std::vector<uint8_t>(64, 128u));
+        ASSERT_THROWS(LoadWavPcm(pcm8.wstring()), std::runtime_error);
+    }
+}
+
+TEST_CASE(AudioReactivity, MoviePlanAudioHelpersWraparoundJuliaAndPyramidGating)
+{
+    // 1. SampleAudioFrameAt shortest-path phase/azimuth wraparound and out-of-range clamping
+    MoviePlan plan;
+    plan.width = 64;
+    plan.height = 48;
+    plan.fps = 24;
+    plan.seconds = 2; // 48 frames
+    plan.start.zoom = 1.0;
+    plan.endZoom = 64.0;
+    plan.audioReactEnabled = true;
+
+    MovieAudioFrame f0{};
+    f0.phaseOffsetDelta = 0.98f;
+    f0.lightAzimuthDeltaDeg = 355.0f;
+    f0.frequencyScale = 1.0f;
+    f0.lightStrengthScale = 1.0f;
+    f0.zoomProgress = 0.0;
+    f0.juliaOffsetX = -0.02;
+    f0.juliaOffsetY = 0.04;
+
+    MovieAudioFrame f1{};
+    f1.phaseOffsetDelta = 0.02f;
+    f1.lightAzimuthDeltaDeg = 5.0f;
+    f1.frequencyScale = 2.0f;
+    f1.lightStrengthScale = 1.5f;
+    f1.zoomProgress = 1.0;
+    f1.juliaOffsetX = 0.02;
+    f1.juliaOffsetY = -0.04;
+
+    plan.SetPreparedAudioTimeline({ f0, f1 });
+    const MovieAudioFrame mid = plan.SampleAudioFrameAt(0.5);
+    ASSERT_NEAR(0.0f, mid.phaseOffsetDelta, 1e-5f);
+    ASSERT_NEAR(0.0f, mid.lightAzimuthDeltaDeg, 1e-4f);
+    ASSERT_NEAR(1.5f, mid.frequencyScale, 1e-5f);
+    ASSERT_NEAR(1.25f, mid.lightStrengthScale, 1e-5f);
+    ASSERT_NEAR(0.5, mid.zoomProgress, 1e-12);
+    ASSERT_NEAR(0.0, mid.juliaOffsetX, 1e-12);
+    ASSERT_NEAR(0.0, mid.juliaOffsetY, 1e-12);
+
+    // Reverse direction wraparound (0.02 -> 0.98, 5 -> 355) also crosses 0/360 smoothly
+    plan.SetPreparedAudioTimeline({ f1, f0 });
+    const MovieAudioFrame revMid = plan.SampleAudioFrameAt(0.5);
+    ASSERT_NEAR(0.0f, revMid.phaseOffsetDelta, 1e-5f);
+    ASSERT_NEAR(0.0f, revMid.lightAzimuthDeltaDeg, 1e-4f);
+
+    // Out-of-range frame indices clamp cleanly to endpoints
+    ASSERT_NEAR(f1.frequencyScale, plan.SampleAudioFrameAt(-5.0).frequencyScale, 1e-5f);
+    ASSERT_NEAR(f0.frequencyScale, plan.SampleAudioFrameAt(99.0).frequencyScale, 1e-5f);
+
+    // 2. HasAudioColorOrJuliaModulation & PlanZoomKeyframes gating:
+    // Zoom-surge-only does NOT disable zoom pyramid; Julia-only disables pyramid ONLY when juliaSet == true.
+    std::vector<MovieAudioFrame> linearTimeline(plan.FrameCount());
+    for (uint32_t i = 0; i < plan.FrameCount(); ++i)
+    {
+        linearTimeline[i].zoomProgress = static_cast<double>(i) / static_cast<double>(plan.FrameCount() - 1);
+    }
+    plan.SetPreparedAudioTimeline(linearTimeline);
+
+    AudioReactivitySettings zoomOnly{};
+    zoomOnly.preset = AudioReactivityPreset::Custom;
+    zoomOnly.phaseAmount = 0.0f;
+    zoomOnly.frequencyAmount = 0.0f;
+    zoomOnly.lightingStrengthAmount = 0.0f;
+    zoomOnly.lightingAzimuthAmount = 0.0f;
+    zoomOnly.zoomSurgeAmount = 0.8f;
+    zoomOnly.juliaAmount = 0.0f;
+
+    plan.audioReactivity = zoomOnly;
+    ASSERT_FALSE(plan.HasAudioColorOrJuliaModulation());
+    ASSERT_TRUE(PlanZoomKeyframes(plan).enabled);
+
+    AudioReactivitySettings juliaOnly = zoomOnly;
+    juliaOnly.zoomSurgeAmount = 0.0f;
+    juliaOnly.juliaAmount = 0.9f;
+    plan.audioReactivity = juliaOnly;
+    plan.start.juliaSet = false;
+    ASSERT_FALSE(plan.HasAudioColorOrJuliaModulation());
+    ASSERT_TRUE(PlanZoomKeyframes(plan).enabled);
+
+    // CameraAt ignores juliaOffset when juliaSet == false, and applies it when juliaSet == true
+    plan.SetPreparedAudioTimeline({ f0, f1 });
+    plan.start.juliaX = BigFloat(-0.7);
+    plan.start.juliaY = BigFloat(0.27);
+    const FractalConfig nonJuliaCam = plan.CameraAt(0.0);
+    ASSERT_NEAR(-0.7, nonJuliaCam.juliaX.ToDouble(), 1e-12);
+    ASSERT_NEAR(0.27, nonJuliaCam.juliaY.ToDouble(), 1e-12);
+
+    plan.start.juliaSet = true;
+    ASSERT_TRUE(plan.HasAudioColorOrJuliaModulation());
+    ASSERT_FALSE(PlanZoomKeyframes(plan).enabled);
+    const FractalConfig juliaCam = plan.CameraAt(0.0);
+    ASSERT_NEAR(-0.7 + f0.juliaOffsetX, juliaCam.juliaX.ToDouble(), 1e-12);
+    ASSERT_NEAR(0.27 + f0.juliaOffsetY, juliaCam.juliaY.ToDouble(), 1e-12);
+
+    // 3. BuildMovieAudioTimeline with isJulia == true populates Julia offsets; 1-frame edge case returns zoomProgress == 0
+    const DecodedAudioTrack kick = MakeKickTrack(1.0, 48000, 120.0);
+    const AudioReactivitySettings dance = AudioReactivitySettings::FromPreset(AudioReactivityPreset::JuliaDance);
+    const auto juliaTimeline = BuildMovieAudioTimeline(kick, 24, 24, dance, true);
+    ASSERT_EQ(24u, juliaTimeline.size());
+    double maxJuliaRadius = 0.0;
+    for (const auto& fr : juliaTimeline)
+    {
+        maxJuliaRadius = std::max(maxJuliaRadius, std::hypot(fr.juliaOffsetX, fr.juliaOffsetY));
+    }
+    ASSERT_GT(maxJuliaRadius, 1e-3);
+
+    const auto singleFrame = BuildMovieAudioTimeline(kick, 24, 1, dance, true);
+    ASSERT_EQ(1u, singleFrame.size());
+    ASSERT_EQ(0.0, singleFrame[0].zoomProgress);
+}
+
+TEST_CASE(AudioReactivity, AudioCaptureEngineIdleStateAndDeviceEnumeration)
 {
     const auto sources = EnumerateAudioSources();
     ASSERT_FALSE(sources.empty());
@@ -581,5 +1001,25 @@ TEST_CASE(AudioReactivity, EnumerateAudioSourcesIsSafeOnHeadlessSystems)
     ASSERT_TRUE(sources.front().isLoopback);
     ASSERT_TRUE(sources.front().id.empty());
     ASSERT_FALSE(sources.front().displayName.empty());
+
+    AudioCaptureEngine engine;
+    ASSERT_FALSE(engine.IsRunning());
+    ASSERT_EQ(48000u, engine.SampleRate());
+
+    std::vector<float> drained(8, 1.0f);
+    uint32_t sr = 0;
+    ASSERT_EQ(0u, engine.DrainSamples(drained, sr));
+    ASSERT_TRUE(drained.empty());
+    ASSERT_EQ(48000u, sr);
+
+    // Repeated Stop() calls on an idle engine are safe no-ops
+    engine.Stop();
+    engine.Stop();
+    ASSERT_FALSE(engine.IsRunning());
+
+    // Starting with a nonexistent device ID fails cleanly without crashing and populates LastError
+    ASSERT_FALSE(engine.Start(L"nonexistent-fractal-audio-device-id", true));
+    ASSERT_FALSE(engine.IsRunning());
+    ASSERT_FALSE(engine.LastError().empty());
 }
-#endif
+

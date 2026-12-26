@@ -579,6 +579,18 @@ TEST_CASE(MovieCli, FormatsProgressStatsWithFramesZoomAndElapsedTime)
     ASSERT_TRUE(planLine.find(L"Zoom: 1.00x") != std::wstring::npos);
     ASSERT_TRUE(planLine.find(L"Elapsed: 00:00:01.2") != std::wstring::npos);
 
+    // Planning labels adapt when an audio soundtrack is attached (audio-only vs. audio + auto-target)
+    MoviePlan audioOnlyPlan = plan;
+    audioOnlyPlan.audioPath = L"soundtrack.wav";
+    audioOnlyPlan.autoRetarget = false;
+    const std::wstring audioPlanLine = FormatMovieCliProgressLine(planning, audioOnlyPlan);
+    ASSERT_TRUE(audioPlanLine.find(L"Analyzing audio soundtrack") != std::wstring::npos);
+
+    MoviePlan audioAndTargetPlan = audioOnlyPlan;
+    audioAndTargetPlan.autoRetarget = true;
+    const std::wstring combinedPlanLine = FormatMovieCliProgressLine(planning, audioAndTargetPlan);
+    ASSERT_TRUE(combinedPlanLine.find(L"Planning targets & audio") != std::wstring::npos);
+
     MovieProgress rendering{};
     rendering.completed = 150;
     rendering.total = 300;
@@ -1046,8 +1058,9 @@ TEST_CASE(MovieCli, ParsesAudioSoundtrackFlagsAndValidatesConflicts)
     ASSERT_TRUE(p.audioReactivity.preset == AudioReactivityPreset::ReliefSculpt);
     ASSERT_NEAR(1.8f, p.audioReactivity.sensitivity, 1e-5f);
     ASSERT_NEAR(0.6f, p.audioReactivity.smoothing, 1e-5f);
-    // Remaining duration = ceil(3.2 - 0.5) = 3 seconds
+    // Remaining duration = ceil(3.2 - 0.5) = 3 seconds, and default endZoom updates accordingly (2^3 = 8x)
     ASSERT_EQ(3, p.seconds);
+    ASSERT_NEAR(std::exp2(3.0), p.endZoom, 1e-9);
 
     // --audio-no-react keeps audio muxing only; --audio-no-mux keeps reactivity only
     const auto muxOnly = ParseMovieCli({
@@ -1070,7 +1083,7 @@ TEST_CASE(MovieCli, ParsesAudioSoundtrackFlagsAndValidatesConflicts)
     ASSERT_TRUE(reactOnly.options.plan.audioReactEnabled);
     ASSERT_FALSE(reactOnly.options.plan.audioMuxEnabled);
 
-    // Invalid and conflicting audio arguments must be rejected cleanly
+    // Invalid and conflicting audio and cross-mode arguments must be rejected cleanly
     const std::vector<std::vector<std::wstring>> invalidAudioCases = {
         { L"--export-movie", L"a.mp4", L"--audio-preset", L"beat-pulse" }, // missing --audio
         { L"--export-movie", L"a.mp4", L"--audio-offset", L"1.0" },        // missing --audio
@@ -1078,11 +1091,20 @@ TEST_CASE(MovieCli, ParsesAudioSoundtrackFlagsAndValidatesConflicts)
         { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-no-react", L"--audio-no-mux" },
         { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--duration", L"5", L"--match-audio-duration" },
         { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-offset", L"-1" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-offset", L"3.0", L"--match-audio-duration" },
+        { L"--export-movie", L"a.mp4", L"--audio", L"C:\\does-not-exist-fractal-audio.wav", L"--match-audio-duration" },
         { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-preset", L"nonexistent" },
+        { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-preset", L"custom" },
         { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-sensitivity", L"9.0" },
         { L"--export-movie", L"a.mp4", L"--audio", wavFile.path.wstring(), L"--audio-smoothing", L"0.99" },
         { L"--export-image", L"a.png", L"--audio", wavFile.path.wstring() },
-        { L"--ascii", L"--once", L"--audio", wavFile.path.wstring() }
+        { L"--ascii", L"--once", L"--audio", wavFile.path.wstring() },
+        { L"--export-movie", L"a.mp4", L"--export-image", L"a.png" },
+        { L"--export-movie", L"a.mp4", L"--ascii" },
+        { L"--export-image", L"a.png", L"--ascii" },
+        { L"--export-image", L"a.png", L"--fps", L"30" },
+        { L"--export-image", L"a.png", L"--duration", L"10" },
+        { L"--export-movie", L"a.mp4", L"--cols", L"80" }
     };
     for (const auto& args : invalidAudioCases)
     {

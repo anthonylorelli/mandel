@@ -240,6 +240,7 @@ TEST_CASE(Julia, BackgroundRendererPublishesOnlyTheLatestSelectedParameter)
     ASSERT_TRUE(frame.has_value());
     ASSERT_FALSE(frame->error != nullptr);
     ASSERT_TRUE(frame->config.juliaX == next.juliaX);
+    ASSERT_TRUE(frame->config.juliaY == next.juliaY);
     FractalEngine{}.Compute(next, expected);
     ASSERT_TRUE(pixels == expected);
 }
@@ -298,6 +299,37 @@ TEST_CASE(Julia, BurningShipJuliaMatchesFoldedOrbitsAndDeepZoom)
     for (int y = 0; y < deepConfig.height; ++y)
         for (int x = 0; x < deepConfig.width; ++x)
             ASSERT_EQ(x < deepConfig.width / 2, deepPixels[y * deepConfig.width + x] < 0);
+
+    // Deep zoom on Burning Ship Julia with NON-ZERO c = (-0.45, 0.5) (exercises folded Burning Ship perturbation,
+    // not Mandelbrot or unit-disk fast-skip) and verifies continuity against shallow just below DeepZoomThreshold.
+    {
+        auto bsShallow = JuliaConfig(-1.75, 0.03);
+        bsShallow.fractalType = FractalType::BurningShip;
+        bsShallow.width = 16;
+        bsShallow.height = 12;
+        bsShallow.SetCenter(0.0, 0.0);
+        bsShallow.zoom = 5e10; // Below DeepZoomThreshold
+        bsShallow.maxIterations = 250;
+        bsShallow.smooth = true;
+
+        auto bsDeep = bsShallow;
+        bsDeep.zoom = 1.5e11; // Above DeepZoomThreshold (perturbation)
+
+        auto mandelDeep = bsDeep;
+        mandelDeep.fractalType = FractalType::Mandelbrot;
+
+        std::vector<float> shallowIters, deepIters, mandelIters;
+        engine.Compute(bsShallow, shallowIters);
+        engine.Compute(bsDeep, deepIters);
+        engine.Compute(mandelDeep, mandelIters);
+        ASSERT_EQ(shallowIters.size(), deepIters.size());
+        for (float v : deepIters) ASSERT_TRUE(std::isfinite(v));
+        // Burning Ship deep Julia center matches shallow reference closely and differs from Mandelbrot Julia at same c.
+        const size_t midIdx = static_cast<size_t>(bsDeep.height / 2) * bsDeep.width + (bsDeep.width / 2);
+        ASSERT_GT(deepIters[midIdx], 0.0f);
+        ASSERT_NEAR(shallowIters[midIdx], deepIters[midIdx], 0.5f);
+        ASSERT_FALSE(deepIters == mandelIters);
+    }
 
     ColorTheme theme;
     const auto json = SerializeViewState(deepConfig, theme, 1, 0, false, 0xFF000000);
@@ -373,7 +405,7 @@ TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMand
             ASSERT_GT(coloredInt, 20);
         }
 
-        // Deep perturbation (zoom = 1e14) and extended/exact (zoom = 1e25) at an interior/boundary point.
+        // Deep perturbation (zoom = 1e14) and extended/exact (zoom = 1e25) inside interior AND on Julia boundary.
         for (double z : { 1e14, 1e25 })
         {
             auto deep = JuliaConfig(jx, jy);
@@ -395,6 +427,41 @@ TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMand
             }
             ASSERT_GT(coloredInt, 10);
         }
+    }
+
+    // 2b. Deep Mandelbrot Julia DEM + InteriorDistance centered on Basilica's exact real fixed point
+    //     z = (1 + sqrt(5)) / 2 (~1.6180339887498948482) so BOTH escaped DEM and colored interior execute at zoom = 1e14.
+    {
+        auto bnd = JuliaConfig(-1.0, 0.0);
+        bnd.width = 24;
+        bnd.height = 18;
+        bnd.SetCenter(BigFloat("1.6180339887498948482045868343656"), BigFloat(0.0));
+        bnd.zoom = 1e14;
+        bnd.maxIterations = 300;
+        bnd.coloringMode = ColoringMode::DistanceEstimate;
+        bnd.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> iters;
+        engine.Compute(bnd, iters);
+        int escaped = 0, coloredInt = 0;
+        float minEsc = 1e30f, maxEsc = -1e30f;
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f)
+            {
+                ++escaped;
+                minEsc = std::min(minEsc, v);
+                maxEsc = std::max(maxEsc, v);
+            }
+            else if (IsColoredInterior(v))
+            {
+                ++coloredInt;
+            }
+        }
+        ASSERT_GT(escaped, 20);
+        ASSERT_GT(coloredInt, 20);
+        ASSERT_GT(maxEsc - minEsc, 0.05f);
     }
 
     // 3. Burning Ship Julia with DEM and all 3 non-solid interior modes (shallow & deep).
@@ -425,7 +492,7 @@ TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMand
         ASSERT_GT(coloredInt, 10);
     }
 
-    // Deep Burning Ship Julia at unit circle boundary (c = 0, center = (1, 0), zoom = 1e25)
+    // Deep Burning Ship Julia at unit circle boundary (c = 0) AND at non-zero c = (-0.45, 0.5)
     {
         auto deepBs = JuliaConfig(0.0, 0.0);
         deepBs.fractalType = FractalType::BurningShip;
@@ -448,6 +515,26 @@ TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMand
         }
         ASSERT_GT(escaped, 10);
         ASSERT_GT(coloredInt, 10);
+
+        // Non-zero c = (-0.45, 0.5) deep Burning Ship Julia DEM + InteriorDistance
+        auto deepBsNonZero = JuliaConfig(-0.45, 0.5);
+        deepBsNonZero.fractalType = FractalType::BurningShip;
+        deepBsNonZero.SetCenter(0.0, 0.0);
+        deepBsNonZero.zoom = 1e14;
+        deepBsNonZero.width = 16;
+        deepBsNonZero.height = 12;
+        deepBsNonZero.maxIterations = 250;
+        deepBsNonZero.coloringMode = ColoringMode::DistanceEstimate;
+        deepBsNonZero.interiorColoringMode = InteriorColoringMode::InteriorDistance;
+
+        std::vector<float> nzIters;
+        engine.Compute(deepBsNonZero, nzIters);
+        ASSERT_EQ(static_cast<size_t>(16 * 12), nzIters.size());
+        for (float v : nzIters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_FALSE(IsSolidInterior(v));
+        }
     }
 
     // 4. High-iteration attracting Julia (c = -0.5 + 0.1i, |mu| ~ 0.68, maxIterations = 2400):
@@ -479,6 +566,83 @@ TEST_CASE(Julia, DistanceEstimateAndInteriorColoringWorkAcrossShallowAndDeepMand
         }
         ASSERT_GT(coloredInt, 30);
         ASSERT_GT(maxPhase - minPhase, 0.25f);
+    }
+}
+
+TEST_CASE(Julia, ErrorGuardsAndBurningShipOrbitTrapModes)
+{
+    FractalEngine engine(ExecutionMode::Automatic);
+    std::vector<float> iters;
+
+    // 1. Unsupported fractal types with juliaSet = true throw std::invalid_argument.
+    for (FractalType badType : { FractalType::Tricorn, FractalType::Celtic, FractalType::Newton })
+    {
+        auto cfg = JuliaConfig(-0.5, 0.2);
+        cfg.fractalType = badType;
+        ASSERT_THROWS(engine.Compute(cfg, iters), std::invalid_argument);
+    }
+
+    // 2. Overflowing Julia parameter (ToDouble() == +inf) throws std::invalid_argument.
+    {
+        auto hugeC = JuliaConfig(0.0, 0.0);
+        hugeC.juliaX = BigFloat::FromMantExp(1.0, 2000);
+        ASSERT_THROWS(engine.Compute(hugeC, iters), std::invalid_argument);
+    }
+
+    // 3. Zero dimensions return safely without throwing and clear stale subpixels.
+    {
+        auto zeroCfg = JuliaConfig(-0.75, 0.1);
+        zeroCfg.width = 0;
+        std::vector<SubpixelSamples> subs{ { 0, 1.0f, { 1.0f, 1.0f, 1.0f, 1.0f } } };
+        ASSERT_EQ(0.0, engine.Compute(zeroCfg, iters, nullptr, &subs));
+        ASSERT_TRUE(subs.empty());
+    }
+
+    // 4. Large finite parameter |c| > 4 expands bailout cleanly without NaN and escapes everywhere.
+    {
+        auto farC = JuliaConfig(10.0, 0.0);
+        farC.width = 16;
+        farC.height = 12;
+        farC.maxIterations = 50;
+        engine.Compute(farC, iters);
+        ASSERT_EQ(static_cast<size_t>(16 * 12), iters.size());
+        for (float v : iters)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_GE(v, 0.0f);
+        }
+    }
+
+    // 5. StripeAverage and all OrbitTrap modes produce distinct finite potentials on Burning Ship Julia.
+    std::vector<std::vector<float>> bsModes;
+    for (ColoringMode mode : { ColoringMode::EscapeTime, ColoringMode::StripeAverage,
+                               ColoringMode::OrbitTrapPoint, ColoringMode::OrbitTrapCross,
+                               ColoringMode::OrbitTrapRing })
+    {
+        auto bs = JuliaConfig(-0.45, 0.5);
+        bs.fractalType = FractalType::BurningShip;
+        bs.width = 32;
+        bs.height = 24;
+        bs.zoom = 1.0;
+        bs.maxIterations = 150;
+        bs.coloringMode = mode;
+        std::vector<float> out;
+        engine.Compute(bs, out);
+        int escaped = 0;
+        for (float v : out)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f) ++escaped;
+        }
+        ASSERT_GT(escaped, 20);
+        bsModes.push_back(std::move(out));
+    }
+    for (size_t i = 0; i < bsModes.size(); ++i)
+    {
+        for (size_t j = i + 1; j < bsModes.size(); ++j)
+        {
+            ASSERT_FALSE(bsModes[i] == bsModes[j]);
+        }
     }
 }
 

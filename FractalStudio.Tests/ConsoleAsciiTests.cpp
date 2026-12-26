@@ -144,6 +144,11 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     ASSERT_TRUE(o.autoTarget);
     ASSERT_EQ(1337ull, o.targetSeed);
     ASSERT_TRUE(o.start.fractalType == FractalType::BurningShip);
+    BigFloat expectedDeepX, expectedDeepY;
+    ASSERT_TRUE(BigFloat::TryParse(deepX, expectedDeepX));
+    ASSERT_TRUE(BigFloat::TryParse(deepY, expectedDeepY));
+    ASSERT_LT((o.start.hpCenterX - expectedDeepX).Abs().ToDouble(), 1e-30);
+    ASSERT_LT((o.start.hpCenterY - expectedDeepY).Abs().ToDouble(), 1e-30);
     ASSERT_NEAR(4.0, o.start.zoom, 1e-12);
     ASSERT_TRUE(o.endZoom.has_value());
     ASSERT_NEAR(4000.0, *o.endZoom, 1e-9);
@@ -219,6 +224,10 @@ TEST_CASE(ConsoleAscii, ParsesAllConsoleOptionsSharedViewFlagsAndConfigJson)
     ASSERT_NEAR(12.0, fromJson.consoleOptions.start.zoom, 1e-12);
     ASSERT_EQ(900, fromJson.consoleOptions.start.maxIterations);
     ASSERT_TRUE(fromJson.consoleOptions.palette.theme.CurrentPreset() == PresetTheme::Cyberpunk);
+    ASSERT_NEAR(2.0f, fromJson.consoleOptions.palette.frequency, 1e-5f);
+    ASSERT_NEAR(0.4f, fromJson.consoleOptions.palette.phaseOffset, 1e-5f);
+    ASSERT_TRUE(fromJson.consoleOptions.palette.invert);
+    ASSERT_EQ(0xFF010203u, fromJson.consoleOptions.palette.interiorColor);
     ASSERT_EQ(80, fromJson.consoleOptions.cols);
     ASSERT_EQ(24, fromJson.consoleOptions.rows);
     ASSERT_TRUE(fromJson.consoleOptions.once);
@@ -277,12 +286,27 @@ TEST_CASE(ConsoleAscii, RenderAsciiFrameDistinguishesInteriorExteriorAspectAndCo
     ASSERT_FALSE(IsValidAsciiCharset("X"));
     ASSERT_FALSE(IsValidAsciiCharset("a\nb"));
 
-    // ANSI 256 color mapping sanity checks.
+    // ANSI 256 color mapping sanity checks (cube primaries + grayscale ramp 232..255).
     ASSERT_EQ(16u, static_cast<unsigned>(RgbToAnsi256(0, 0, 0)));
     ASSERT_EQ(231u, static_cast<unsigned>(RgbToAnsi256(255, 255, 255)));
     ASSERT_EQ(196u, static_cast<unsigned>(RgbToAnsi256(255, 0, 0)));
     ASSERT_EQ(46u, static_cast<unsigned>(RgbToAnsi256(0, 255, 0)));
     ASSERT_EQ(21u, static_cast<unsigned>(RgbToAnsi256(0, 0, 255)));
+    const unsigned grayIdx = static_cast<unsigned>(RgbToAnsi256(128, 128, 128));
+    ASSERT_GE(grayIdx, 232u);
+    ASSERT_LE(grayIdx, 255u);
+
+    // Exact synthetic interior vs bright exterior cell mapping check.
+    {
+        const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
+        const std::vector<float> synthIters{ -1.0f, 10.0f, -1.0f, 10.0f };
+        const std::vector<uint32_t> synthPixels{ 0xFF000000u, 0xFFFFFFFFu, 0xFF000000u, 0xFFFFFFFFu };
+        const std::string synthFrame = RenderAsciiFrame(synthIters, synthPixels, 2, 2, 2, 2, ramp, AsciiColorMode::None);
+        const auto synthLines = SplitLines(synthFrame);
+        ASSERT_EQ(2u, synthLines.size());
+        ASSERT_EQ(ramp.front(), synthLines[0][0]); // Solid interior -> space (' ')
+        ASSERT_EQ(ramp.back(), synthLines[0][1]);  // Bright exterior -> brightest glyph ('@')
+    }
 
     // Render a 40x16 Mandelbrot view at 2x vertical pixel aspect (40x32 pixels).
     const int cols = 40;
@@ -311,20 +335,20 @@ TEST_CASE(ConsoleAscii, RenderAsciiFrameDistinguishesInteriorExteriorAspectAndCo
 
     const auto monoLines = SplitLines(mono);
     ASSERT_EQ(static_cast<size_t>(rows), monoLines.size());
-    bool sawSpace = false;
-    bool sawNonSpace = false;
+    int spaceCount = 0;
+    int nonSpaceCount = 0;
     for (const auto& line : monoLines)
     {
         ASSERT_EQ(static_cast<size_t>(cols), line.size());
         for (char c : line)
         {
             ASSERT_TRUE(static_cast<unsigned char>(c) >= 0x20u && static_cast<unsigned char>(c) <= 0x7Eu);
-            if (c == ' ') sawSpace = true;
-            else sawNonSpace = true;
+            if (c == ' ') ++spaceCount;
+            else ++nonSpaceCount;
         }
     }
-    ASSERT_TRUE(sawSpace);
-    ASSERT_TRUE(sawNonSpace);
+    ASSERT_GT(spaceCount, 20);
+    ASSERT_GT(nonSpaceCount, 100);
 
     // TrueColor mode emits 24-bit ANSI sequences and strips cleanly back to the exact monochrome ASCII frame.
     const std::string tc = RenderAsciiFrame(iters, pixels, cols, pxH, cols, rows, ramp, AsciiColorMode::TrueColor);
@@ -453,8 +477,20 @@ TEST_CASE(ConsoleAscii, InteractiveKeyActionsNavigateAndToggleLiveState)
     ASSERT_NEAR(zoomCenterY, session.Config().CenterY(), 1e-15);
 
     const double beforeX = session.Config().CenterX();
+    const double beforeY = session.Config().CenterY();
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::PanRight));
     ASSERT_GT(session.Config().CenterX(), beforeX);
+    ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::PanLeft));
+    ASSERT_NEAR(beforeX, session.Config().CenterX(), 1e-12);
+    ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::PanUp));
+    ASSERT_GT(session.Config().CenterY(), beforeY);
+    ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::PanDown));
+    ASSERT_NEAR(beforeY, session.Config().CenterY(), 1e-12);
+
+    // Resize updates session grid dimensions and invalidates stale layout.
+    session.Resize(60, 20);
+    ASSERT_EQ(60, session.Cols());
+    ASSERT_EQ(20, session.Rows());
 
     // Cycle fractal, theme, color mode, charset, HUD, reset, quit.
     const FractalType initialFractal = session.Config().fractalType;
@@ -464,6 +500,10 @@ TEST_CASE(ConsoleAscii, InteractiveKeyActionsNavigateAndToggleLiveState)
     const PresetTheme initialTheme = session.Theme().CurrentPreset();
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::NextTheme));
     ASSERT_TRUE(session.Theme().CurrentPreset() != initialTheme);
+
+    const AsciiColorMode initialColorMode = session.PreferredColorMode();
+    ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::CycleColorMode));
+    ASSERT_TRUE(session.PreferredColorMode() != initialColorMode);
 
     const std::string initialCharset(session.ActiveCharset());
     ASSERT_TRUE(session.ApplyKeyAction(ConsoleKeyAction::CycleCharset));
@@ -540,8 +580,12 @@ TEST_CASE(ConsoleAscii, EndToEndRunConsoleAsciiCliSnapshotsLiveZoomAndCancel)
             reportedZooms.push_back(zVal);
         }
     }
-    ASSERT_GE(reportedZooms.size(), static_cast<size_t>(2));
+    ASSERT_EQ(static_cast<size_t>(4), reportedZooms.size());
     ASSERT_NEAR(1.0, reportedZooms.front(), 0.05);
+    for (size_t i = 1; i < reportedZooms.size(); ++i)
+    {
+        ASSERT_GT(reportedZooms[i], reportedZooms[i - 1]);
+    }
     ASSERT_GT(reportedZooms.back(), 1.2);
 
     // 3. Interactive terminal mode emits cursor-home, TrueColor ANSI, and controls HUD.
@@ -646,7 +690,7 @@ TEST_CASE(ConsoleAscii, StabilizationEliminatesBoundaryChatterAndPreservesMonoto
     ASSERT_EQ(0, stableFlips);
     ASSERT_TRUE(prevStableChar == firstStableChar);
 
-    // Monotonic sweep from dark to bright must traverse the ramp smoothly without getting stuck.
+    // Monotonic sweep from dark to bright must traverse the ramp strictly upward without getting stuck or regressing.
     AsciiTemporalState sweepState;
     std::string visited;
     for (int step = 0; step <= 255; step += 15)
@@ -661,6 +705,13 @@ TEST_CASE(ConsoleAscii, StabilizationEliminatesBoundaryChatterAndPreservesMonoto
     }
     ASSERT_GE(visited.size(), 6u);
     ASSERT_EQ(ramp.back(), visited.back());
+    for (size_t i = 1; i < visited.size(); ++i)
+    {
+        const size_t prevIdx = ramp.find(visited[i - 1]);
+        const size_t currIdx = ramp.find(visited[i]);
+        ASSERT_TRUE(prevIdx != std::string::npos && currIdx != std::string::npos);
+        ASSERT_GT(currIdx, prevIdx);
+    }
 }
 
 TEST_CASE(ConsoleAscii, ZoomAnimationStabilityReducesCharacterJitter)
@@ -775,6 +826,8 @@ TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHys
         const std::string text = out.str();
         ASSERT_TRUE(text.find("\x1b[38;2;") != std::string::npos);
         ASSERT_TRUE(text.find("\x1b[?1049h") == std::string::npos);
+        ASSERT_TRUE(text.find("\x1b[H") == std::string::npos);
+        ASSERT_TRUE(text.find("[Space] Zoom") == std::string::npos);
     }
 
     // 2. --frames 1 with explicit --color 256 on an interactive terminal must emit 256-color ANSI.
@@ -791,6 +844,8 @@ TEST_CASE(ConsoleAscii, InteractiveSingleSnapshotPreservesColorAndReprojectedHys
         const std::string text = out.str();
         ASSERT_TRUE(text.find("\x1b[38;5;") != std::string::npos);
         ASSERT_TRUE(text.find("\x1b[?1049h") == std::string::npos);
+        ASSERT_TRUE(text.find("\x1b[H") == std::string::npos);
+        ASSERT_TRUE(text.find("[Space] Zoom") == std::string::npos);
     }
 
     // 3. Reprojected glyph hysteresis must read the motion-compensated previous cell, not static cellIdx.
@@ -887,6 +942,8 @@ TEST_CASE(ConsoleAscii, Phase2ACliValidationAndOptionsValidate)
 TEST_CASE(ConsoleAscii, M13_ColoringModeInvalidatesTemporalHistoryAndLargeCharsetNoTruncation)
 {
     // 1. ColoringMode change must invalidate temporal reprojection instead of blending old history.
+    //    Use a non-uniform checkerboard Frame 2 so 3x3 neighborhood clamping spans [dark, bright],
+    //    and include a same-mode negative control proving history WOULD blend if not invalidated.
     {
         const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
         const int cols = 8;
@@ -902,17 +959,33 @@ TEST_CASE(ConsoleAscii, M13_ColoringModeInvalidatesTemporalHistoryAndLargeCharse
         cfgA.coloringMode = ColoringMode::EscapeTime;
 
         const std::vector<uint32_t> darkPixels(n, 0xFF202020u);
-        const std::vector<uint32_t> brightPixels(n, 0xFFF0F0F0u);
+        std::vector<uint32_t> checkerPixels(n, 0xFF202020u);
+        for (int ry = 0; ry < rows; ++ry)
+        {
+            for (int cx = 0; cx < cols; ++cx)
+            {
+                if (((ry + cx) & 1) == 0)
+                {
+                    checkerPixels[static_cast<size_t>(ry) * static_cast<size_t>(cols) + static_cast<size_t>(cx)] = 0xFFF0F0F0u;
+                }
+            }
+        }
+        const std::string fresh = RenderAsciiFrame(iters, checkerPixels, cols, rows, cols, rows, ramp, AsciiColorMode::None);
 
-        AsciiTemporalState state;
-        (void)RenderAsciiFrameStabilized(iters, darkPixels, cfgA, cols, rows, ramp, AsciiColorMode::None, &state);
-        ASSERT_TRUE(state.valid);
+        // Negative control: keeping the SAME coloringMode blends dark history into bright checker cells.
+        AsciiTemporalState sameModeState;
+        (void)RenderAsciiFrameStabilized(iters, darkPixels, cfgA, cols, rows, ramp, AsciiColorMode::None, &sameModeState);
+        ASSERT_TRUE(sameModeState.valid);
+        const std::string blended = RenderAsciiFrameStabilized(iters, checkerPixels, cfgA, cols, rows, ramp, AsciiColorMode::None, &sameModeState);
+        ASSERT_FALSE(blended == fresh);
 
-        // Switch coloringMode: stabilized output must match fresh (unfiltered) render, not blend dark history.
+        // Positive check: switching coloringMode invalidates history and matches fresh render identically.
+        AsciiTemporalState switchState;
+        (void)RenderAsciiFrameStabilized(iters, darkPixels, cfgA, cols, rows, ramp, AsciiColorMode::None, &switchState);
+        ASSERT_TRUE(switchState.valid);
         FractalConfig cfgB = cfgA;
         cfgB.coloringMode = ColoringMode::StripeAverage;
-        const std::string switched = RenderAsciiFrameStabilized(iters, brightPixels, cfgB, cols, rows, ramp, AsciiColorMode::None, &state);
-        const std::string fresh = RenderAsciiFrame(iters, brightPixels, cols, rows, cols, rows, ramp, AsciiColorMode::None);
+        const std::string switched = RenderAsciiFrameStabilized(iters, checkerPixels, cfgB, cols, rows, ramp, AsciiColorMode::None, &switchState);
         ASSERT_TRUE(switched == fresh);
     }
 
@@ -1107,49 +1180,123 @@ TEST_CASE(ConsoleAscii, M13_EscapeParserAndSessionResetView)
 
 TEST_CASE(ConsoleAscii, TemporalCacheInvalidatesOnInteriorColoringModeChange)
 {
-    // Render the Mandelbrot cardioid with Solid interior (black/spaces) into temporal history,
-    // then switch to InteriorDistance (bright palette) at the same viewport: RenderAsciiFrameStabilized
-    // must NOT blend dark Solid history into the colored interior frame.
-    FractalEngine engine(ExecutionMode::Automatic);
-    AsciiTemporalState temporal{};
-    const int cols = 32;
-    const int rows = 14;
-    const int pxH = ComputeAsciiPixelHeight(rows, 2.0);
+    // Render solid interior (black/spaces) into temporal history, then render a high-contrast colored-interior
+    // checkerboard at the same viewport:
+    // - Negative control (unchanged interiorColoringMode): dark history blends into bright cells (!= fresh).
+    // - Positive check (interiorColoringMode changed Solid -> InteriorDistance): history invalidates (== fresh).
+    const int cols = 8;
+    const int rows = 4;
+    const size_t n = static_cast<size_t>(cols) * static_cast<size_t>(rows);
     const std::string ramp = GetAsciiCharset(AsciiCharsetPreset::Standard);
-
-    PaletteSettings pal{};
-    pal.theme.SetStops({ { 0.0f, 220, 220, 220 }, { 1.0f, 255, 255, 255 } });
-    pal.interiorColor = 0xFF000000u;
 
     FractalConfig solidCfg;
     solidCfg.width = cols;
-    solidCfg.height = pxH;
+    solidCfg.height = rows;
     solidCfg.SetCenter(-0.15, 0.0);
-    solidCfg.zoom = 10.0; // Entire viewport inside main cardioid
-    solidCfg.maxIterations = 200;
+    solidCfg.zoom = 10.0;
     solidCfg.interiorColoringMode = InteriorColoringMode::Solid;
 
-    std::vector<float> solidIters;
-    engine.Compute(solidCfg, solidIters);
-    std::vector<uint32_t> solidPixels(solidIters.size());
-    pal.theme.Recolor(solidIters, solidPixels.data(), solidPixels.size(), pal, RecolorContext{ solidCfg.fractalType, cols });
-    const std::string solidFrame = RenderAsciiFrameStabilized(
-        solidIters, solidPixels, solidCfg, cols, rows, ramp, AsciiColorMode::None, &temporal);
-    ASSERT_TRUE(temporal.valid);
+    const std::vector<float> solidIters(n, -1.0f);
+    const std::vector<uint32_t> solidPixels(n, 0xFF000000u);
+
+    std::vector<float> coloredIters(n, EncodeInteriorPotential(0.0));
+    std::vector<uint32_t> coloredPixels(n, 0xFF202020u);
+    for (int ry = 0; ry < rows; ++ry)
+    {
+        for (int cx = 0; cx < cols; ++cx)
+        {
+            const size_t idx = static_cast<size_t>(ry) * static_cast<size_t>(cols) + static_cast<size_t>(cx);
+            if (((ry + cx) & 1) == 0)
+            {
+                coloredIters[idx] = EncodeInteriorPotential(0.95);
+                coloredPixels[idx] = 0xFFF0F0F0u;
+            }
+        }
+    }
 
     FractalConfig coloredCfg = solidCfg;
     coloredCfg.interiorColoringMode = InteriorColoringMode::InteriorDistance;
 
-    std::vector<float> coloredIters;
-    engine.Compute(coloredCfg, coloredIters);
-    std::vector<uint32_t> coloredPixels(coloredIters.size());
-    pal.theme.Recolor(coloredIters, coloredPixels.data(), coloredPixels.size(), pal, RecolorContext{ coloredCfg.fractalType, cols });
-
     const std::string freshColored = RenderAsciiFrameStabilized(
         coloredIters, coloredPixels, coloredCfg, cols, rows, ramp, AsciiColorMode::None, nullptr);
+
+    // Negative control: same interiorColoringMode retains history and blends dark history into bright cells.
+    AsciiTemporalState sameModeState{};
+    const std::string solidFrame = RenderAsciiFrameStabilized(
+        solidIters, solidPixels, solidCfg, cols, rows, ramp, AsciiColorMode::None, &sameModeState);
+    ASSERT_TRUE(sameModeState.valid);
+    const std::string blendedWithoutModeChange = RenderAsciiFrameStabilized(
+        coloredIters, coloredPixels, solidCfg, cols, rows, ramp, AsciiColorMode::None, &sameModeState);
+    ASSERT_FALSE(blendedWithoutModeChange == freshColored);
+
+    // Positive check: changing interiorColoringMode invalidates history and matches freshColored exactly.
+    AsciiTemporalState switchState{};
+    (void)RenderAsciiFrameStabilized(
+        solidIters, solidPixels, solidCfg, cols, rows, ramp, AsciiColorMode::None, &switchState);
+    ASSERT_TRUE(switchState.valid);
     const std::string afterModeSwitch = RenderAsciiFrameStabilized(
-        coloredIters, coloredPixels, coloredCfg, cols, rows, ramp, AsciiColorMode::None, &temporal);
+        coloredIters, coloredPixels, coloredCfg, cols, rows, ramp, AsciiColorMode::None, &switchState);
 
     ASSERT_FALSE(freshColored == solidFrame);
     ASSERT_TRUE(afterModeSwitch == freshColored);
+}
+
+TEST_CASE(ConsoleAscii, TerminalHelpersSupersampleAndHudFormatting)
+{
+    // 1. MapAsciiCharToKeyAction maps navigation, toggle, quit, and unknown keys accurately.
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('q') == ConsoleKeyAction::Quit);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction(3) == ConsoleKeyAction::Quit);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction(' ') == ConsoleKeyAction::ToggleAutoZoom);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('w') == ConsoleKeyAction::PanUp);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('s') == ConsoleKeyAction::PanDown);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('a') == ConsoleKeyAction::PanLeft);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('d') == ConsoleKeyAction::PanRight);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('+') == ConsoleKeyAction::ZoomInStep);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('-') == ConsoleKeyAction::ZoomOutStep);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('c') == ConsoleKeyAction::CycleColorMode);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('m') == ConsoleKeyAction::CycleCharset);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('h') == ConsoleKeyAction::ToggleHud);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('r') == ConsoleKeyAction::ResetView);
+    ASSERT_TRUE(detail::MapAsciiCharToKeyAction('z') == ConsoleKeyAction::None);
+
+    // 2. ComputeHudRowCount and ResolveColorMode cover interactive, non-interactive, and small terminal sizes.
+    ASSERT_EQ(0, detail::ComputeHudRowCount(24, false, true));
+    ASSERT_EQ(1, detail::ComputeHudRowCount(24, true, false));
+    ASSERT_EQ(2, detail::ComputeHudRowCount(24, true, true));
+    ASSERT_LE(detail::ComputeHudRowCount(5, true, true), 1);
+
+    ASSERT_TRUE(detail::ResolveColorMode(AsciiColorMode::Auto, true, true) == AsciiColorMode::TrueColor);
+    ASSERT_TRUE(detail::ResolveColorMode(AsciiColorMode::Auto, false, true) == AsciiColorMode::None);
+    ASSERT_TRUE(detail::ResolveColorMode(AsciiColorMode::Auto, true, false) == AsciiColorMode::None);
+    ASSERT_TRUE(detail::ResolveColorMode(AsciiColorMode::Ansi256, false, false) == AsciiColorMode::Ansi256);
+    ASSERT_TRUE(detail::ResolveColorMode(AsciiColorMode::None, true, true) == AsciiColorMode::None);
+
+    // 3. ComputeAsciiSupersampleDimensions produces >= 2x supersampled dimensions with aspect correction.
+    int ssW = 0, ssH = 0;
+    ComputeAsciiSupersampleDimensions(40, 20, 2.0, ssW, ssH);
+    ASSERT_GE(ssW, 80);
+    ASSERT_GE(ssH, 80);
+
+    // 4. FormatConsoleHudPrimaryLine and FormatConsoleHudControlsLine respect column clipping.
+    FractalConfig hudCfg;
+    hudCfg.fractalType = FractalType::BurningShip;
+    hudCfg.zoom = 123.45;
+    hudCfg.maxIterations = 500;
+    ColorTheme hudTheme(PresetTheme::Inferno);
+    ConsoleFrameStats stats{};
+    stats.isZooming = true;
+    stats.zoomIn = true;
+    stats.autoTarget = true;
+    stats.actualFps = 24.0;
+
+    const std::string wideHud = FormatConsoleHudPrimaryLine(hudCfg, hudTheme, stats, 120);
+    ASSERT_LE(wideHud.size(), static_cast<size_t>(120));
+    ASSERT_TRUE(wideHud.find("Burning Ship") != std::string::npos);
+    ASSERT_TRUE(wideHud.find("AUTO-ZOOM") != std::string::npos);
+
+    const std::string narrowHud = FormatConsoleHudPrimaryLine(hudCfg, hudTheme, stats, 24);
+    ASSERT_LE(narrowHud.size(), static_cast<size_t>(24));
+    const std::string controls = FormatConsoleHudControlsLine(30);
+    ASSERT_LE(controls.size(), static_cast<size_t>(30));
+    ASSERT_FALSE(controls.empty());
 }

@@ -4,6 +4,7 @@
 #include "BandRenderer.h"
 #include "MovieWriter.h"
 #include "MovieExport.h"
+#include "MovieFrameRenderer.h"
 #include "MovieZoomPyramid.h"
 #include "VideoBitstream.h"
 #include "Mp4Muxer.h"
@@ -633,10 +634,7 @@ TEST_CASE(Movie, VideoWriterSupportsBothCodecsAndEightKFrames)
         {
             MovieWriter writer(hdFile.path.wstring(), 1920, 1080, 30, codec);
             active = writer.ActiveCodec();
-            if (codec == MovieCodec::Hevc)
-            {
-                ASSERT_TRUE(active == MovieCodec::Hevc);
-            }
+            ASSERT_TRUE(active == codec);
             writer.WriteFrame(hdExpected);
             writer.Finish();
         }
@@ -694,6 +692,7 @@ TEST_CASE(Movie, FullEightKRenderAndPreviewPreserveUniformRegions)
     auto p = SmallMovie(); p.width = 7680; p.height = 4320;
     p.start.SetCenter(0.0, 0.0); p.start.zoom = 10000; p.endZoom = 10000;
     p.targetX = BigFloat(0.0); p.targetY = BigFloat(0.0); p.motionSmoothing = true;
+    p.palette.interiorColor = 0xFF224466u; // Non-black interior verifies channel order & box-filter rounding
     std::atomic<bool> cancel{}; float completed = 0;
     const auto pixels = RenderMovieFrame(p, 0, cancel, [&](float progress)
     { ASSERT_GE(progress, completed); completed = progress; });
@@ -801,8 +800,8 @@ TEST_CASE(Movie, VideoBitstreamMalformedSpsFallsBackSafely)
     const std::vector<uint8_t> zeroHevc(24, 0x00);
     ASSERT_TRUE(detail::PatchHevcSps(zeroHevc.data(), zeroHevc.size(), 64, 64) == zeroHevc);
 
-    // Crafted H.264 High profile (100) with chroma_format_idc > 3 (exp-golomb 4 = 00101) must bail out cleanly.
-    const std::vector<uint8_t> badChromaH264 = { 0x67, 100, 0x00, 0x28, 0xAC, 0x28, 0x00, 0x00 };
+    // Crafted H.264 High profile (100) with sps_id=0 (1) and chroma_format_idc=4 (00101) -> byte 4 = 0b10010100 = 0x94.
+    const std::vector<uint8_t> badChromaH264 = { 0x67, 100, 0x00, 0x28, 0x94, 0x28, 0x00, 0x00 };
     ASSERT_TRUE(detail::PatchH264Sps(badChromaH264.data(), badChromaH264.size(), 64, 64) == badChromaH264);
 }
 
@@ -975,6 +974,7 @@ TEST_CASE(Movie, ZoomPyramidFourStripInnerReuseMatchesFullKeyframe)
         p.start.zoom = baseZoom; p.endZoom = baseZoom * 16.0;
         p.start.maxIterations = (baseZoom > 1e10) ? 500 : 250;
         p.motionSmoothing = false;
+        p.useGpu = false; // Explicitly exercise the 4-strip CPU skip-rect path even on GPU hosts
 
         const auto pyramid = PlanZoomKeyframes(p);
         ASSERT_TRUE(pyramid.enabled);
@@ -990,6 +990,15 @@ TEST_CASE(Movie, ZoomPyramidFourStripInnerReuseMatchesFullKeyframe)
         const auto fullOuter = RenderMovieKeyframe(p, outerKf, nullptr, cancel, {}, 64, &engine);
         const auto innerPixels = RenderMovieKeyframe(p, innerKf, nullptr, cancel, {}, 64, &engine);
         auto strippedOuter = RenderMovieKeyframe(p, outerKf, &innerRect, cancel, {}, 64, &engine);
+        ASSERT_EQ(fullOuter.size(), strippedOuter.size());
+        // Verify the skipped inner rectangle was genuinely left unrendered (0u) before compositing
+        for (int y = innerRect.y0; y < innerRect.y1; ++y)
+        {
+            for (int x = innerRect.x0; x < innerRect.x1; ++x)
+            {
+                ASSERT_EQ(0u, strippedOuter[static_cast<size_t>(y) * outerKf.width + x]);
+            }
+        }
         CompositeInnerKeyframe(strippedOuter, outerKf, innerPixels, innerKf, innerRect, cancel);
 
         ASSERT_EQ(fullOuter.size(), strippedOuter.size());
@@ -1572,13 +1581,14 @@ TEST_CASE(Movie, Mp4FileWriterConformanceBoxesAndNv12Accuracy)
                static_cast<uint32_t>(buf[off + 3]);
     };
 
-    // 2. H.264 MP4 with negative/positive ctsOffset -> RLE ctts v0 + edts/elst + iso6 brand + Baseline avcC without High ext.
+    // 2. H.264 MP4 with negative/positive ctsOffset (including adjacent duplicate +2) -> RLE ctts v0 + edts/elst + iso6 brand + Baseline avcC.
     {
         File mp4;
         Mp4FileWriter writer;
         writer.Open(mp4.path.wstring(), MovieCodec::H264);
         const uint8_t samplePayload[]{ 0, 0, 0, 2, 0x65, 0x88 };
         writer.WriteSample(samplePayload, sizeof(samplePayload), 0, true);
+        writer.WriteSample(samplePayload, sizeof(samplePayload), 2, false);
         writer.WriteSample(samplePayload, sizeof(samplePayload), 2, false);
         writer.WriteSample(samplePayload, sizeof(samplePayload), -1, false);
         writer.WriteSample(samplePayload, sizeof(samplePayload), 0, false);
@@ -1592,23 +1602,23 @@ TEST_CASE(Movie, Mp4FileWriterConformanceBoxesAndNv12Accuracy)
         ASSERT_TRUE(findFourCC(bytes, "iso6") != std::string::npos);
         ASSERT_TRUE(findFourCC(bytes, "mp41") != std::string::npos);
 
-        // Verify edts/elst box shifts firstMediaTime = 0 - (-1) = 1.
+        // Verify edts/elst box shifts firstMediaTime = 0 - (-1) = 1 across 5 samples.
         const size_t elstPos = findFourCC(bytes, "elst");
         ASSERT_TRUE(elstPos != std::string::npos);
         ASSERT_EQ(0u, readBe32(bytes, elstPos + 4)); // version 0
         ASSERT_EQ(1u, readBe32(bytes, elstPos + 8)); // entry_count = 1
-        ASSERT_EQ(4u, readBe32(bytes, elstPos + 12)); // segment_duration = 4
+        ASSERT_EQ(5u, readBe32(bytes, elstPos + 12)); // segment_duration = 5
         ASSERT_EQ(1u, readBe32(bytes, elstPos + 16)); // media_time = 1
 
-        // Verify ctts is version 0 with non-negative shifted offsets {1, 3, 0, 1}.
+        // Verify ctts is version 0 with RLE-merged non-negative shifted runs {(1,1), (2,3), (1,0), (1,1)}.
         const size_t cttsPos = findFourCC(bytes, "ctts");
         ASSERT_TRUE(cttsPos != std::string::npos);
         ASSERT_EQ(0u, readBe32(bytes, cttsPos + 4)); // version 0!
-        ASSERT_EQ(4u, readBe32(bytes, cttsPos + 8)); // 4 runs
-        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 16));
-        ASSERT_EQ(3u, readBe32(bytes, cttsPos + 24));
-        ASSERT_EQ(0u, readBe32(bytes, cttsPos + 32));
-        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 40));
+        ASSERT_EQ(4u, readBe32(bytes, cttsPos + 8)); // 4 RLE runs for 5 samples
+        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 12)); ASSERT_EQ(1u, readBe32(bytes, cttsPos + 16));
+        ASSERT_EQ(2u, readBe32(bytes, cttsPos + 20)); ASSERT_EQ(3u, readBe32(bytes, cttsPos + 24));
+        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 28)); ASSERT_EQ(0u, readBe32(bytes, cttsPos + 32));
+        ASSERT_EQ(1u, readBe32(bytes, cttsPos + 36)); ASSERT_EQ(1u, readBe32(bytes, cttsPos + 40));
 
         // Verify Baseline avcC omits the 4-byte High-profile extension (size = 8 + 6 + 2 + sps + 1 + 2 + pps).
         const size_t avcCPos = findFourCC(bytes, "avcC");
@@ -1669,7 +1679,7 @@ TEST_CASE(Movie, MovieWriterRejectsOddDimensionsAndHonorsCancelToken)
     catch (const std::invalid_argument&) { rejectedWriter = true; }
     ASSERT_TRUE(rejectedWriter);
 
-    // Pre-canceled cancelToken causes MovieWriter::WriteFrame/Finish to exit immediately without throwing.
+    // Pre-canceled cancelToken causes MovieWriter::WriteFrame/Finish to exit immediately without finalizing a moov box.
     File canceledFile;
     std::atomic<bool> cancel{ true };
     {
@@ -1678,6 +1688,11 @@ TEST_CASE(Movie, MovieWriterRejectsOddDimensionsAndHonorsCancelToken)
         const std::vector<uint32_t> frame(128 * 96, 0xFF336699u);
         writer.WriteFrame(frame);
         writer.Finish();
+    }
+    if (std::filesystem::exists(canceledFile.path))
+    {
+        const auto bytes = Read(canceledFile.path);
+        ASSERT_TRUE(std::search(bytes.begin(), bytes.end(), "moov", "moov" + 4) == bytes.end());
     }
 }
 
@@ -1861,7 +1876,31 @@ TEST_CASE(Movie, StripResamplerProducesSeamlessOutputAcrossMultiStripBoundaries)
         ASSERT_EQ(expected, outBlend[i]);
     }
 
-    // 3. 8K-wide (7680x4320) crossfade strip resample exercises 68 horizontal strips with bounded scratch RAM.
+    // 2b. Fused shutter-blur + crossfade produces opaque pixels distinct from static crossfade and bounded near it.
+    {
+        GpuMovieShutterParams shutter{};
+        shutter.tapCount = 5;
+        const float shifts[5]{ -2.0f, -1.0f, 0.0f, 1.0f, 2.0f };
+        const float scales[5]{ 1.04f, 1.02f, 1.0f, 0.98f, 0.96f };
+        for (int k = 0; k < 5; ++k)
+        {
+            shutter.shiftX[k] = shifts[k];
+            shutter.shiftY[k] = -0.5f * shifts[k];
+            shutter.scale[k] = scales[k];
+        }
+        std::vector<uint32_t> outFused;
+        ResampleKeyframeFrame(primary, kf, &secondary, &kfB, blendW, outCam, &shutter, outFused, cancel);
+        ASSERT_EQ(outBlend.size(), outFused.size());
+        size_t diffCount = 0;
+        for (size_t i = 0; i < outFused.size(); ++i)
+        {
+            ASSERT_EQ(0xFFu, (outFused[i] >> 24) & 0xFFu);
+            if (outFused[i] != outBlend[i]) ++diffCount;
+        }
+        ASSERT_GT(diffCount, outFused.size() / 4);
+    }
+
+    // 3. 8K-wide (7680x4320) crossfade strip resample exercises 68 horizontal strips and matches analytic linear-light blend.
     {
         FractalConfig kf8k;
         kf8k.width = 7680;
@@ -1873,30 +1912,58 @@ TEST_CASE(Movie, StripResamplerProducesSeamlessOutputAcrossMultiStripBoundaries)
         out8k.zoom = 1.25;
 
         const size_t n8k = static_cast<size_t>(kf8k.width) * kf8k.height;
-        std::vector<uint32_t> p8k(n8k, 0xFF2060C0u);
-        std::vector<uint32_t> s8k(n8k, 0xFFC04020u);
+        const uint32_t colA = 0xFF2060C0u;
+        const uint32_t colB = 0xFFC04020u;
+        std::vector<uint32_t> p8k(n8k, colA);
+        std::vector<uint32_t> s8k(n8k, colB);
         std::vector<uint32_t> out8kPixels;
-        ResampleKeyframeFrame(p8k, kf8k, &s8k, &kf8k, 0.4f, out8k, nullptr, out8kPixels, cancel);
+        constexpr float w8k = 0.4f;
+        ResampleKeyframeFrame(p8k, kf8k, &s8k, &kf8k, w8k, out8k, nullptr, out8kPixels, cancel);
         ASSERT_EQ(n8k, out8kPixels.size());
-        const uint32_t expectedUniform = out8kPixels[0];
+        const auto& colors = detail::LinearSrgbTables::Instance();
+        const uint32_t expectedUniform = encodeBgr(
+            colors.decode[colA & 255u] * (1.0f - w8k) + colors.decode[colB & 255u] * w8k,
+            colors.decode[(colA >> 8) & 255u] * (1.0f - w8k) + colors.decode[(colB >> 8) & 255u] * w8k,
+            colors.decode[(colA >> 16) & 255u] * (1.0f - w8k) + colors.decode[(colB >> 16) & 255u] * w8k);
         for (int y : { 0, 63, 64, 127, 128, 2047, 2048, 4287, 4288, 4319 })
         {
             ASSERT_EQ(expectedUniform, out8kPixels[static_cast<size_t>(y) * out8k.width + 3840]);
         }
     }
 
-    // 4. Exercise rho > 2.0 downscale (kMaxTaps1D = 16) in CompositeInnerKeyframe across >64 rows.
+    // 4. Exercise rho > 2.0 downscale (kMaxTaps1D = 16) in CompositeInnerKeyframe across >64 rows,
+    //    verifying untouched exterior, feathered seam, and overwritten interior regions.
     FractalConfig outerKf = outCam;
     outerKf.width = 200;
     outerKf.height = 160;
     outerKf.zoom = 0.5; // rho = (kf.width / kf.zoom) / (outerKf.width / outerKf.zoom) = 3.0!
-    std::vector<uint32_t> outerPixels(static_cast<size_t>(outerKf.width) * outerKf.height, 0xFF102030u);
+    constexpr uint32_t kOuterSentinel = 0xFF102030u;
+    std::vector<uint32_t> outerPixels(static_cast<size_t>(outerKf.width) * outerKf.height, kOuterSentinel);
     KeyframeInnerRect rect{};
     rect.valid = true;
     rect.x0 = 20; rect.x1 = 180; rect.y0 = 10; rect.y1 = 150;
     rect.blendX0 = 16; rect.blendX1 = 184; rect.blendY0 = 6; rect.blendY1 = 154;
     CompositeInnerKeyframe(outerPixels, outerKf, primary, kf, rect, cancel);
-    ASSERT_NE(0xFF102030u, outerPixels[static_cast<size_t>(75) * outerKf.width + 100]);
+    // Exterior outside blendRect must stay completely untouched
+    ASSERT_EQ(kOuterSentinel, outerPixels[static_cast<size_t>(0) * outerKf.width + 0]);
+    ASSERT_EQ(kOuterSentinel, outerPixels[static_cast<size_t>(5) * outerKf.width + 100]);
+    ASSERT_EQ(kOuterSentinel, outerPixels[static_cast<size_t>(159) * outerKf.width + 199]);
+    // Interior inside innerRect must be overwritten and opaque
+    const uint32_t centerPx = outerPixels[static_cast<size_t>(75) * outerKf.width + 100];
+    ASSERT_NE(kOuterSentinel, centerPx);
+    ASSERT_EQ(0xFFu, (centerPx >> 24) & 0xFFu);
+    // Feathered border between blendRect and innerRect must blend smoothly between sentinel and inner content
+    bool anyFeatheredPixelModified = false;
+    for (int y = rect.blendY0 + 1; y < rect.y0; ++y)
+    {
+        for (int x = rect.x0; x < rect.x1; ++x)
+        {
+            const uint32_t px = outerPixels[static_cast<size_t>(y) * outerKf.width + x];
+            ASSERT_EQ(0xFFu, (px >> 24) & 0xFFu);
+            if (px != kOuterSentinel) anyFeatheredPixelModified = true;
+        }
+    }
+    ASSERT_TRUE(anyFeatheredPixelModified);
 }
 
 TEST_CASE(Movie, UnifiedBandRendererMatchesSingleBandAcrossMultiBandSubRectAndHalos)
@@ -2135,30 +2202,69 @@ TEST_CASE(Movie, AudioReactiveMovieExportProducesDifferentFramesAndDecodableAudi
     ASSERT_EQ(silentMid.size(), reactiveMid.size());
     ASSERT_GT(FilteredPixelError(silentMid, reactiveMid, basePlan.width, basePlan.height), 2.0);
 
-    // Verify MP4 video stream decodes cleanly via IMFSourceReader, and if AAC MFT is present,
-    // verify Track 2 (soun / mp4a / esds) decodes as non-silent 48 kHz stereo PCM.
+    // Verify BOTH exported MP4 video streams decode cleanly via IMFSourceReader and actually differ at frame 24,
+    // and if AAC MFT is present verify Track 2 (soun / mp4a / esds) decodes as non-silent 48 kHz stereo PCM.
     const auto mp4Bytes = Read(audioOut.path);
     ASSERT_GT(mp4Bytes.size(), 512u);
 
     ScopedComMf comMf;
-    ComPtr<IMFSourceReader> reader;
-    ComPtr<IMFAttributes> attributes;
-    ASSERT_TRUE(SUCCEEDED(MFCreateAttributes(&attributes, 1)));
-    attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
-    ASSERT_TRUE(SUCCEEDED(MFCreateSourceReaderFromURL(audioOut.path.c_str(), attributes.Get(), &reader)));
-
-    const DWORD videoStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
-    int videoFrames = 0;
-    for (;;)
+    auto decodeVideoStreamAndCaptureFrame = [&](const std::filesystem::path& path, int targetFrame, std::vector<uint8_t>& captured) -> int
     {
-        DWORD flags{};
-        LONGLONG ts{};
-        ComPtr<IMFSample> sample;
-        ASSERT_TRUE(SUCCEEDED(reader->ReadSample(videoStream, 0, nullptr, &flags, &ts, &sample)));
-        if (sample) ++videoFrames;
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        ComPtr<IMFSourceReader> reader;
+        ComPtr<IMFAttributes> attributes;
+        ASSERT_TRUE(SUCCEEDED(MFCreateAttributes(&attributes, 1)));
+        attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+        ASSERT_TRUE(SUCCEEDED(MFCreateSourceReaderFromURL(path.c_str(), attributes.Get(), &reader)));
+
+        const DWORD videoStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+        ComPtr<IMFMediaType> nv12Type;
+        ASSERT_TRUE(SUCCEEDED(MFCreateMediaType(&nv12Type)));
+        ASSERT_TRUE(SUCCEEDED(nv12Type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video)));
+        ASSERT_TRUE(SUCCEEDED(nv12Type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12)));
+        ASSERT_TRUE(SUCCEEDED(reader->SetCurrentMediaType(videoStream, nullptr, nv12Type.Get())));
+
+        int frames = 0;
+        for (;;)
+        {
+            DWORD flags{};
+            LONGLONG ts{};
+            ComPtr<IMFSample> sample;
+            ASSERT_TRUE(SUCCEEDED(reader->ReadSample(videoStream, 0, nullptr, &flags, &ts, &sample)));
+            if (sample)
+            {
+                if (frames == targetFrame)
+                {
+                    ComPtr<IMFMediaBuffer> buf;
+                    if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buf)) && buf)
+                    {
+                        BYTE* ptr = nullptr;
+                        DWORD len = 0;
+                        if (SUCCEEDED(buf->Lock(&ptr, nullptr, &len)) && ptr && len > 0)
+                        {
+                            captured.assign(ptr, ptr + len);
+                            buf->Unlock();
+                        }
+                    }
+                }
+                ++frames;
+            }
+            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        }
+        return frames;
+    };
+
+    std::vector<uint8_t> decodedSilentMid;
+    std::vector<uint8_t> decodedAudioMid;
+    ASSERT_EQ(static_cast<int>(basePlan.FrameCount()), decodeVideoStreamAndCaptureFrame(silentOut.path, 24, decodedSilentMid));
+    ASSERT_EQ(static_cast<int>(audioPlan.FrameCount()), decodeVideoStreamAndCaptureFrame(audioOut.path, 24, decodedAudioMid));
+    ASSERT_FALSE(decodedSilentMid.empty());
+    ASSERT_EQ(decodedSilentMid.size(), decodedAudioMid.size());
+    double nv12DiffSum = 0.0;
+    for (size_t i = 0; i < decodedSilentMid.size(); ++i)
+    {
+        nv12DiffSum += std::abs(static_cast<double>(decodedSilentMid[i]) - static_cast<double>(decodedAudioMid[i]));
     }
-    ASSERT_EQ(static_cast<int>(audioPlan.FrameCount()), videoFrames);
+    ASSERT_GT(nv12DiffSum / static_cast<double>(decodedSilentMid.size()), 1.5);
 
     if (audioPlan.audioMuxEnabled)
     {
@@ -2222,6 +2328,77 @@ TEST_CASE(Movie, AudioReactiveMovieExportProducesDifferentFramesAndDecodableAudi
         std::cout << "             [ SKIP     ] No AAC encoder MFT on this host; skipped AAC mux verification.\n";
     }
 }
+
+TEST_CASE(Movie, MoviePlanValidationErrorsAndBuildShutterParams)
+{
+    auto expectInvalid = [](auto mutator)
+    {
+        MoviePlan p = SmallMovie();
+        mutator(p);
+        ASSERT_THROWS(p.Validate(), std::invalid_argument);
+    };
+
+    expectInvalid([](MoviePlan& p) { p.width = 0; });
+    expectInvalid([](MoviePlan& p) { p.height = 4321; });
+    expectInvalid([](MoviePlan& p) { p.fps = 29; });
+    expectInvalid([](MoviePlan& p) { p.seconds = 0; });
+    expectInvalid([](MoviePlan& p) { p.seconds = 3601; });
+    expectInvalid([](MoviePlan& p) { p.start.zoom = std::numeric_limits<double>::quiet_NaN(); });
+    expectInvalid([](MoviePlan& p) { p.endZoom = 0.0; });
+    expectInvalid([](MoviePlan& p) { p.start.maxIterations = 0; });
+    expectInvalid([](MoviePlan& p) { p.autoScaleIterations = true; p.baseIterations = 0; });
+    expectInvalid([](MoviePlan& p) { p.cycleSpeed = 6.0f; });
+    expectInvalid([](MoviePlan& p) { p.palette.frequency = 0.0f; });
+    expectInvalid([](MoviePlan& p) { p.palette.lighting.enabled = true; p.palette.lighting.strength = -1.0f; });
+    expectInvalid([](MoviePlan& p) { p.autoRetarget = true; p.endZoom = p.start.zoom; });
+    expectInvalid([](MoviePlan& p) { p.autoRetarget = true; p.start.juliaSet = true; });
+    expectInvalid([](MoviePlan& p) { p.audioStartOffsetSeconds = -0.1; });
+    expectInvalid([](MoviePlan& p) { p.audioStartOffsetSeconds = std::numeric_limits<double>::infinity(); });
+    expectInvalid([](MoviePlan& p) { p.audioPath = L"track.wav"; p.audioReactEnabled = false; p.audioMuxEnabled = false; });
+
+    // EndZoomForSpeed rejects invalid inputs and clamps extremes
+    ASSERT_THROWS(MoviePlan::EndZoomForSpeed(0.0, true, 1.0, 10), std::invalid_argument);
+    ASSERT_THROWS(MoviePlan::EndZoomForSpeed(1.0, true, 0.1, 10), std::invalid_argument);
+    ASSERT_THROWS(MoviePlan::EndZoomForSpeed(1.0, true, 1.0, 0), std::invalid_argument);
+    ASSERT_EQ(FractalEngine::MaxZoom, MoviePlan::EndZoomForSpeed(1.0, true, 5.0, 300));
+    ASSERT_EQ(FractalEngine::MinZoom, MoviePlan::EndZoomForSpeed(1.0, false, 5.0, 100));
+
+    // BuildShutterParams: disabled motionSmoothing -> false; static camera -> false; moving camera -> 7 finite taps
+    MoviePlan p = SmallMovie();
+    p.width = 160; p.height = 120;
+    p.fps = 24; p.seconds = 2;
+    p.start.SetCenter(-0.75, 0.0);
+    p.targetX = p.start.hpCenterX;
+    p.targetY = p.start.hpCenterY;
+    p.start.zoom = 1.0;
+    p.endZoom = 16.0;
+    p.motionSmoothing = false;
+
+    GpuMovieShutterParams shutter{};
+    ASSERT_FALSE(detail::BuildShutterParams(p, 10.0, p.CameraAt(10.0), shutter));
+    ASSERT_EQ(0u, shutter.tapCount);
+
+    p.motionSmoothing = true;
+    p.endZoom = 1.0; // static camera (0 corner motion < 0.05 px) -> false
+    ASSERT_FALSE(detail::BuildShutterParams(p, 10.0, p.CameraAt(10.0), shutter));
+    ASSERT_EQ(0u, shutter.tapCount);
+
+    p.endZoom = 16.0; // active zoom -> true with 7 finite taps, centered at tap 3
+    ASSERT_TRUE(detail::BuildShutterParams(p, 24.0, p.CameraAt(24.0), shutter));
+    ASSERT_EQ(7u, shutter.tapCount);
+    ASSERT_EQ(0.0f, shutter.shiftX[3]);
+    ASSERT_EQ(0.0f, shutter.shiftY[3]);
+    ASSERT_EQ(1.0f, shutter.scale[3]);
+    ASSERT_GT(shutter.scale[0], 1.0f);
+    ASSERT_LT(shutter.scale[6], 1.0f);
+    for (uint32_t k = 0; k < shutter.tapCount; ++k)
+    {
+        ASSERT_TRUE(std::isfinite(shutter.shiftX[k]));
+        ASSERT_TRUE(std::isfinite(shutter.shiftY[k]));
+        ASSERT_TRUE(std::isfinite(shutter.scale[k]));
+    }
+}
+
 
 
 
