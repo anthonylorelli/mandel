@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "BackgroundRenderer.h"
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -10,6 +11,32 @@ using namespace std::chrono_literals;
 
 namespace
 {
+    double FilteredPixelError(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b, int width, int height)
+    {
+        double squared = 0.0;
+        for (int y = 1; y < height - 1; ++y)
+        {
+            for (int x = 1; x < width - 1; ++x)
+            {
+                for (int shift : { 0, 8, 16 })
+                {
+                    double delta = 0.0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            const size_t i = static_cast<size_t>(y + dy) * static_cast<size_t>(width) +
+                                static_cast<size_t>(x + dx);
+                            delta += static_cast<int>((a[i] >> shift) & 255) - static_cast<int>((b[i] >> shift) & 255);
+                        }
+                    }
+                    squared += (delta * delta) / 81.0;
+                }
+            }
+        }
+        return std::sqrt(squared / ((width - 2.0) * (height - 2.0) * 3.0));
+    }
+
     struct Notifications
     {
         std::mutex mutex;
@@ -408,9 +435,12 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     const size_t total1 = static_cast<size_t>(animCfg.width) * static_cast<size_t>(animCfg.height);
     ASSERT_EQ(total1, displayed.size());
 
+    // GPU evaluates renderStride > 1 at full resolution, so compare against CPU renderStride = 1.
+    FractalConfig fullCpuCfg = animCfg;
+    fullCpuCfg.renderStride = 1;
     FractalEngine cpuEngine(ExecutionMode::Automatic);
     std::vector<float> cpuAnim;
-    cpuEngine.Compute(animCfg, cpuAnim);
+    cpuEngine.Compute(fullCpuCfg, cpuAnim);
     ASSERT_EQ(total1, cpuAnim.size());
     size_t matchedAnim = 0;
     for (size_t i = 0; i < total1; ++i)
@@ -506,32 +536,51 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     ASSERT_EQ(gpuCount, displayedIters.size());
     ASSERT_EQ(gpuCount, displayedPixels.size());
 
-    // Verify rendered pixels are opaque, non-trivial, and closely match CPU Inferno recoloring of displayedIters.
+    // Verify off-thread GPU pre-coloring matches synchronous TryRenderInteractiveGpuFrame bit-for-bit,
+    // and closely matches full-resolution supersampled CPU Inferno rendering.
+    FractalEngine syncGpu(ExecutionMode::Gpu, true);
+    syncGpu.SetMovieReferenceHint(0.0, &gpuCfg.hpCenterX, &gpuCfg.hpCenterY);
+    std::vector<uint32_t> syncGpuPixels;
+    std::vector<float> syncGpuIters;
+    double syncGpuMs = 0.0;
+    ASSERT_TRUE(syncGpu.TryRenderInteractiveGpuFrame(
+        gpuCfg,
+        colorReq->palette.theme,
+        colorReq->palette.frequency,
+        colorReq->palette.phaseOffset,
+        colorReq->palette.invert,
+        colorReq->palette.interiorColor,
+        &colorReq->palette.lighting,
+        colorReq->palette.histogramEqualize,
+        colorReq->fastLiveSubpixels,
+        syncGpuPixels,
+        &syncGpuIters,
+        nullptr,
+        syncGpuMs));
+    ASSERT_TRUE(syncGpuIters == displayedIters);
+    ASSERT_TRUE(syncGpuPixels == displayedPixels);
+
+    FractalConfig fullCpuCfg = gpuCfg;
+    fullCpuCfg.renderStride = 1;
+    FractalEngine cpuEngine(ExecutionMode::Automatic);
+    std::vector<float> cpuIters;
+    std::vector<SubpixelSamples> cpuSubs;
+    cpuEngine.Compute(fullCpuCfg, cpuIters, nullptr, &cpuSubs);
     std::vector<uint32_t> expectedGpuPixels(gpuCount);
     colorReq->palette.theme.Recolor(
-        displayedIters, expectedGpuPixels.data(), gpuCount,
+        cpuIters, expectedGpuPixels.data(), gpuCount,
         colorReq->palette,
-        RecolorContext{ gpuCfg.fractalType, gpuCfg.width, nullptr, true });
+        RecolorContext{ fullCpuCfg.fractalType, fullCpuCfg.width, &cpuSubs, true });
 
-    uint32_t firstPixel = displayedPixels.front();
+    const uint32_t firstPixel = displayedPixels.front();
     bool hasDistinctColor = false;
-    double channelDiffSum = 0.0;
-    for (size_t i = 0; i < gpuCount; ++i)
+    for (uint32_t px : displayedPixels)
     {
-        const uint32_t px = displayedPixels[i];
         ASSERT_EQ(uint32_t{ 0xFF000000u }, px & 0xFF000000u);
         if (px != firstPixel) hasDistinctColor = true;
-        const uint32_t expPx = expectedGpuPixels[i];
-        for (int shift = 0; shift < 24; shift += 8)
-        {
-            const int c1 = static_cast<int>((px >> shift) & 0xFFu);
-            const int c2 = static_cast<int>((expPx >> shift) & 0xFFu);
-            channelDiffSum += std::abs(c1 - c2);
-        }
     }
     ASSERT_TRUE(hasDistinctColor);
-    // Allow boundary pixels to differ due to GPU fast-live subpixel averaging, while overall Inferno coloring matches closely.
-    ASSERT_LT(channelDiffSum / static_cast<double>(gpuCount * 3u), 12.0);
+    ASSERT_LT(FilteredPixelError(expectedGpuPixels, displayedPixels, gpuCfg.width, gpuCfg.height), 6.0);
 
     // 2. CPU-fallback fractal (Newton at zoom >= 16) still pre-colors off the UI thread
     FractalConfig cpuFallbackCfg;
