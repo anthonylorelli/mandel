@@ -159,6 +159,7 @@ namespace winrt::FractalStudio::implementation
         {
             m_window.AnimateToggle().IsChecked(false);
         }
+        m_window.SyncInspectorStatusIndicators();
     }
 
     bool PaletteEditorController::IsAnimationRunning() const
@@ -694,6 +695,7 @@ namespace winrt::FractalStudio::implementation
         {
             m_animateTimer.Stop();
         }
+        m_window.SyncInspectorStatusIndicators();
     }
 
     void PaletteEditorController::OnInvertChanged(bool inverted)

@@ -65,6 +65,7 @@ namespace winrt::FractalStudio::implementation
         ClearMeters();
         UpdateOverlayButtonVisual();
         UpdateViewportSpectrumVisibility();
+        m_window.SyncInspectorStatusIndicators();
     }
 
     void AudioVisualizerController::Shutdown()
@@ -219,39 +220,77 @@ namespace winrt::FractalStudio::implementation
         }
     }
 
+    void AudioVisualizerController::RefreshSidebarMeter()
+    {
+        if (m_window.IsClosed() || !m_window.IsAudioTabVisible()) return;
+        const Fractal::AudioFrameMetrics metrics = m_active ? m_lastMetrics : Fractal::AudioFrameMetrics{};
+        RenderSidebarSpectrum(metrics);
+        UpdateSidebarBandsReadout(metrics);
+    }
+
     void AudioVisualizerController::ClearMeters()
     {
-        Fractal::AudioFrameMetrics empty{};
-        RenderMeters(empty);
+        m_lastMetrics = {};
+        RenderMeters(m_lastMetrics);
         if (auto bands = m_window.AudioBandsReadoutText())
         {
             bands.Text(L"Bass 0%  |  Mid 0%  |  Treble 0%");
         }
     }
 
-    void AudioVisualizerController::RenderMeters(const Fractal::AudioFrameMetrics& metrics)
+    void AudioVisualizerController::RenderSidebarSpectrum(const Fractal::AudioFrameMetrics& metrics)
     {
-        if (m_window.IsClosed()) return;
+        if (m_window.IsClosed() || !m_sidebarSpectrumBitmap || !m_window.IsAudioTabVisible()) return;
         const auto liveReq = m_window.Palette().GetLiveColorRequest();
         const Fractal::ColorTheme& theme = liveReq->palette.theme;
         const float phase = liveReq->palette.phaseOffset;
         const bool invert = liveReq->palette.invert;
         const bool dark = m_window.IsEffectiveDarkTheme();
 
-        if (m_sidebarSpectrumBitmap && m_window.IsSidebarVisible())
+        WriteWriteableBitmapPixels(m_sidebarSpectrumBitmap, [&](uint32_t* pixels, size_t count)
         {
-            WriteWriteableBitmapPixels(m_sidebarSpectrumBitmap, [&](uint32_t* pixels, size_t count)
+            if (count == static_cast<size_t>(kSidebarSpectrumW) * kSidebarSpectrumH)
             {
-                if (count == static_cast<size_t>(kSidebarSpectrumW) * kSidebarSpectrumH)
-                {
-                    Fractal::RenderSpectrumBarsBgra(
-                        metrics, theme, phase, invert, pixels, kSidebarSpectrumW, kSidebarSpectrumH, dark);
-                }
-            });
+                Fractal::RenderSpectrumBarsBgra(
+                    metrics, theme, phase, invert, pixels, kSidebarSpectrumW, kSidebarSpectrumH, dark);
+            }
+        });
+    }
+
+    void AudioVisualizerController::UpdateSidebarBandsReadout(const Fractal::AudioFrameMetrics& metrics)
+    {
+        if (m_window.IsClosed() || !m_window.IsAudioTabVisible()) return;
+        auto bands = m_window.AudioBandsReadoutText();
+        if (!bands) return;
+        if (!m_active)
+        {
+            bands.Text(L"Bass 0%  |  Mid 0%  |  Treble 0%");
+            return;
         }
+        std::wostringstream ss;
+        ss << L"Bass " << static_cast<int>(std::lround(metrics.bass * 100.0f)) << L"%  |  "
+           << L"Mid " << static_cast<int>(std::lround(metrics.mid * 100.0f)) << L"%  |  "
+           << L"Treble " << static_cast<int>(std::lround(metrics.treble * 100.0f)) << L"%";
+        if (metrics.beat > 0.35f)
+        {
+            ss << L"  \u2022 BEAT";
+        }
+        bands.Text(ss.str());
+    }
+
+    void AudioVisualizerController::RenderMeters(const Fractal::AudioFrameMetrics& metrics)
+    {
+        if (m_window.IsClosed()) return;
+        RenderSidebarSpectrum(metrics);
 
         if (m_viewportSpectrumBitmap && m_active && m_settings.showViewportSpectrum)
         {
+            const auto liveReq = m_window.Palette().GetLiveColorRequest();
+            const Fractal::ColorTheme& theme = liveReq->palette.theme;
+            const float phase = liveReq->palette.phaseOffset;
+            const bool invert = liveReq->palette.invert;
+            const bool dark = m_window.IsEffectiveDarkTheme();
+
             WriteWriteableBitmapPixels(m_viewportSpectrumBitmap, [&](uint32_t* pixels, size_t count)
             {
                 if (count == static_cast<size_t>(kViewportSpectrumW) * kViewportSpectrumH)
@@ -300,6 +339,7 @@ namespace winrt::FractalStudio::implementation
         }
         UpdateOverlayButtonVisual();
         UpdateViewportSpectrumVisibility();
+        m_window.SyncInspectorStatusIndicators();
 
         auto weak = m_window.GetWeak();
         m_renderingRevoker = Media::CompositionTarget::Rendering(
@@ -350,6 +390,7 @@ namespace winrt::FractalStudio::implementation
             ClearMeters();
             UpdateOverlayButtonVisual();
             UpdateViewportSpectrumVisibility();
+            m_window.SyncInspectorStatusIndicators();
         }
     }
 
@@ -524,6 +565,7 @@ namespace winrt::FractalStudio::implementation
         }
 
         const Fractal::AudioFrameMetrics metrics = m_analyzer.Analyze(dt, m_settings.smoothing);
+        m_lastMetrics = metrics;
         m_currentMod = m_evaluator.Step(metrics, m_settings, dt);
 
         // Apply non-destructive palette & 3D lighting overlay
@@ -546,18 +588,7 @@ namespace winrt::FractalStudio::implementation
         if (now - m_lastUiTextTime >= std::chrono::milliseconds(80))
         {
             m_lastUiTextTime = now;
-            if (auto bands = m_window.AudioBandsReadoutText(); bands && m_window.IsSidebarVisible())
-            {
-                std::wostringstream ss;
-                ss << L"Bass " << static_cast<int>(std::lround(metrics.bass * 100.0f)) << L"%  |  "
-                   << L"Mid " << static_cast<int>(std::lround(metrics.mid * 100.0f)) << L"%  |  "
-                   << L"Treble " << static_cast<int>(std::lround(metrics.treble * 100.0f)) << L"%";
-                if (metrics.beat > 0.35f)
-                {
-                    ss << L"  \u2022 BEAT";
-                }
-                bands.Text(ss.str());
-            }
+            UpdateSidebarBandsReadout(metrics);
         }
     }
 }

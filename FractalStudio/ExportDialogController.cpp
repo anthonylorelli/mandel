@@ -165,8 +165,8 @@ namespace winrt::FractalStudio::implementation
         const bool enabled = !IsBlockingExportActive() && !m_window.IsModalDialogOpen();
         if (m_window.ExportMovieButton()) m_window.ExportMovieButton().IsEnabled(enabled);
         if (m_window.ExportImageButton()) m_window.ExportImageButton().IsEnabled(enabled);
-        if (m_window.PasteConfigButton()) m_window.PasteConfigButton().IsEnabled(enabled);
-        if (m_window.ImportConfigButton()) m_window.ImportConfigButton().IsEnabled(enabled);
+        if (m_window.PasteConfigMenuItem()) m_window.PasteConfigMenuItem().IsEnabled(enabled);
+        if (m_window.ImportConfigMenuItem()) m_window.ImportConfigMenuItem().IsEnabled(enabled);
         if (m_window.SaveBookmarkButton()) m_window.SaveBookmarkButton().IsEnabled(enabled);
         if (m_window.ManageBookmarksButton()) m_window.ManageBookmarksButton().IsEnabled(enabled);
         if (m_window.SavePaletteButton()) m_window.SavePaletteButton().IsEnabled(enabled);

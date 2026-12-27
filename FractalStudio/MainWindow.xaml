@@ -22,6 +22,10 @@
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnImportFileAcceleratorInvoked"/>
             <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="OnSaveBookmarkAcceleratorInvoked"/>
             <KeyboardAccelerator Key="A" Modifiers="Control,Shift" Invoked="OnAudioToggleAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="Number1" Modifiers="Control" Invoked="OnSelectExploreTabAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="Number2" Modifiers="Control" Invoked="OnSelectColorTabAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="Number3" Modifiers="Control" Invoked="OnSelectMotionTabAcceleratorInvoked"/>
+            <KeyboardAccelerator Key="Number4" Modifiers="Control" Invoked="OnSelectAudioTabAcceleratorInvoked"/>
         </Grid.KeyboardAccelerators>
 
         <Grid.ColumnDefinitions>
@@ -245,679 +249,875 @@
 
         </Grid>
 
-        <!-- Sidebar Control Panel -->
+        <!-- Sidebar Control Panel (Tabbed Studio Inspector) -->
         <Border x:Name="SidebarBorder" Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Padding="20,16,20,24" Spacing="16">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                    <!-- Title Header with Theme & Close Buttons -->
-                    <Grid ColumnSpacing="4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="Fractal Studio" FontSize="20" FontWeight="SemiBold"/>
-                            <TextBlock Text="WinUI 3 &amp; Native C++ ARM64 Engine" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        </StackPanel>
-                        <Button x:Name="ThemeCycleButton" Grid.Column="1" VerticalAlignment="Center"
-                                Click="OnThemeCycleClick" AutomationProperties.Name="Cycle app theme"
-                                ToolTipService.ToolTip="Appearance: System Default"
-                                Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="6">
-                            <FontIcon x:Name="ThemeCycleIcon" Glyph="&#xE770;" FontSize="14"/>
-                        </Button>
-                        <Button x:Name="CloseSidebarButton" Grid.Column="2" VerticalAlignment="Center"
-                                Click="OnCloseSidebarClick" ToolTipService.ToolTip="Hide Controls (Full Window View)"
-                                Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="6">
-                            <FontIcon Glyph="&#xE711;" FontSize="14"/>
-                        </Button>
-                    </Grid>
-
-                    <!-- App Appearance -->
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="165"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Spacing="1">
-                            <TextBlock Text="Appearance" FontWeight="SemiBold" FontSize="13"/>
-                            <TextBlock Text="System, light, or dark UI" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        </StackPanel>
-                        <ComboBox x:Name="AppThemeComboBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  VerticalAlignment="Center" AutomationProperties.Name="Appearance theme"
-                                  SelectionChanged="OnAppThemeSelectionChanged"/>
-                    </Grid>
-
-                    <MenuFlyoutSeparator />
-
-                    <!-- Fractal Formula Selector -->
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Fractal Formula" FontWeight="SemiBold" FontSize="13"/>
-                        <ComboBox x:Name="FractalTypeComboBox" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OnFractalTypeSelectionChanged"/>
+                <!-- Row 0: Pinned Header with Appearance Menu & Close -->
+                <Grid Grid.Row="0" Padding="18,14,12,8" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                        <TextBlock Text="Fractal Studio" FontSize="19" FontWeight="SemiBold"/>
+                        <TextBlock Text="WinUI 3 &amp; Native C++ Engine" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
+                    <Button x:Name="ThemeMenuButton" Grid.Column="1" VerticalAlignment="Center"
+                            AutomationProperties.Name="Appearance theme"
+                            ToolTipService.ToolTip="Appearance: System Default"
+                            Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="6">
+                        <FontIcon x:Name="ThemeCycleIcon" Glyph="&#xE770;" FontSize="14"/>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <RadioMenuFlyoutItem x:Name="ThemeSystemMenuItem" Text="System Default"
+                                                     GroupName="AppThemeGroup" IsChecked="True"
+                                                     Click="OnThemeSystemClick"/>
+                                <RadioMenuFlyoutItem x:Name="ThemeLightMenuItem" Text="Light"
+                                                     GroupName="AppThemeGroup"
+                                                     Click="OnThemeLightClick"/>
+                                <RadioMenuFlyoutItem x:Name="ThemeDarkMenuItem" Text="Dark"
+                                                     GroupName="AppThemeGroup"
+                                                     Click="OnThemeDarkClick"/>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="CloseSidebarButton" Grid.Column="2" VerticalAlignment="Center"
+                            Click="OnCloseSidebarClick" ToolTipService.ToolTip="Hide Controls (Esc)"
+                            AutomationProperties.Name="Hide controls panel"
+                            Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="6">
+                        <FontIcon Glyph="&#xE711;" FontSize="14"/>
+                    </Button>
+                </Grid>
 
-                    <StackPanel x:Name="JuliaOptionsPanel" Spacing="8">
-                        <ToggleSwitch x:Name="ShowJuliaToggle" Header="Julia Companion" IsOn="False"
-                                      OnContent="Side-by-side view" OffContent="Hidden" Toggled="OnJuliaViewToggled"/>
-                        <StackPanel x:Name="JuliaSettingsPanel" Visibility="Collapsed" Spacing="8">
-                            <TextBlock x:Name="JuliaInstructionsText" Text="Click a point in Mandelbrot to choose c. Drag either image to pan; scroll to zoom."
-                                       TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <Button x:Name="JuliaUseCenterButton" Content="Use Mandelbrot Center" HorizontalAlignment="Stretch" Click="OnJuliaUseCenterClick"/>
-                            <Button Content="Copy Julia Coordinates &amp; Config" HorizontalAlignment="Stretch" Click="OnJuliaCopyCoordsClick"/>
-                            <ToggleButton x:Name="JuliaTravelButton" Content="Start Random Tour" HorizontalAlignment="Stretch" Click="OnJuliaTravelClick"/>
-                            <TextBlock Text="Favors longer runs outside the main boundary, with occasional inward visits."
-                                       TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <Grid>
-                                <TextBlock Text="Tour Speed"/>
-                                <TextBlock x:Name="JuliaTravelSpeedText" Text="1.0x" HorizontalAlignment="Right" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="JuliaTravelSpeedSlider" Minimum="0.2" Maximum="2.0" StepFrequency="0.1" Value="1.0"
-                                    ValueChanged="OnJuliaTravelSpeedChanged" AutomationProperties.Name="Julia tour speed"/>
-                        </StackPanel>
-                    </StackPanel>
+                <!-- Row 1: Tab SelectorBar & Conditional Active-Mode Status Strip -->
+                <Border Grid.Row="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                        Padding="8,0,8,6">
+                    <StackPanel Spacing="6">
+                        <SelectorBar x:Name="InspectorSelectorBar" HorizontalAlignment="Stretch"
+                                     SelectionChanged="OnInspectorTabSelectionChanged">
+                            <SelectorBarItem x:Name="ExploreTabItem" Text="Explore" IsSelected="True"
+                                             Style="{StaticResource InspectorSelectorBarItemStyle}"
+                                             AutomationProperties.Name="Explore tab"
+                                             ToolTipService.ToolTip="Formula, Bookmarks, Julia &amp; Quality (Ctrl+1)">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon x:Name="ExploreTabIcon" Glyph="&#xE774;" FontSize="13"/>
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="ColorTabItem" Text="Color"
+                                             Style="{StaticResource InspectorSelectorBarItemStyle}"
+                                             AutomationProperties.Name="Color tab"
+                                             ToolTipService.ToolTip="Palettes, Shading, Lighting &amp; Stops (Ctrl+2)">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon x:Name="ColorTabIcon" Glyph="&#xE790;" FontSize="13"/>
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="MotionTabItem" Text="Motion"
+                                             Style="{StaticResource InspectorSelectorBarItemStyle}"
+                                             AutomationProperties.Name="Motion tab"
+                                             ToolTipService.ToolTip="Animated Zoom &amp; Target (Ctrl+3)">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon x:Name="MotionTabIcon" Glyph="&#xE768;" FontSize="13"/>
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="AudioTabItem" Text="Audio"
+                                             Style="{StaticResource InspectorSelectorBarItemStyle}"
+                                             AutomationProperties.Name="Audio tab"
+                                             ToolTipService.ToolTip="Live Audio-Reactive Visualizer (Ctrl+4)">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon x:Name="AudioTabIcon" Glyph="&#xE8D6;" FontSize="13"/>
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                        </SelectorBar>
 
-                    <!-- Presets & Bookmarks -->
-                    <StackPanel Spacing="8">
-                        <Grid ColumnSpacing="6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Locations &amp; Bookmarks" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
-                            <Button x:Name="SaveBookmarkButton" Grid.Column="1" Click="OnSaveBookmarkClick"
-                                    ToolTipService.ToolTip="Save current view as bookmark (Ctrl+D)"
-                                    AutomationProperties.Name="Save bookmark" Padding="8,4" FontSize="11">
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <FontIcon Glyph="&#xE728;" FontSize="11"/>
-                                    <TextBlock Text="Save"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ManageBookmarksButton" Grid.Column="2" Click="OnManageBookmarksClick"
-                                    ToolTipService.ToolTip="Manage saved bookmarks (rename, reorder, delete, import/export)"
-                                    AutomationProperties.Name="Manage saved bookmarks" Padding="8,4" FontSize="11" Content="Manage"/>
-                        </Grid>
-                        <ComboBox x:Name="BookmarksComboBox" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OnBookmarkSelectionChanged" PlaceholderText="Select a landmark..."/>
-                    </StackPanel>
-
-                    <MenuFlyoutSeparator />
-
-                    <!-- Animated Zoom Controls -->
-                    <StackPanel Spacing="10">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Animated Zoom" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
-                            <Button x:Name="UseCurrentCenterButton" Grid.Column="1" Click="OnUseCurrentCenterClick"
-                                    ToolTipService.ToolTip="Set target coordinates to current viewport center"
-                                    Padding="8,4" FontSize="11" Content="Use Current"/>
-                        </Grid>
-
-                        <Grid RowSpacing="6" ColumnSpacing="8">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="56"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Target X" VerticalAlignment="Center" FontSize="12"/>
-                            <TextBox x:Name="TargetXTextBox" Grid.Row="0" Grid.Column="1"
-                                     FontFamily="{StaticResource NumericInputFontFamily}" FontSize="{StaticResource NumericInputFontSize}"
-                                     Text="-0.75000000" PlaceholderText="Real (X) coordinate"/>
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Target Y" VerticalAlignment="Center" FontSize="12"/>
-                            <TextBox x:Name="TargetYTextBox" Grid.Row="1" Grid.Column="1"
-                                     FontFamily="{StaticResource NumericInputFontFamily}" FontSize="{StaticResource NumericInputFontSize}"
-                                     Text="+0.00000000" PlaceholderText="Imaginary (Y) coordinate"/>
-                        </Grid>
-
-                        <ToggleSwitch x:Name="RandomTargetToggle" Header="Auto-Pick Target"
-                                      OnContent="Random Interesting Spot (Auto-Retargets)"
-                                      OffContent="Manual Target Coordinate"
-                                      IsOn="False"
-                                      Toggled="OnRandomTargetToggleChanged"/>
-
-                        <!-- Zoom Direction (Zoom In / Zoom Out) -->
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <ToggleButton x:Name="ZoomDirectionInToggle" Grid.Column="0" HorizontalAlignment="Stretch"
-                                          IsChecked="True" Click="OnZoomDirectionInClick">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                                    <TextBlock Text="Zoom In"/>
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton x:Name="ZoomDirectionOutToggle" Grid.Column="1" HorizontalAlignment="Stretch"
-                                          IsChecked="False" Click="OnZoomDirectionOutClick">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE738;" FontSize="12"/>
-                                    <TextBlock Text="Zoom Out"/>
-                                </StackPanel>
-                            </ToggleButton>
-                        </Grid>
-
-                        <!-- Zoom Speed Slider -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Zoom Speed" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ZoomSpeedValueText" Grid.Column="1" Text="1.0x" FontWeight="SemiBold" FontFamily="Consolas"/>
-                        </Grid>
-                        <Slider x:Name="ZoomSpeedSlider" Minimum="0.2" Maximum="5.0" StepFrequency="0.1" Value="1.0"
-                                ValueChanged="OnZoomSpeedSliderChanged"/>
-
-                        <!-- Start & Stop Zoom Buttons -->
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="StartZoomButton" Grid.Column="0" HorizontalAlignment="Stretch"
-                                    Click="OnStartZoomClick">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="{ThemeResource PlayActionForegroundBrush}"/>
-                                    <TextBlock Text="Start Zoom" FontWeight="SemiBold"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="StopZoomButton" Grid.Column="1" HorizontalAlignment="Stretch"
-                                    Click="OnStopZoomClick" IsEnabled="False">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE71A;" FontSize="12" Foreground="{ThemeResource StopActionForegroundBrush}"/>
-                                    <TextBlock Text="Stop Zoom" FontWeight="SemiBold"/>
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                    </StackPanel>
-
-                    <MenuFlyoutSeparator />
-
-                    <!-- Render Quality & Calculation Settings -->
-                    <StackPanel Spacing="10">
-                        <TextBlock Text="Calculation Parameters" FontWeight="SemiBold" FontSize="13"/>
-
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Max Iterations" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="IterationsValueText" Grid.Column="1" Text="500" FontWeight="SemiBold" FontFamily="Consolas"/>
-                        </Grid>
-                        <Slider x:Name="IterationsSlider" Minimum="50" Maximum="50000" StepFrequency="50" Value="500"
-                                ValueChanged="OnIterationsSliderChanged"/>
-
-                        <ToggleSwitch x:Name="AutoIterationsToggle" Header="Auto-Scale Iterations"
-                                      OnContent="Dynamic (Scales with Deep Zoom)"
-                                      OffContent="Manual Fixed"
-                                      IsOn="True"
-                                      Toggled="OnAutoIterationsToggleChanged"/>
-
-                        <ToggleSwitch x:Name="SmoothToggle" Header="Coloring Mode"
-                                      OnContent="Continuous (Smooth Potential)"
-                                      OffContent="Discrete Steps"
-                                      IsOn="True"
-                                      Toggled="OnSmoothToggleChanged"/>
-
-                        <ComboBox x:Name="ColoringModeComboBox" Header="Exterior Coloring Style" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OnColoringModeSelectionChanged"/>
-
-                        <ComboBox x:Name="InteriorColoringComboBox" Header="Interior Coloring Style" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OnInteriorColoringSelectionChanged"/>
-                    </StackPanel>
-
-                    <MenuFlyoutSeparator />
-
-                    <!-- Color Theme & Live Tuning -->
-                    <StackPanel Spacing="12">
-                        <TextBlock Text="Color Theme &amp; Live Tuning" FontWeight="SemiBold" FontSize="13"/>
-
-                        <ComboBox x:Name="ThemePresetComboBox" Header="Preset Palette" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OnThemePresetSelectionChanged"/>
-
-                        <!-- Live Palette Preview Bar -->
-                        <Border Height="20" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                            <Image x:Name="PalettePreviewImage" Stretch="Fill" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-                        </Border>
-
-                        <!-- Palette Library, Randomizer & External Import -->
-                        <Grid RowSpacing="8" ColumnSpacing="8">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="SavePaletteButton" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch"
-                                    Click="OnSavePaletteClick" ToolTipService.ToolTip="Save current palette to your library">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE74E;" FontSize="12"/>
-                                    <TextBlock Text="Save Palette"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ManagePalettesButton" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
-                                    Click="OnManagePalettesClick" ToolTipService.ToolTip="Manage saved palettes (rename, reorder, delete, import/export)">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE8FD;" FontSize="12"/>
-                                    <TextBlock Text="Manage Library"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="RandomizePaletteButton" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"
-                                    Click="OnRandomizePaletteClick" ToolTipService.ToolTip="Generate harmonious OKLCh random palette">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE8B1;" FontSize="12"/>
-                                    <TextBlock Text="Randomize"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ImportPaletteButton" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
-                                    Click="OnImportPaletteClick" ToolTipService.ToolTip="Import .map, .ugr, .kfr, or palette .json">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
-                                    <TextBlock Text="Import Palette..."/>
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-
-                        <ComboBox x:Name="GradientInterpolationComboBox" Header="Gradient Interpolation" HorizontalAlignment="Stretch"
-                                  SelectionChanged="OnGradientInterpolationSelectionChanged"/>
-
-                        <!-- Live Cycle Frequency Slider -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Color Frequency" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="FrequencyValueText" Grid.Column="1" Text="1.00x" FontFamily="Consolas"/>
-                        </Grid>
-                        <Slider x:Name="FrequencySlider" Minimum="0.0005" Maximum="2.0" StepFrequency="0.0005" SmallChange="0.0005" LargeChange="0.01" Value="1.0"
-                                ValueChanged="OnFrequencySliderChanged"/>
-
-                        <!-- Live Phase / Cycle Offset Slider -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="Cycle Offset (Phase)" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="PhaseValueText" Grid.Column="1" Text="0.00" FontFamily="Consolas"/>
-                        </Grid>
-                        <Slider x:Name="PhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.005" Value="0.0"
-                                ValueChanged="OnPhaseSliderChanged"/>
-
-                        <!-- Palette Animation & Invert -->
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <ToggleButton x:Name="AnimateToggle" Grid.Column="0" HorizontalAlignment="Stretch"
-                                          Click="OnAnimateToggleClick">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE768;" FontSize="12"/>
-                                    <TextBlock Text="Cycle Colors"/>
-                                </StackPanel>
-                            </ToggleButton>
-
-                            <CheckBox x:Name="InvertCheckBox" Grid.Column="1" Content="Invert Palette"
-                                      Checked="OnInvertChecked" Unchecked="OnInvertUnchecked"/>
-                        </Grid>
-
-                        <!-- Optional Histogram Equalization (Auto-Contrast) -->
-                        <ToggleSwitch x:Name="HistogramToggle" Header="Auto-Contrast (Histogram)"
-                                      OnContent="Equalized Dynamic Range"
-                                      OffContent="Standard Logarithmic"
-                                      IsOn="False"
-                                      Toggled="OnHistogramToggleChanged"/>
-
-                        <!-- Optional 3D Directional Lighting -->
-                        <ToggleSwitch x:Name="LightingToggle" Header="3D Directional Lighting"
-                                      OnContent="Sculpted Relief Shading"
-                                      OffContent="Flat (Standard)"
-                                      IsOn="False"
-                                      Toggled="OnLightingToggleChanged"/>
-                        <StackPanel x:Name="LightingSettingsPanel" Visibility="Collapsed" Spacing="8">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Light Angle" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="LightAzimuthValueText" Grid.Column="1" Text="135&#x00B0;" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="LightAzimuthSlider" Minimum="0" Maximum="360" StepFrequency="5" Value="135"
-                                    ValueChanged="OnLightAzimuthSliderChanged" AutomationProperties.Name="3D light angle"/>
-
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Light Elevation" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="LightElevationValueText" Grid.Column="1" Text="45&#x00B0;" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="LightElevationSlider" Minimum="10" Maximum="85" StepFrequency="1" Value="45"
-                                    ValueChanged="OnLightElevationSliderChanged" AutomationProperties.Name="3D light elevation"/>
-
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Relief Strength" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="LightStrengthValueText" Grid.Column="1" Text="1.00" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="LightStrengthSlider" Minimum="0.1" Maximum="2.5" StepFrequency="0.05" Value="1.0"
-                                    ValueChanged="OnLightStrengthSliderChanged" AutomationProperties.Name="3D relief strength"/>
-                        </StackPanel>
-                    </StackPanel>
-
-                    <MenuFlyoutSeparator />
-
-                    <!-- Audio-Reactive Visualizer -->
-                    <StackPanel Spacing="10">
-                        <TextBlock Text="Audio-Reactive Visualizer" FontWeight="SemiBold" FontSize="13"/>
-
-                        <ToggleSwitch x:Name="AudioReactiveToggle" Header="Live Audio Reactivity"
-                                      OnContent="Listening (Ctrl+Shift+A)"
-                                      OffContent="Off (Ctrl+Shift+A)"
-                                      IsOn="False"
-                                      Toggled="OnAudioReactiveToggled"/>
-
-                        <TextBlock x:Name="AudioStatusText" Visibility="Collapsed" FontSize="11"
-                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-
-                        <StackPanel x:Name="AudioSettingsPanel" Spacing="10">
-                            <Grid ColumnSpacing="6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="AudioSourceComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
-                                          Header="Audio Source"
-                                          AutomationProperties.Name="Audio input source"
-                                          SelectionChanged="OnAudioSourceSelectionChanged"/>
-                                <Button Grid.Column="1" VerticalAlignment="Bottom"
-                                        Click="OnAudioRefreshSourcesClick"
-                                        AutomationProperties.Name="Refresh audio devices"
-                                        ToolTipService.ToolTip="Refresh Audio Devices"
-                                        Padding="8,7">
-                                    <FontIcon Glyph="&#xE72C;" FontSize="13"/>
-                                </Button>
-                            </Grid>
-
-                            <!-- Live 32-Band Mini Spectrum Meter -->
-                            <Border Height="44" CornerRadius="6" BorderThickness="1"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    Background="{ThemeResource LayerFillColorAltBrush}">
-                                <Image x:Name="SidebarSpectrumImage" Stretch="Fill"
-                                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                        <!-- Conditional Live Activity Strip (hidden when idle) -->
+                        <StackPanel x:Name="ActiveModesStrip" Visibility="Collapsed" Spacing="4" Margin="8,2,8,2">
+                            <Border x:Name="ActiveZoomPill" Visibility="Collapsed" CornerRadius="6" Padding="8,3,4,3"
+                                    Background="{ThemeResource ActiveStatusPillBackgroundBrush}"
+                                    BorderBrush="{ThemeResource ActiveStatusPillBorderBrush}" BorderThickness="1">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Background="Transparent" BorderThickness="0" Padding="2,2"
+                                            Click="OnActiveZoomPillClick" ToolTipService.ToolTip="Open Motion tab">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="{ThemeResource PlayActionForegroundBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="ActiveZoomPillText" Text="Zooming 1.0x" FontSize="11.5" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="6,2" CornerRadius="4"
+                                            Click="OnActiveZoomStopClick" AutomationProperties.Name="Stop animated zoom"
+                                            ToolTipService.ToolTip="Stop Animated Zoom">
+                                        <FontIcon Glyph="&#xE71A;" FontSize="10" Foreground="{ThemeResource StopActionForegroundBrush}"/>
+                                    </Button>
+                                </Grid>
                             </Border>
 
-                            <TextBlock x:Name="AudioBandsReadoutText" Text="Bass 0%  |  Mid 0%  |  Treble 0%"
-                                       FontFamily="Consolas" FontSize="11"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <Border x:Name="ActiveAudioPill" Visibility="Collapsed" CornerRadius="6" Padding="8,3,4,3"
+                                    Background="{ThemeResource ActiveStatusPillBackgroundBrush}"
+                                    BorderBrush="{ThemeResource ActiveStatusPillBorderBrush}" BorderThickness="1">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Background="Transparent" BorderThickness="0" Padding="2,2"
+                                            Click="OnActiveAudioPillClick" ToolTipService.ToolTip="Open Audio tab">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="{ThemeResource PlayActionForegroundBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Audio Reactive Active" FontSize="11.5" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="6,2" CornerRadius="4"
+                                            Click="OnActiveAudioStopClick" AutomationProperties.Name="Stop audio reactivity"
+                                            ToolTipService.ToolTip="Stop Live Audio Reactivity">
+                                        <FontIcon Glyph="&#xE71A;" FontSize="10" Foreground="{ThemeResource StopActionForegroundBrush}"/>
+                                    </Button>
+                                </Grid>
+                            </Border>
 
-                            <ComboBox x:Name="AudioPresetComboBox" Header="Reactivity Preset"
-                                      HorizontalAlignment="Stretch"
-                                      AutomationProperties.Name="Audio reactivity preset"
-                                      SelectionChanged="OnAudioPresetSelectionChanged"/>
+                            <Border x:Name="ActiveColorCyclePill" Visibility="Collapsed" CornerRadius="6" Padding="8,3,4,3"
+                                    Background="{ThemeResource ActiveStatusPillBackgroundBrush}"
+                                    BorderBrush="{ThemeResource ActiveStatusPillBorderBrush}" BorderThickness="1">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Background="Transparent" BorderThickness="0" Padding="2,2"
+                                            Click="OnActiveColorCyclePillClick" ToolTipService.ToolTip="Open Color tab">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="{ThemeResource PlayActionForegroundBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Cycling Colors" FontSize="11.5" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="6,2" CornerRadius="4"
+                                            Click="OnActiveColorCycleStopClick" AutomationProperties.Name="Stop color cycling"
+                                            ToolTipService.ToolTip="Stop Color Cycling">
+                                        <FontIcon Glyph="&#xE71A;" FontSize="10" Foreground="{ThemeResource StopActionForegroundBrush}"/>
+                                    </Button>
+                                </Grid>
+                            </Border>
 
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Sensitivity" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="AudioSensitivityValueText" Grid.Column="1" Text="1.00x" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="AudioSensitivitySlider" Minimum="0.1" Maximum="3.0" StepFrequency="0.05" Value="1.0"
-                                    ValueChanged="OnAudioSensitivitySliderChanged" AutomationProperties.Name="Audio sensitivity"/>
+                            <Border x:Name="ActiveJuliaTourPill" Visibility="Collapsed" CornerRadius="6" Padding="8,3,4,3"
+                                    Background="{ThemeResource ActiveStatusPillBackgroundBrush}"
+                                    BorderBrush="{ThemeResource ActiveStatusPillBorderBrush}" BorderThickness="1">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Background="Transparent" BorderThickness="0" Padding="2,2"
+                                            Click="OnActiveJuliaTourPillClick" ToolTipService.ToolTip="Open Explore tab">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="{ThemeResource PlayActionForegroundBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Julia Random Tour" FontSize="11.5" FontWeight="SemiBold"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="6,2" CornerRadius="4"
+                                            Click="OnActiveJuliaTourStopClick" AutomationProperties.Name="Stop random Julia tour"
+                                            ToolTipService.ToolTip="Stop Random Julia Tour">
+                                        <FontIcon Glyph="&#xE71A;" FontSize="10" Foreground="{ThemeResource StopActionForegroundBrush}"/>
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
 
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Smoothing" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="AudioSmoothingValueText" Grid.Column="1" Text="30%" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="AudioSmoothingSlider" Minimum="0.0" Maximum="0.92" StepFrequency="0.02" Value="0.30"
-                                    ValueChanged="OnAudioSmoothingSliderChanged" AutomationProperties.Name="Audio smoothing"/>
+                <!-- Row 2: Tab Content Area (4 per-tab ScrollViewers kept materialized via Visibility) -->
+                <Grid Grid.Row="2">
+                    <!-- Tab 1: Explore -->
+                    <ScrollViewer x:Name="ExploreTabScrollViewer" Visibility="Visible"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Padding="18,14,18,20" Spacing="16">
+                            <!-- Fractal Formula Selector -->
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Fractal Formula" FontWeight="SemiBold" FontSize="13"/>
+                                <ComboBox x:Name="FractalTypeComboBox" HorizontalAlignment="Stretch"
+                                          SelectionChanged="OnFractalTypeSelectionChanged"/>
+                            </StackPanel>
 
-                            <ToggleSwitch x:Name="ViewportSpectrumToggle" Header="Viewport Spectrum Overlay"
-                                          OnContent="Shown in bottom-left (F11 friendly)"
-                                          OffContent="Sidebar meter only"
-                                          IsOn="True"
-                                          Toggled="OnViewportSpectrumToggled"/>
+                            <!-- Presets & Bookmarks -->
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Locations &amp; Bookmarks" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                                    <Button x:Name="SaveBookmarkButton" Grid.Column="1" Click="OnSaveBookmarkClick"
+                                            ToolTipService.ToolTip="Save current view as bookmark (Ctrl+D)"
+                                            AutomationProperties.Name="Save bookmark" Padding="8,4" FontSize="11">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon Glyph="&#xE728;" FontSize="11"/>
+                                            <TextBlock Text="Save"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="ManageBookmarksButton" Grid.Column="2" Click="OnManageBookmarksClick"
+                                            ToolTipService.ToolTip="Manage saved bookmarks (rename, reorder, delete, import/export)"
+                                            AutomationProperties.Name="Manage saved bookmarks" Padding="8,4" FontSize="11" Content="Manage"/>
+                                </Grid>
+                                <ComboBox x:Name="BookmarksComboBox" HorizontalAlignment="Stretch"
+                                          SelectionChanged="OnBookmarkSelectionChanged" PlaceholderText="Select a landmark..."/>
+                            </StackPanel>
 
-                            <Expander Header="Per-Target Modulation" HorizontalAlignment="Stretch" IsExpanded="False">
-                                <StackPanel Spacing="8" Padding="0,8,0,0">
+                            <MenuFlyoutSeparator />
+
+                            <!-- Julia Companion -->
+                            <StackPanel x:Name="JuliaOptionsPanel" Spacing="8">
+                                <ToggleSwitch x:Name="ShowJuliaToggle" Header="Julia Companion" IsOn="False"
+                                              OnContent="Side-by-side view" OffContent="Hidden" Toggled="OnJuliaViewToggled"/>
+                                <StackPanel x:Name="JuliaSettingsPanel" Visibility="Collapsed" Spacing="8">
+                                    <TextBlock x:Name="JuliaInstructionsText" Text="Click a point in Mandelbrot to choose c. Drag either image to pan; scroll to zoom."
+                                               TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <Button x:Name="JuliaUseCenterButton" Content="Use Mandelbrot Center" HorizontalAlignment="Stretch" Click="OnJuliaUseCenterClick"/>
+                                    <Button Content="Copy Julia Coordinates &amp; Config" HorizontalAlignment="Stretch" Click="OnJuliaCopyCoordsClick"/>
+                                    <ToggleButton x:Name="JuliaTravelButton" Content="Start Random Tour" HorizontalAlignment="Stretch" Click="OnJuliaTravelClick"/>
+                                    <TextBlock Text="Favors longer runs outside the main boundary, with occasional inward visits."
+                                               TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <Grid>
+                                        <TextBlock Text="Tour Speed"/>
+                                        <TextBlock x:Name="JuliaTravelSpeedText" Text="1.0x" HorizontalAlignment="Right" FontFamily="Consolas"/>
+                                    </Grid>
+                                    <Slider x:Name="JuliaTravelSpeedSlider" Minimum="0.2" Maximum="2.0" StepFrequency="0.1" Value="1.0"
+                                            ValueChanged="OnJuliaTravelSpeedChanged" AutomationProperties.Name="Julia tour speed"/>
+                                </StackPanel>
+                                <MenuFlyoutSeparator Margin="0,8,0,0" />
+                            </StackPanel>
+
+                            <!-- Collapsible Quality & Iterations -->
+                            <Expander x:Name="QualityExpander" Header="Quality &amp; Iterations · Auto (500)"
+                                      HorizontalAlignment="Stretch" IsExpanded="False">
+                                <StackPanel Spacing="10" Padding="0,8,0,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Color Phase" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioPhaseValueText" Grid.Column="1" Text="85%" FontFamily="Consolas" FontSize="12"/>
+                                        <TextBlock Text="Max Iterations" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="IterationsValueText" Grid.Column="1" Text="500" FontWeight="SemiBold" FontFamily="Consolas"/>
                                     </Grid>
-                                    <Slider x:Name="AudioPhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.85"
-                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color phase amount"/>
+                                    <Slider x:Name="IterationsSlider" Minimum="50" Maximum="50000" StepFrequency="50" Value="500"
+                                            ValueChanged="OnIterationsSliderChanged"/>
 
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Color Frequency" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioFrequencyValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
-                                    </Grid>
-                                    <Slider x:Name="AudioFrequencySlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
-                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color frequency amount"/>
-
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="3D Relief Strength" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioLightStrengthValueText" Grid.Column="1" Text="70%" FontFamily="Consolas" FontSize="12"/>
-                                    </Grid>
-                                    <Slider x:Name="AudioLightStrengthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.70"
-                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D relief strength amount"/>
-
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="3D Light Angle" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioLightAzimuthValueText" Grid.Column="1" Text="30%" FontFamily="Consolas" FontSize="12"/>
-                                    </Grid>
-                                    <Slider x:Name="AudioLightAzimuthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.30"
-                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D light angle amount"/>
-
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Zoom Surge" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioZoomSurgeValueText" Grid.Column="1" Text="75%" FontFamily="Consolas" FontSize="12"/>
-                                    </Grid>
-                                    <Slider x:Name="AudioZoomSurgeSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.75"
-                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio zoom surge amount"/>
-
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Julia c Motion" VerticalAlignment="Center" FontSize="12"/>
-                                        <TextBlock x:Name="AudioJuliaValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
-                                    </Grid>
-                                    <Slider x:Name="AudioJuliaSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
-                                            ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio Julia motion amount"/>
+                                    <ToggleSwitch x:Name="AutoIterationsToggle" Header="Auto-Scale Iterations"
+                                                  OnContent="Dynamic (Scales with Deep Zoom)"
+                                                  OffContent="Manual Fixed"
+                                                  IsOn="True"
+                                                  Toggled="OnAutoIterationsToggleChanged"/>
                                 </StackPanel>
                             </Expander>
                         </StackPanel>
-                    </StackPanel>
+                    </ScrollViewer>
 
-                    <MenuFlyoutSeparator />
+                    <!-- Tab 2: Color & Shading -->
+                    <ScrollViewer x:Name="ColorTabScrollViewer" Visibility="Collapsed"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Padding="18,14,18,20" Spacing="14">
+                            <!-- Palette & Live Tuning -->
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Palette &amp; Live Tuning" FontWeight="SemiBold" FontSize="13"/>
 
-                    <!-- Custom Gradient Stop Editor -->
-                    <Expander Header="Custom Gradient Stops" HorizontalAlignment="Stretch" IsExpanded="False">
-                        <StackPanel Spacing="10" Padding="0,8,0,0">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="CosinePresetComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
-                                          Header="Cosine Palette Preset"/>
-                                <Button x:Name="ApplyCosinePresetButton" Grid.Column="1" VerticalAlignment="Bottom"
-                                        Click="OnApplyCosinePresetClick" Content="Apply"
-                                        ToolTipService.ToolTip="Generate smooth cosine gradient stops from selected preset"/>
-                            </Grid>
+                                <ComboBox x:Name="ThemePresetComboBox" Header="Preset Palette" HorizontalAlignment="Stretch"
+                                          SelectionChanged="OnThemePresetSelectionChanged"/>
 
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="StopSelectorComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
-                                          Header="Select Stop" SelectionChanged="OnStopSelectionChanged"/>
-                                <Button x:Name="AddStopButton" Grid.Column="1" VerticalAlignment="Bottom"
-                                        Click="OnAddStopClick" ToolTipService.ToolTip="Add Stop">
-                                    <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                                </Button>
-                                <Button x:Name="RemoveStopButton" Grid.Column="2" VerticalAlignment="Bottom"
-                                        Click="OnRemoveStopClick" ToolTipService.ToolTip="Remove Selected Stop">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="12"/>
-                                </Button>
-                            </Grid>
-
-                            <!-- Stop Position Slider -->
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="Stop Position" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="StopPositionText" Grid.Column="1" Text="0.00" FontFamily="Consolas"/>
-                            </Grid>
-                            <Slider x:Name="StopPositionSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.01" Value="0.0"
-                                    ValueChanged="OnStopPositionSliderChanged"/>
-
-                            <!-- Stop Color RGB & Swatch -->
-                            <TextBlock Text="Stop Color" FontWeight="SemiBold" FontSize="12"/>
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="42" Height="42" CornerRadius="6" BorderThickness="1"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" VerticalAlignment="Center">
-                                    <Rectangle x:Name="StopColorSwatch" Fill="#000764"/>
+                                <!-- Live Palette Preview Bar -->
+                                <Border Height="20" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                    <Image x:Name="PalettePreviewImage" Stretch="Fill" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
                                 </Border>
-                                <StackPanel Grid.Column="1" Spacing="4">
-                                    <!-- Red Slider -->
+
+                                <!-- Palette Library, Randomizer & External Import -->
+                                <Grid RowSpacing="8" ColumnSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SavePaletteButton" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch"
+                                            Click="OnSavePaletteClick" ToolTipService.ToolTip="Save current palette to your library">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE74E;" FontSize="12"/>
+                                            <TextBlock Text="Save Palette"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="ManagePalettesButton" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
+                                            Click="OnManagePalettesClick" ToolTipService.ToolTip="Manage saved palettes (rename, reorder, delete, import/export)">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE8FD;" FontSize="12"/>
+                                            <TextBlock Text="Manage Library"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="RandomizePaletteButton" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"
+                                            Click="OnRandomizePaletteClick" ToolTipService.ToolTip="Generate harmonious OKLCh random palette">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE8B1;" FontSize="12"/>
+                                            <TextBlock Text="Randomize"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="ImportPaletteButton" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
+                                            Click="OnImportPaletteClick" ToolTipService.ToolTip="Import .map, .ugr, .kfr, or palette .json">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
+                                            <TextBlock Text="Import Palette..."/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
+                                <ComboBox x:Name="GradientInterpolationComboBox" Header="Gradient Interpolation" HorizontalAlignment="Stretch"
+                                          SelectionChanged="OnGradientInterpolationSelectionChanged"/>
+
+                                <!-- Live Cycle Frequency Slider -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Color Frequency" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="FrequencyValueText" Grid.Column="1" Text="1.00x" FontFamily="Consolas"/>
+                                </Grid>
+                                <Slider x:Name="FrequencySlider" Minimum="0.0005" Maximum="2.0" StepFrequency="0.0005" SmallChange="0.0005" LargeChange="0.01" Value="1.0"
+                                        ValueChanged="OnFrequencySliderChanged"/>
+
+                                <!-- Live Phase / Cycle Offset Slider -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Cycle Offset (Phase)" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="PhaseValueText" Grid.Column="1" Text="0.00" FontFamily="Consolas"/>
+                                </Grid>
+                                <Slider x:Name="PhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.005" Value="0.0"
+                                        ValueChanged="OnPhaseSliderChanged"/>
+
+                                <!-- Palette Animation & Invert -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ToggleButton x:Name="AnimateToggle" Grid.Column="0" HorizontalAlignment="Stretch"
+                                                  Click="OnAnimateToggleClick">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE768;" FontSize="12"/>
+                                            <TextBlock Text="Cycle Colors"/>
+                                        </StackPanel>
+                                    </ToggleButton>
+
+                                    <CheckBox x:Name="InvertCheckBox" Grid.Column="1" Content="Invert Palette"
+                                              Checked="OnInvertChecked" Unchecked="OnInvertUnchecked"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <MenuFlyoutSeparator />
+
+                            <!-- Coloring & Shading -->
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Coloring &amp; Shading" FontWeight="SemiBold" FontSize="13"/>
+
+                                <ToggleSwitch x:Name="SmoothToggle" Header="Coloring Mode"
+                                              OnContent="Continuous (Smooth Potential)"
+                                              OffContent="Discrete Steps"
+                                              IsOn="True"
+                                              Toggled="OnSmoothToggleChanged"/>
+
+                                <ComboBox x:Name="ColoringModeComboBox" Header="Exterior Coloring Style" HorizontalAlignment="Stretch"
+                                          SelectionChanged="OnColoringModeSelectionChanged"/>
+
+                                <ComboBox x:Name="InteriorColoringComboBox" Header="Interior Coloring Style" HorizontalAlignment="Stretch"
+                                          SelectionChanged="OnInteriorColoringSelectionChanged"/>
+
+                                <!-- Optional Histogram Equalization (Auto-Contrast) -->
+                                <ToggleSwitch x:Name="HistogramToggle" Header="Auto-Contrast (Histogram)"
+                                              OnContent="Equalized Dynamic Range"
+                                              OffContent="Standard Logarithmic"
+                                              IsOn="False"
+                                              Toggled="OnHistogramToggleChanged"/>
+
+                                <!-- Optional 3D Directional Lighting -->
+                                <ToggleSwitch x:Name="LightingToggle" Header="3D Directional Lighting"
+                                              OnContent="Sculpted Relief Shading"
+                                              OffContent="Flat (Standard)"
+                                              IsOn="False"
+                                              Toggled="OnLightingToggleChanged"/>
+                                <StackPanel x:Name="LightingSettingsPanel" Visibility="Collapsed" Spacing="8">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="16"/>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="32"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="R" VerticalAlignment="Center" Foreground="{ThemeResource StopActionForegroundBrush}" FontWeight="Bold"/>
-                                        <Slider x:Name="StopRedSlider" Grid.Column="1" Minimum="0" Maximum="255" StepFrequency="1"
-                                                ValueChanged="OnStopColorChanged" Margin="6,0"/>
-                                        <TextBlock x:Name="StopRedText" Grid.Column="2" Text="0" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                        <TextBlock Text="Light Angle" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LightAzimuthValueText" Grid.Column="1" Text="135&#x00B0;" FontFamily="Consolas"/>
                                     </Grid>
-                                    <!-- Green Slider -->
+                                    <Slider x:Name="LightAzimuthSlider" Minimum="0" Maximum="360" StepFrequency="5" Value="135"
+                                            ValueChanged="OnLightAzimuthSliderChanged" AutomationProperties.Name="3D light angle"/>
+
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="16"/>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="32"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="G" VerticalAlignment="Center" Foreground="{ThemeResource PlayActionForegroundBrush}" FontWeight="Bold"/>
-                                        <Slider x:Name="StopGreenSlider" Grid.Column="1" Minimum="0" Maximum="255" StepFrequency="1"
-                                                ValueChanged="OnStopColorChanged" Margin="6,0"/>
-                                        <TextBlock x:Name="StopGreenText" Grid.Column="2" Text="7" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                        <TextBlock Text="Light Elevation" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LightElevationValueText" Grid.Column="1" Text="45&#x00B0;" FontFamily="Consolas"/>
                                     </Grid>
-                                    <!-- Blue Slider -->
+                                    <Slider x:Name="LightElevationSlider" Minimum="10" Maximum="85" StepFrequency="1" Value="45"
+                                            ValueChanged="OnLightElevationSliderChanged" AutomationProperties.Name="3D light elevation"/>
+
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="16"/>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="32"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="B" VerticalAlignment="Center" Foreground="{ThemeResource ChannelBlueForegroundBrush}" FontWeight="Bold"/>
-                                        <Slider x:Name="StopBlueSlider" Grid.Column="1" Minimum="0" Maximum="255" StepFrequency="1"
-                                                ValueChanged="OnStopColorChanged" Margin="6,0"/>
-                                        <TextBlock x:Name="StopBlueText" Grid.Column="2" Text="100" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                        <TextBlock Text="Relief Strength" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LightStrengthValueText" Grid.Column="1" Text="1.00" FontFamily="Consolas"/>
+                                    </Grid>
+                                    <Slider x:Name="LightStrengthSlider" Minimum="0.1" Maximum="2.5" StepFrequency="0.05" Value="1.0"
+                                            ValueChanged="OnLightStrengthSliderChanged" AutomationProperties.Name="3D relief strength"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <MenuFlyoutSeparator />
+
+                            <!-- Custom Gradient Stop Editor -->
+                            <Expander Header="Custom Gradient Stops" HorizontalAlignment="Stretch" IsExpanded="False">
+                                <StackPanel Spacing="10" Padding="0,8,0,0">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="CosinePresetComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
+                                                  Header="Cosine Palette Preset"/>
+                                        <Button x:Name="ApplyCosinePresetButton" Grid.Column="1" VerticalAlignment="Bottom"
+                                                Click="OnApplyCosinePresetClick" Content="Apply"
+                                                ToolTipService.ToolTip="Generate smooth cosine gradient stops from selected preset"/>
+                                    </Grid>
+
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="StopSelectorComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
+                                                  Header="Select Stop" SelectionChanged="OnStopSelectionChanged"/>
+                                        <Button x:Name="AddStopButton" Grid.Column="1" VerticalAlignment="Bottom"
+                                                Click="OnAddStopClick" ToolTipService.ToolTip="Add Stop">
+                                            <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="RemoveStopButton" Grid.Column="2" VerticalAlignment="Bottom"
+                                                Click="OnRemoveStopClick" ToolTipService.ToolTip="Remove Selected Stop">
+                                            <FontIcon Glyph="&#xE74D;" FontSize="12"/>
+                                        </Button>
+                                    </Grid>
+
+                                    <!-- Stop Position Slider -->
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Stop Position" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="StopPositionText" Grid.Column="1" Text="0.00" FontFamily="Consolas"/>
+                                    </Grid>
+                                    <Slider x:Name="StopPositionSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.01" Value="0.0"
+                                            ValueChanged="OnStopPositionSliderChanged"/>
+
+                                    <!-- Stop Color RGB & Swatch -->
+                                    <TextBlock Text="Stop Color" FontWeight="SemiBold" FontSize="12"/>
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Width="42" Height="42" CornerRadius="6" BorderThickness="1"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" VerticalAlignment="Center">
+                                            <Rectangle x:Name="StopColorSwatch" Fill="#000764"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="4">
+                                            <!-- Red Slider -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="16"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="32"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="R" VerticalAlignment="Center" Foreground="{ThemeResource StopActionForegroundBrush}" FontWeight="Bold"/>
+                                                <Slider x:Name="StopRedSlider" Grid.Column="1" Minimum="0" Maximum="255" StepFrequency="1"
+                                                        ValueChanged="OnStopColorChanged" Margin="6,0"/>
+                                                <TextBlock x:Name="StopRedText" Grid.Column="2" Text="0" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <!-- Green Slider -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="16"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="32"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="G" VerticalAlignment="Center" Foreground="{ThemeResource PlayActionForegroundBrush}" FontWeight="Bold"/>
+                                                <Slider x:Name="StopGreenSlider" Grid.Column="1" Minimum="0" Maximum="255" StepFrequency="1"
+                                                        ValueChanged="OnStopColorChanged" Margin="6,0"/>
+                                                <TextBlock x:Name="StopGreenText" Grid.Column="2" Text="7" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <!-- Blue Slider -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="16"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="32"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="B" VerticalAlignment="Center" Foreground="{ThemeResource ChannelBlueForegroundBrush}" FontWeight="Bold"/>
+                                                <Slider x:Name="StopBlueSlider" Grid.Column="1" Minimum="0" Maximum="255" StepFrequency="1"
+                                                        ValueChanged="OnStopColorChanged" Margin="6,0"/>
+                                                <TextBlock x:Name="StopBlueText" Grid.Column="2" Text="100" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                        </StackPanel>
                                     </Grid>
                                 </StackPanel>
-                            </Grid>
+                            </Expander>
                         </StackPanel>
-                    </Expander>
+                    </ScrollViewer>
 
-                    <MenuFlyoutSeparator />
+                    <!-- Tab 3: Motion (Animated Zoom) -->
+                    <ScrollViewer x:Name="MotionTabScrollViewer" Visibility="Collapsed"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Padding="18,14,18,20" Spacing="14">
+                            <TextBlock Text="Animated Zoom" FontWeight="SemiBold" FontSize="13"/>
 
-                    <!-- Actions & Export -->
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Export &amp; Share" FontWeight="SemiBold" FontSize="13"/>
-                        <Button x:Name="ExportMovieButton" Content="Export Zoom Movie…" HorizontalAlignment="Stretch" Click="OnExportMovieClick"/>
-                        <Button x:Name="ExportImageButton" HorizontalAlignment="Stretch" Click="OnExportImageClick">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xEB9F;" FontSize="14"/>
-                                <TextBlock Text="Export Image (PNG)..."/>
+                            <!-- Start & Stop Zoom Buttons -->
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="StartZoomButton" Grid.Column="0" HorizontalAlignment="Stretch"
+                                        Click="OnStartZoomClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="{ThemeResource PlayActionForegroundBrush}"/>
+                                        <TextBlock Text="Start Zoom" FontWeight="SemiBold"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="StopZoomButton" Grid.Column="1" HorizontalAlignment="Stretch"
+                                        Click="OnStopZoomClick" IsEnabled="False">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE71A;" FontSize="12" Foreground="{ThemeResource StopActionForegroundBrush}"/>
+                                        <TextBlock Text="Stop Zoom" FontWeight="SemiBold"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <!-- Zoom Direction (Zoom In / Zoom Out) -->
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton x:Name="ZoomDirectionInToggle" Grid.Column="0" HorizontalAlignment="Stretch"
+                                              IsChecked="True" Click="OnZoomDirectionInClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                                        <TextBlock Text="Zoom In"/>
+                                    </StackPanel>
+                                </ToggleButton>
+                                <ToggleButton x:Name="ZoomDirectionOutToggle" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              IsChecked="False" Click="OnZoomDirectionOutClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE738;" FontSize="12"/>
+                                        <TextBlock Text="Zoom Out"/>
+                                    </StackPanel>
+                                </ToggleButton>
+                            </Grid>
+
+                            <!-- Zoom Speed Slider -->
+                            <StackPanel Spacing="4">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Zoom Speed" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="ZoomSpeedValueText" Grid.Column="1" Text="1.0x" FontWeight="SemiBold" FontFamily="Consolas"/>
+                                </Grid>
+                                <Slider x:Name="ZoomSpeedSlider" Minimum="0.2" Maximum="5.0" StepFrequency="0.1" Value="1.0"
+                                        ValueChanged="OnZoomSpeedSliderChanged"/>
+                            </StackPanel>
+
+                            <MenuFlyoutSeparator />
+
+                            <!-- Target Selection -->
+                            <ToggleSwitch x:Name="RandomTargetToggle" Header="Auto-Pick Target"
+                                          OnContent="Random Interesting Spot (Auto-Retargets)"
+                                          OffContent="Manual Target Coordinate"
+                                          IsOn="False"
+                                          Toggled="OnRandomTargetToggleChanged"/>
+
+                            <StackPanel x:Name="ManualTargetPanel" Spacing="8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Manual Target" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <Button x:Name="UseCurrentCenterButton" Grid.Column="1" Click="OnUseCurrentCenterClick"
+                                            ToolTipService.ToolTip="Set target coordinates to current viewport center"
+                                            Padding="8,4" FontSize="11" Content="Use Current"/>
+                                </Grid>
+
+                                <Grid RowSpacing="6" ColumnSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Target X" VerticalAlignment="Center" FontSize="12"/>
+                                    <TextBox x:Name="TargetXTextBox" Grid.Row="0" Grid.Column="1"
+                                             FontFamily="{StaticResource NumericInputFontFamily}" FontSize="{StaticResource NumericInputFontSize}"
+                                             Text="-0.75000000" PlaceholderText="Real (X) coordinate"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Target Y" VerticalAlignment="Center" FontSize="12"/>
+                                    <TextBox x:Name="TargetYTextBox" Grid.Row="1" Grid.Column="1"
+                                             FontFamily="{StaticResource NumericInputFontFamily}" FontSize="{StaticResource NumericInputFontSize}"
+                                             Text="+0.00000000" PlaceholderText="Imaginary (Y) coordinate"/>
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Tab 4: Audio-Reactive Visualizer -->
+                    <ScrollViewer x:Name="AudioTabScrollViewer" Visibility="Collapsed"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Padding="18,14,18,20" Spacing="10">
+                            <TextBlock Text="Audio-Reactive Visualizer" FontWeight="SemiBold" FontSize="13"/>
+
+                            <ToggleSwitch x:Name="AudioReactiveToggle" Header="Live Audio Reactivity"
+                                          OnContent="Listening (Ctrl+Shift+A)"
+                                          OffContent="Off (Ctrl+Shift+A)"
+                                          IsOn="False"
+                                          Toggled="OnAudioReactiveToggled"/>
+
+                            <TextBlock x:Name="AudioStatusText" Visibility="Collapsed" FontSize="11"
+                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                            <StackPanel x:Name="AudioSettingsPanel" Spacing="10">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="AudioSourceComboBox" Grid.Column="0" HorizontalAlignment="Stretch"
+                                              Header="Audio Source"
+                                              AutomationProperties.Name="Audio input source"
+                                              SelectionChanged="OnAudioSourceSelectionChanged"/>
+                                    <Button Grid.Column="1" VerticalAlignment="Bottom"
+                                            Click="OnAudioRefreshSourcesClick"
+                                            AutomationProperties.Name="Refresh audio devices"
+                                            ToolTipService.ToolTip="Refresh Audio Devices"
+                                            Padding="8,7">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="13"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Live 32-Band Mini Spectrum Meter -->
+                                <Border Height="44" CornerRadius="6" BorderThickness="1"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        Background="{ThemeResource LayerFillColorAltBrush}">
+                                    <Image x:Name="SidebarSpectrumImage" Stretch="Fill"
+                                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                                </Border>
+
+                                <TextBlock x:Name="AudioBandsReadoutText" Text="Bass 0%  |  Mid 0%  |  Treble 0%"
+                                           FontFamily="Consolas" FontSize="11"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                                <ComboBox x:Name="AudioPresetComboBox" Header="Reactivity Preset"
+                                          HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="Audio reactivity preset"
+                                          SelectionChanged="OnAudioPresetSelectionChanged"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Sensitivity" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AudioSensitivityValueText" Grid.Column="1" Text="1.00x" FontFamily="Consolas"/>
+                                </Grid>
+                                <Slider x:Name="AudioSensitivitySlider" Minimum="0.1" Maximum="3.0" StepFrequency="0.05" Value="1.0"
+                                        ValueChanged="OnAudioSensitivitySliderChanged" AutomationProperties.Name="Audio sensitivity"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Smoothing" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AudioSmoothingValueText" Grid.Column="1" Text="30%" FontFamily="Consolas"/>
+                                </Grid>
+                                <Slider x:Name="AudioSmoothingSlider" Minimum="0.0" Maximum="0.92" StepFrequency="0.02" Value="0.30"
+                                        ValueChanged="OnAudioSmoothingSliderChanged" AutomationProperties.Name="Audio smoothing"/>
+
+                                <ToggleSwitch x:Name="ViewportSpectrumToggle" Header="Viewport Spectrum Overlay"
+                                              OnContent="Shown in bottom-left (F11 friendly)"
+                                              OffContent="Sidebar meter only"
+                                              IsOn="True"
+                                              Toggled="OnViewportSpectrumToggled"/>
+
+                                <Expander Header="Per-Target Modulation" HorizontalAlignment="Stretch" IsExpanded="False">
+                                    <StackPanel Spacing="8" Padding="0,8,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Color Phase" VerticalAlignment="Center" FontSize="12"/>
+                                            <TextBlock x:Name="AudioPhaseValueText" Grid.Column="1" Text="85%" FontFamily="Consolas" FontSize="12"/>
+                                        </Grid>
+                                        <Slider x:Name="AudioPhaseSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.85"
+                                                ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color phase amount"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Color Frequency" VerticalAlignment="Center" FontSize="12"/>
+                                            <TextBlock x:Name="AudioFrequencyValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
+                                        </Grid>
+                                        <Slider x:Name="AudioFrequencySlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
+                                                ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio color frequency amount"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="3D Relief Strength" VerticalAlignment="Center" FontSize="12"/>
+                                            <TextBlock x:Name="AudioLightStrengthValueText" Grid.Column="1" Text="70%" FontFamily="Consolas" FontSize="12"/>
+                                        </Grid>
+                                        <Slider x:Name="AudioLightStrengthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.70"
+                                                ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D relief strength amount"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="3D Light Angle" VerticalAlignment="Center" FontSize="12"/>
+                                            <TextBlock x:Name="AudioLightAzimuthValueText" Grid.Column="1" Text="30%" FontFamily="Consolas" FontSize="12"/>
+                                        </Grid>
+                                        <Slider x:Name="AudioLightAzimuthSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.30"
+                                                ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio 3D light angle amount"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Zoom Surge" VerticalAlignment="Center" FontSize="12"/>
+                                            <TextBlock x:Name="AudioZoomSurgeValueText" Grid.Column="1" Text="75%" FontFamily="Consolas" FontSize="12"/>
+                                        </Grid>
+                                        <Slider x:Name="AudioZoomSurgeSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.75"
+                                                ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio zoom surge amount"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Julia c Motion" VerticalAlignment="Center" FontSize="12"/>
+                                            <TextBlock x:Name="AudioJuliaValueText" Grid.Column="1" Text="35%" FontFamily="Consolas" FontSize="12"/>
+                                        </Grid>
+                                        <Slider x:Name="AudioJuliaSlider" Minimum="0.0" Maximum="1.0" StepFrequency="0.05" Value="0.35"
+                                                ValueChanged="OnAudioTargetSliderChanged" AutomationProperties.Name="Audio Julia motion amount"/>
+                                    </StackPanel>
+                                </Expander>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- Row 3: Pinned Export & Share Footer -->
+                <Border Grid.Row="3" Padding="16,12"
+                        Background="{ThemeResource LayerFillColorAltBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ExportImageButton" Grid.Column="0" HorizontalAlignment="Stretch"
+                                Click="OnExportImageClick" ToolTipService.ToolTip="Export Image (PNG)..."
+                                AutomationProperties.Name="Export image as PNG">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xEB9F;" FontSize="13"/>
+                                <TextBlock Text="Image" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="CopyCoordsButton" HorizontalAlignment="Stretch" Click="OnCopyCoordsClick">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8C8;" FontSize="14"/>
-                                <TextBlock Text="Copy Coordinates &amp; Config"/>
+                        <Button x:Name="ExportMovieButton" Grid.Column="1" HorizontalAlignment="Stretch"
+                                Click="OnExportMovieClick" ToolTipService.ToolTip="Export Zoom Movie (MP4)..."
+                                AutomationProperties.Name="Export zoom movie">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE714;" FontSize="13"/>
+                                <TextBlock Text="Movie" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="PasteConfigButton" Grid.Column="0" HorizontalAlignment="Stretch" Click="OnPasteConfigClick"
-                                    ToolTipService.ToolTip="Paste Coordinates &amp; Config from Clipboard (Ctrl+Shift+V)">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE77F;" FontSize="13"/>
-                                    <TextBlock Text="Paste Config"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ImportConfigButton" Grid.Column="1" HorizontalAlignment="Stretch" Click="OnImportConfigClick"
-                                    ToolTipService.ToolTip="Open .json config or exported .png (Ctrl+O)">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE8E5;" FontSize="13"/>
-                                    <TextBlock Text="Import File..."/>
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                    </StackPanel>
-
-                </StackPanel>
-            </ScrollViewer>
+                        <DropDownButton x:Name="ShareConfigButton" Grid.Column="2"
+                                        AutomationProperties.Name="Share and config options"
+                                        ToolTipService.ToolTip="Copy, paste, or import coordinates &amp; config">
+                            <DropDownButton.Content>
+                                <FontIcon Glyph="&#xE72D;" FontSize="13"/>
+                            </DropDownButton.Content>
+                            <DropDownButton.Flyout>
+                                <MenuFlyout Placement="TopEdgeAlignedRight">
+                                    <MenuFlyoutItem x:Name="CopyCoordsMenuItem" Text="Copy Coordinates &amp; Config"
+                                                    Click="OnCopyCoordsClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8C8;"/>
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem x:Name="PasteConfigMenuItem" Text="Paste Config"
+                                                    KeyboardAcceleratorTextOverride="Ctrl+Shift+V"
+                                                    Click="OnPasteConfigClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE77F;"/>
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem x:Name="ImportConfigMenuItem" Text="Import File..."
+                                                    KeyboardAcceleratorTextOverride="Ctrl+O"
+                                                    Click="OnImportConfigClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8E5;"/>
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                    </Grid>
+                </Border>
+            </Grid>
         </Border>
         <Grid x:Name="DropTargetOverlay" Grid.ColumnSpan="2" Background="{ThemeResource ModalScrimBackgroundBrush}"
               Visibility="Collapsed" IsHitTestVisible="False">

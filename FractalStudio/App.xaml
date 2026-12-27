@@ -27,6 +27,8 @@
                     <SolidColorBrush x:Key="ChannelBlueForegroundBrush" Color="#FF4DABF7" />
                     <SolidColorBrush x:Key="ModalScrimBackgroundBrush" Color="#DD101018" />
                     <SolidColorBrush x:Key="ModalCardBackgroundBrush" Color="#FF1F1F28" />
+                    <SolidColorBrush x:Key="ActiveStatusPillBackgroundBrush" Color="#2451CF66" />
+                    <SolidColorBrush x:Key="ActiveStatusPillBorderBrush" Color="#6651CF66" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ViewportCanvasBackgroundBrush" Color="#FFE9ECF2" />
@@ -46,6 +48,8 @@
                     <SolidColorBrush x:Key="ChannelBlueForegroundBrush" Color="#FF1967D2" />
                     <SolidColorBrush x:Key="ModalScrimBackgroundBrush" Color="#DDE8ECF2" />
                     <SolidColorBrush x:Key="ModalCardBackgroundBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="ActiveStatusPillBackgroundBrush" Color="#1A188038" />
+                    <SolidColorBrush x:Key="ActiveStatusPillBorderBrush" Color="#55188038" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="ViewportCanvasBackgroundBrush" Color="#FF000000" />
@@ -65,11 +69,18 @@
                     <SolidColorBrush x:Key="ChannelBlueForegroundBrush" Color="#FF80D8FF" />
                     <SolidColorBrush x:Key="ModalScrimBackgroundBrush" Color="#EE000000" />
                     <SolidColorBrush x:Key="ModalCardBackgroundBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="ActiveStatusPillBackgroundBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="ActiveStatusPillBorderBrush" Color="#FF80FF80" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <!-- Shared typography for numeric/coordinate text inputs across sidebar and export dialogs -->
             <FontFamily x:Key="NumericInputFontFamily">Consolas</FontFamily>
             <x:Double x:Key="NumericInputFontSize">12</x:Double>
+            <Style x:Key="InspectorSelectorBarItemStyle" TargetType="SelectorBarItem">
+                <Setter Property="Padding" Value="6,5" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="MinWidth" Value="0" />
+            </Style>
             <DataTemplate x:Key="ExportDialogFieldHeaderTemplate">
                 <TextBlock Text="{Binding}"
                            FontFamily="{ThemeResource ContentControlThemeFontFamily}"
