@@ -730,3 +730,51 @@ TEST_CASE(SimpleJson, ParserEscapesSurrogatesDepthLimitsAndViewStateValidation)
     ASSERT_THROWS(ApplyViewStateJson(R"({"theme":"Custom"})", badState, loadedIters), std::invalid_argument);
     ASSERT_THROWS(ApplyViewStateJson(R"({"gradientStops":[{"position":0.0,"r":300,"g":0,"b":0}]})", badState, loadedIters), std::invalid_argument);
 }
+
+TEST_CASE(ViewState, InspectorStateHelpersCoverTargetVisibilitySummaryAndActivity)
+{
+    // Manual zoom target stays visible unless both Auto-Pick and Zoom-In are active.
+    ASSERT_TRUE(ShouldShowManualZoomTarget(false, true));
+    ASSERT_TRUE(ShouldShowManualZoomTarget(false, false));
+    ASSERT_TRUE(ShouldShowManualZoomTarget(true, false));
+    ASSERT_FALSE(ShouldShowManualZoomTarget(true, true));
+
+    // Iterations expander header reflects Auto vs Fixed mode and clamps invalid non-positive counts.
+    ASSERT_TRUE(FormatIterationsSummaryHeader(500, true) == L"Quality & Iterations \u00B7 Auto (500)");
+    ASSERT_TRUE(FormatIterationsSummaryHeader(2400, false) == L"Quality & Iterations \u00B7 Fixed (2400)");
+    ASSERT_TRUE(FormatIterationsSummaryHeader(0, true) == L"Quality & Iterations \u00B7 Auto (1)");
+    ASSERT_TRUE(FormatIterationsSummaryHeader(-50, false) == L"Quality & Iterations \u00B7 Fixed (1)");
+
+    // Active tab indicators vs live-activity strip.
+    InspectorActiveState idle{};
+    ASSERT_FALSE(idle.ExploreActive());
+    ASSERT_FALSE(idle.ColorActive());
+    ASSERT_FALSE(idle.MotionActive());
+    ASSERT_FALSE(idle.AudioActive());
+    ASSERT_FALSE(idle.AnyLiveActivity());
+
+    InspectorActiveState juliaOnly{};
+    juliaOnly.juliaVisible = true;
+    ASSERT_TRUE(juliaOnly.ExploreActive());
+    ASSERT_FALSE(juliaOnly.AnyLiveActivity());
+
+    InspectorActiveState juliaTour{};
+    juliaTour.juliaTourRunning = true;
+    ASSERT_TRUE(juliaTour.ExploreActive());
+    ASSERT_TRUE(juliaTour.AnyLiveActivity());
+
+    InspectorActiveState cycling{};
+    cycling.colorCycling = true;
+    ASSERT_TRUE(cycling.ColorActive());
+    ASSERT_TRUE(cycling.AnyLiveActivity());
+
+    InspectorActiveState zooming{};
+    zooming.zoomAnimating = true;
+    ASSERT_TRUE(zooming.MotionActive());
+    ASSERT_TRUE(zooming.AnyLiveActivity());
+
+    InspectorActiveState audio{};
+    audio.audioActive = true;
+    ASSERT_TRUE(audio.AudioActive());
+    ASSERT_TRUE(audio.AnyLiveActivity());
+}

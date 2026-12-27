@@ -259,6 +259,7 @@ namespace winrt::FractalStudio::implementation
                 spectrumOverlay.Margin(Thickness{ 16.0, 16.0, 16.0, 16.0 });
             }
         }
+        m_window.SyncInspectorStatusIndicators();
     }
 
     void JuliaCompanionController::OnUseCenterClick()
@@ -305,6 +306,7 @@ namespace winrt::FractalStudio::implementation
             L"Stop Random Julia Tour",
             L"Start random Julia tour",
             L"Stop random Julia tour");
+        m_window.SyncInspectorStatusIndicators();
     }
 
     void JuliaCompanionController::OnTravelClick()

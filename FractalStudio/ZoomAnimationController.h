@@ -40,6 +40,7 @@ namespace winrt::FractalStudio::implementation
         void Toggle();
         void PickAndApplyRandomTarget();
         void SyncTargetInputsFromCenter();
+        void SyncManualTargetVisibility();
         void UpdateTargetTextBoxes();
         void SetZoomDirection(bool zoomIn);
         void OnRandomTargetToggleChanged();

@@ -65,6 +65,49 @@ namespace Fractal
         }
     }
 
+    enum class InspectorTab
+    {
+        Explore = 0,
+        Color = 1,
+        Motion = 2,
+        Audio = 3
+    };
+
+    inline constexpr bool ShouldShowManualZoomTarget(bool autoPickTarget, bool zoomInDirection) noexcept
+    {
+        // Auto-Pick Target only overrides manual coordinates while zooming in;
+        // zooming out always uses the manual target coordinates.
+        return !autoPickTarget || !zoomInDirection;
+    }
+
+    inline std::wstring FormatIterationsSummaryHeader(int maxIterations, bool autoScale)
+    {
+        const int safeIterations = std::max(1, maxIterations);
+        std::wstring header = L"Quality & Iterations \u00B7 ";
+        header += autoScale ? L"Auto (" : L"Fixed (";
+        header += std::to_wstring(safeIterations);
+        header += L")";
+        return header;
+    }
+
+    struct InspectorActiveState
+    {
+        bool juliaVisible{ false };
+        bool juliaTourRunning{ false };
+        bool colorCycling{ false };
+        bool zoomAnimating{ false };
+        bool audioActive{ false };
+
+        constexpr bool ExploreActive() const noexcept { return juliaVisible || juliaTourRunning; }
+        constexpr bool ColorActive() const noexcept { return colorCycling; }
+        constexpr bool MotionActive() const noexcept { return zoomAnimating; }
+        constexpr bool AudioActive() const noexcept { return audioActive; }
+        constexpr bool AnyLiveActivity() const noexcept
+        {
+            return zoomAnimating || audioActive || colorCycling || juliaTourRunning;
+        }
+    };
+
     inline size_t CoordinateDecimalPlaces(double zoom)
     {
         if (!std::isfinite(zoom) || !(zoom > 0.0)) return 16;

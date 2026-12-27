@@ -65,6 +65,7 @@ namespace winrt::FractalStudio::implementation
         ClearMeters();
         UpdateOverlayButtonVisual();
         UpdateViewportSpectrumVisibility();
+        m_window.SyncInspectorStatusIndicators();
     }
 
     void AudioVisualizerController::Shutdown()
@@ -219,10 +220,16 @@ namespace winrt::FractalStudio::implementation
         }
     }
 
+    void AudioVisualizerController::RefreshSidebarMeter()
+    {
+        if (m_window.IsClosed() || !m_window.IsAudioTabVisible()) return;
+        RenderMeters(m_active ? m_lastMetrics : Fractal::AudioFrameMetrics{});
+    }
+
     void AudioVisualizerController::ClearMeters()
     {
-        Fractal::AudioFrameMetrics empty{};
-        RenderMeters(empty);
+        m_lastMetrics = {};
+        RenderMeters(m_lastMetrics);
         if (auto bands = m_window.AudioBandsReadoutText())
         {
             bands.Text(L"Bass 0%  |  Mid 0%  |  Treble 0%");
@@ -238,7 +245,7 @@ namespace winrt::FractalStudio::implementation
         const bool invert = liveReq->palette.invert;
         const bool dark = m_window.IsEffectiveDarkTheme();
 
-        if (m_sidebarSpectrumBitmap && m_window.IsSidebarVisible())
+        if (m_sidebarSpectrumBitmap && m_window.IsAudioTabVisible())
         {
             WriteWriteableBitmapPixels(m_sidebarSpectrumBitmap, [&](uint32_t* pixels, size_t count)
             {
@@ -300,6 +307,7 @@ namespace winrt::FractalStudio::implementation
         }
         UpdateOverlayButtonVisual();
         UpdateViewportSpectrumVisibility();
+        m_window.SyncInspectorStatusIndicators();
 
         auto weak = m_window.GetWeak();
         m_renderingRevoker = Media::CompositionTarget::Rendering(
@@ -350,6 +358,7 @@ namespace winrt::FractalStudio::implementation
             ClearMeters();
             UpdateOverlayButtonVisual();
             UpdateViewportSpectrumVisibility();
+            m_window.SyncInspectorStatusIndicators();
         }
     }
 
@@ -524,6 +533,7 @@ namespace winrt::FractalStudio::implementation
         }
 
         const Fractal::AudioFrameMetrics metrics = m_analyzer.Analyze(dt, m_settings.smoothing);
+        m_lastMetrics = metrics;
         m_currentMod = m_evaluator.Step(metrics, m_settings, dt);
 
         // Apply non-destructive palette & 3D lighting overlay
@@ -546,7 +556,7 @@ namespace winrt::FractalStudio::implementation
         if (now - m_lastUiTextTime >= std::chrono::milliseconds(80))
         {
             m_lastUiTextTime = now;
-            if (auto bands = m_window.AudioBandsReadoutText(); bands && m_window.IsSidebarVisible())
+            if (auto bands = m_window.AudioBandsReadoutText(); bands && m_window.IsAudioTabVisible())
             {
                 std::wostringstream ss;
                 ss << L"Bass " << static_cast<int>(std::lround(metrics.bass * 100.0f)) << L"%  |  "

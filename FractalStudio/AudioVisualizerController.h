@@ -35,6 +35,7 @@ namespace winrt::FractalStudio::implementation
 
         void SyncThemeVisuals();
         void UpdateViewportSpectrumVisibility();
+        void RefreshSidebarMeter();
 
         // XAML event handlers forwarded from MainWindow
         void Toggle();
@@ -66,6 +67,7 @@ namespace winrt::FractalStudio::implementation
             Fractal::AudioReactivitySettings::FromPreset(Fractal::AudioReactivityPreset::BeatPulse)
         };
         Fractal::AudioModulationState m_currentMod{};
+        Fractal::AudioFrameMetrics m_lastMetrics{};
         std::vector<Fractal::AudioInputDevice> m_devices;
         std::vector<float> m_drainScratch;
 
