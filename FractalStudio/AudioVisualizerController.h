@@ -55,6 +55,8 @@ namespace winrt::FractalStudio::implementation
         void RefreshDevices(std::wstring const& preserveId = {});
         void SyncControlsFromSettings();
         void UpdateOverlayButtonVisual();
+        void RenderSidebarSpectrum(const Fractal::AudioFrameMetrics& metrics);
+        void UpdateSidebarBandsReadout(const Fractal::AudioFrameMetrics& metrics);
         void RenderMeters(const Fractal::AudioFrameMetrics& metrics);
         void ClearMeters();
         void SetStatusText(std::wstring const& message);

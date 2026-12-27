@@ -498,9 +498,8 @@
                                     <Slider x:Name="JuliaTravelSpeedSlider" Minimum="0.2" Maximum="2.0" StepFrequency="0.1" Value="1.0"
                                             ValueChanged="OnJuliaTravelSpeedChanged" AutomationProperties.Name="Julia tour speed"/>
                                 </StackPanel>
+                                <MenuFlyoutSeparator Margin="0,8,0,0" />
                             </StackPanel>
-
-                            <MenuFlyoutSeparator />
 
                             <!-- Collapsible Quality & Iterations -->
                             <Expander x:Name="QualityExpander" Header="Quality &amp; Iterations · Auto (500)"

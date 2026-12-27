@@ -289,11 +289,6 @@ namespace winrt::FractalStudio::implementation
 
     void MainWindow::SyncMaxIterationsUi(int value, int sliderThreshold)
     {
-        if (QualityExpander())
-        {
-            QualityExpander().Header(box_value(
-                Fractal::FormatIterationsSummaryHeader(value, m_autoScaleIterations)));
-        }
         if (!IterationsSlider() || !IterationsValueText()) return;
         const double clamped = std::clamp(
             static_cast<double>(value),
@@ -304,6 +299,11 @@ namespace winrt::FractalStudio::implementation
         ScopedEventSuppress suppress(m_suppressEventDepth);
         IterationsSlider().Value(clamped);
         IterationsValueText().Text(winrt::to_hstring(value));
+        if (QualityExpander())
+        {
+            QualityExpander().Header(box_value(
+                Fractal::FormatIterationsSummaryHeader(value, m_autoScaleIterations)));
+        }
     }
 
     void MainWindow::SelectInspectorTab(Fractal::InspectorTab tab, bool openSidebarIfClosed)
@@ -1155,13 +1155,13 @@ namespace winrt::FractalStudio::implementation
         {
             IterationsValueText().Text(winrt::to_hstring(iter));
         }
+
+        if (IsSuppressingEvents()) return;
         if (QualityExpander())
         {
             QualityExpander().Header(box_value(
                 Fractal::FormatIterationsSummaryHeader(iter, m_autoScaleIterations)));
         }
-
-        if (IsSuppressingEvents()) return;
         m_baseIterations = iter;
         m_config.maxIterations = iter;
         RenderFractal();
