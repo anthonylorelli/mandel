@@ -32,6 +32,7 @@ namespace winrt::FractalStudio::implementation
         winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap const& Bitmap() const noexcept { return m_bitmap; }
         const Fractal::FractalConfig& CurrentConfig() const noexcept { return m_config; }
         const Fractal::FractalConfig& DisplayedConfig() const noexcept { return m_displayedConfig; }
+        Fractal::FractalConfig SnapshotBaseConfig(bool fromDisplayed = false) const noexcept;
 
         void RestoreState(
             bool visible,
@@ -61,6 +62,8 @@ namespace winrt::FractalStudio::implementation
         void RefreshSettings();
         void Render(bool continueTravel = false);
         void OnRenderCompleted();
+        void ApplyAudioJuliaModulation(double offsetX, double offsetY, double tourSpeedMult, bool enablePerturb);
+        void ClearAudioJuliaModulation();
 
         // Viewport pointer & button handlers
         void OnPointerPressed(winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
@@ -98,5 +101,12 @@ namespace winrt::FractalStudio::implementation
         bool m_travelWaiting{ false };
         double m_travelSpeed{ 1.0 };
         std::chrono::steady_clock::time_point m_travelLastAdvance{};
+
+        // Non-destructive live audio modulation state
+        bool m_audioAnchorActive{ false };
+        Fractal::BigFloat m_audioBaseJuliaX{};
+        Fractal::BigFloat m_audioBaseJuliaY{};
+        double m_audioTourSpeedMultiplier{ 1.0 };
+        std::chrono::steady_clock::time_point m_lastAudioJuliaSubmit{};
     };
 }

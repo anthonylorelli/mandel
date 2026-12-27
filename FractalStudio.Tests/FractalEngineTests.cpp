@@ -14,8 +14,8 @@ TEST_CASE(FractalEngine, Compute_MandelbrotCardioidAndBulb)
     FractalEngine engine;
     FractalConfig config;
     config.fractalType = FractalType::Mandelbrot;
-    config.width = 64;
-    config.height = 64;
+    config.width = 65;
+    config.height = 65;
     config.SetCenter(0.0, 0.0);
     config.zoom = 1.0;
     config.maxIterations = 100;
@@ -24,10 +24,10 @@ TEST_CASE(FractalEngine, Compute_MandelbrotCardioidAndBulb)
     std::vector<float> iterations;
     engine.Compute(config, iterations);
 
-    ASSERT_EQ(static_cast<size_t>(64 * 64), iterations.size());
+    ASSERT_EQ(static_cast<size_t>(65 * 65), iterations.size());
 
-    // Center pixel is (0, 0), inside main cardioid -> should be -1.0f
-    int centerIdx = 32 * 64 + 32;
+    // Center pixel (32, 32) on an odd 65x65 grid is exact (centerX, centerY).
+    const int centerIdx = 32 * 65 + 32;
     ASSERT_EQ(-1.0f, iterations[centerIdx]);
 
     // Test period-2 bulb point (-1.0, 0.0)
@@ -65,26 +65,28 @@ TEST_CASE(FractalEngine, Compute_SmoothVsDiscrete)
     config.smooth = false;
     engine.Compute(config, discreteIters);
 
-    // Discrete iterations must all be exact integers (or -1.0f for interior)
-    for (float val : discreteIters)
-    {
-        if (val >= 0.0f)
-        {
-            ASSERT_NEAR(val, std::floor(val), 1e-5);
-        }
-    }
+    ASSERT_EQ(smoothIters.size(), discreteIters.size());
 
-    // Smooth iterations should have non-zero fractional parts on escaped pixels
-    bool hasFractional = false;
-    for (float val : smoothIters)
+    // Discrete iterations must be exact integers (or -1.0f for interior), and agree with smooth classification.
+    int discreteEscaped = 0;
+    int smoothFractional = 0;
+    for (size_t i = 0; i < discreteIters.size(); ++i)
     {
-        if (val > 0.0f && std::abs(val - std::floor(val)) > 0.01f)
+        const float d = discreteIters[i];
+        const float s = smoothIters[i];
+        ASSERT_TRUE(std::isfinite(d));
+        ASSERT_TRUE(std::isfinite(s));
+        ASSERT_EQ(d < 0.0f, s < 0.0f);
+        if (d >= 0.0f)
         {
-            hasFractional = true;
-            break;
+            ++discreteEscaped;
+            ASSERT_NEAR(d, std::floor(d), 1e-5);
+            ASSERT_LT(std::abs(s - d), 2.0f);
+            if (std::abs(s - std::floor(s)) > 0.01f) ++smoothFractional;
         }
     }
-    ASSERT_TRUE(hasFractional);
+    ASSERT_GT(discreteEscaped, 200);
+    ASSERT_GT(smoothFractional, 200);
 }
 
 TEST_CASE(FractalEngine, Compute_BurningShip_Formula)
@@ -92,30 +94,37 @@ TEST_CASE(FractalEngine, Compute_BurningShip_Formula)
     FractalEngine engine;
     FractalConfig config;
     config.fractalType = FractalType::BurningShip;
-    config.width = 40;
-    config.height = 40;
+    config.width = 41;
+    config.height = 41;
     config.maxIterations = 300;
     config.smooth = true;
+    const int centerIdx = 20 * 41 + 20;
 
     // Origin (0, 0) is inside the Burning Ship
     config.SetCenter(0.0, 0.0);
     config.zoom = 5.0;
     std::vector<float> iters;
     engine.Compute(config, iters);
-    ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
+    ASSERT_EQ(-1.0f, iters[centerIdx]);
 
-    // Hull interior point (-0.45, 0.5) is inside the ship
-    config.SetCenter(-0.45, 0.5);
-    config.zoom = 5.0;
+    // Formula-distinguishing vertical asymmetry: (-1.75, +0.02) is inside Burning Ship's mini-ship,
+    // while its mirror (-1.75, -0.02) escapes (unlike Mandelbrot, which is vertically symmetric).
+    config.SetCenter(-1.75, 0.02);
+    config.zoom = 50.0;
     engine.Compute(config, iters);
-    ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
+    ASSERT_EQ(-1.0f, iters[centerIdx]);
+
+    config.SetCenter(-1.75, -0.02);
+    config.zoom = 50.0;
+    engine.Compute(config, iters);
+    ASSERT_GT(iters[centerIdx], 0.0f);
 
     // Far exterior (3.0, 3.0) escapes quickly
     config.SetCenter(3.0, 3.0);
     config.zoom = 5.0;
     engine.Compute(config, iters);
-    ASSERT_GT(iters[20 * 40 + 20], 0.0f);
-    ASSERT_LT(iters[20 * 40 + 20], 5.0f);
+    ASSERT_GT(iters[centerIdx], 0.0f);
+    ASSERT_LT(iters[centerIdx], 5.0f);
 }
 
 TEST_CASE(FractalEngine, Compute_Tricorn_Formula)
@@ -123,17 +132,28 @@ TEST_CASE(FractalEngine, Compute_Tricorn_Formula)
     FractalEngine engine;
     FractalConfig config;
     config.fractalType = FractalType::Tricorn;
-    config.width = 40;
-    config.height = 40;
+    config.width = 41;
+    config.height = 41;
     config.maxIterations = 300;
     config.smooth = true;
+    const int centerIdx = 20 * 41 + 20;
 
     // Origin (0, 0) is inside the Tricorn
     config.SetCenter(0.0, 0.0);
     config.zoom = 5.0;
     std::vector<float> iters;
     engine.Compute(config, iters);
-    ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
+    ASSERT_EQ(-1.0f, iters[centerIdx]);
+
+    // Formula-distinguishing point: c = (0.35, 0.35) is interior in Mandelbrot (-1) while escaping in Tricorn (~14).
+    const double logRef = ComputeDemLogRefStep(config);
+    const float tricornPt = detail::EvalStandardPoint(
+        FractalType::Tricorn, 0.35, 0.35, 300, false, ColoringMode::EscapeTime, InteriorColoringMode::Solid, logRef);
+    const float mandelPt = detail::EvalStandardPoint(
+        FractalType::Mandelbrot, 0.35, 0.35, 300, false, ColoringMode::EscapeTime, InteriorColoringMode::Solid, logRef);
+    ASSERT_NE(tricornPt, mandelPt);
+    ASSERT_GT(tricornPt, 0.0f);
+    ASSERT_EQ(-1.0f, mandelPt);
 
     // Needle satellite (-1.40, 0.0) contains points inside set
     config.SetCenter(-1.40, 0.0);
@@ -150,19 +170,70 @@ TEST_CASE(FractalEngine, Compute_Tricorn_Formula)
 TEST_CASE(FractalEngine, Compute_Celtic_Buffalo_Cubic_Phoenix_Formulas)
 {
     FractalEngine engine;
-    const FractalType newTypes[] = {
+    const FractalType allEscapeTypes[] = {
+        FractalType::Mandelbrot,
+        FractalType::BurningShip,
+        FractalType::Tricorn,
         FractalType::Celtic,
         FractalType::Buffalo,
         FractalType::CubicMultibrot,
         FractalType::Phoenix
     };
 
+    // Every escape-time formula must produce a distinct overview iteration field from every other formula.
+    std::vector<std::vector<float>> overviews;
+    overviews.reserve(7);
+    for (FractalType type : allEscapeTypes)
+    {
+        FractalConfig ov;
+        ov.fractalType = type;
+        ov.width = 41;
+        ov.height = 41;
+        ov.SetCenter(-0.25, 0.0);
+        ov.zoom = 0.85;
+        ov.maxIterations = 200;
+        ov.smooth = true;
+        std::vector<float> iters;
+        engine.Compute(ov, iters);
+        ASSERT_EQ(static_cast<size_t>(41 * 41), iters.size());
+        for (float v : iters) ASSERT_TRUE(std::isfinite(v));
+        overviews.push_back(std::move(iters));
+    }
+    for (size_t i = 0; i < overviews.size(); ++i)
+    {
+        for (size_t j = i + 1; j < overviews.size(); ++j)
+        {
+            size_t diffPixels = 0;
+            for (size_t k = 0; k < overviews[i].size(); ++k)
+            {
+                if (std::abs(overviews[i][k] - overviews[j][k]) > 0.25f) ++diffPixels;
+            }
+            ASSERT_GT(diffPixels, overviews[i].size() / 10);
+        }
+    }
+
+    // Analytic distinguishing check: c = (-1.0, 0.0) is in Mandelbrot's period-2 bulb,
+    // whereas in CubicMultibrot (z^3 + c) the orbit 0 -> -1 -> -2 -> -9 escapes in 3 steps!
+    const double logRef = ComputeDemLogRefStep(FractalConfig{});
+    const float cubicAtNegOne = detail::EvalStandardPoint(
+        FractalType::CubicMultibrot, -1.0, 0.0, 200, false, ColoringMode::EscapeTime, InteriorColoringMode::Solid, logRef);
+    ASSERT_GT(cubicAtNegOne, 0.0f);
+    ASSERT_LT(cubicAtNegOne, 5.0f);
+
+    const FractalType newTypes[] = {
+        FractalType::Celtic,
+        FractalType::Buffalo,
+        FractalType::CubicMultibrot,
+        FractalType::Phoenix
+    };
+    const int centerIdx = 20 * 41 + 20;
+
     for (FractalType type : newTypes)
     {
         FractalConfig config;
         config.fractalType = type;
-        config.width = 40;
-        config.height = 40;
+        config.width = 41;
+        config.height = 41;
         config.maxIterations = 300;
         config.smooth = true;
 
@@ -186,15 +257,15 @@ TEST_CASE(FractalEngine, Compute_Celtic_Buffalo_Cubic_Phoenix_Formulas)
             config.SetCenter(0.0, 0.0);
             config.zoom = 5.0;
             engine.Compute(config, iters);
-            ASSERT_EQ(-1.0f, iters[20 * 40 + 20]);
+            ASSERT_EQ(-1.0f, iters[centerIdx]);
         }
 
         // Far exterior (3.0, 3.0) escapes quickly
         config.SetCenter(3.0, 3.0);
         config.zoom = 5.0;
         engine.Compute(config, iters);
-        ASSERT_GT(iters[20 * 40 + 20], 0.0f);
-        ASSERT_LT(iters[20 * 40 + 20], 5.0f);
+        ASSERT_GT(iters[centerIdx], 0.0f);
+        ASSERT_LT(iters[centerIdx], 5.0f);
     }
 }
 
@@ -203,10 +274,11 @@ TEST_CASE(FractalEngine, Compute_Newton_Roots)
     FractalEngine engine;
     FractalConfig config;
     config.fractalType = FractalType::Newton;
-    config.width = 30;
-    config.height = 30;
+    config.width = 31;
+    config.height = 31;
     config.maxIterations = 100;
     config.smooth = true;
+    const int centerIdx = 15 * 31 + 15;
 
     std::vector<float> iters;
 
@@ -214,7 +286,7 @@ TEST_CASE(FractalEngine, Compute_Newton_Roots)
     config.SetCenter(1.1, 0.0);
     config.zoom = 20.0;
     engine.Compute(config, iters);
-    float val0 = iters[15 * 30 + 15];
+    float val0 = iters[centerIdx];
     ASSERT_GE(val0, 0.0f);
     int root0 = NewtonBasin(val0);
     ASSERT_EQ(0, root0);
@@ -223,7 +295,7 @@ TEST_CASE(FractalEngine, Compute_Newton_Roots)
     config.SetCenter(-0.5, 0.9);
     config.zoom = 20.0;
     engine.Compute(config, iters);
-    float val1 = iters[15 * 30 + 15];
+    float val1 = iters[centerIdx];
     ASSERT_GE(val1, 0.0f);
     int root1 = NewtonBasin(val1);
     ASSERT_EQ(1, root1);
@@ -232,7 +304,7 @@ TEST_CASE(FractalEngine, Compute_Newton_Roots)
     config.SetCenter(-0.5, -0.9);
     config.zoom = 20.0;
     engine.Compute(config, iters);
-    float val2 = iters[15 * 30 + 15];
+    float val2 = iters[centerIdx];
     ASSERT_GE(val2, 0.0f);
     int root2 = NewtonBasin(val2);
     ASSERT_EQ(2, root2);
@@ -243,20 +315,33 @@ TEST_CASE(FractalEngine, Compute_Newton_SingularityOrigin)
     FractalEngine engine;
     FractalConfig config;
     config.fractalType = FractalType::Newton;
-    config.width = 40;
-    config.height = 40;
+    config.width = 41;
+    config.height = 41;
     config.SetCenter(0.0, 0.0);
     config.zoom = 100.0;
     config.maxIterations = 50;
 
     std::vector<float> iters;
-    // Should complete cleanly without crashing or NaN
+    // Odd 41x41 grid places pixel (20, 20) directly on the exact z = (0, 0) derivative singularity.
     engine.Compute(config, iters);
-    ASSERT_EQ(static_cast<size_t>(1600), iters.size());
+    ASSERT_EQ(static_cast<size_t>(41 * 41), iters.size());
+    ASSERT_EQ(-1.0f, iters[20 * 41 + 20]);
+
+    bool seenRoot[3] = { false, false, false };
     for (float v : iters)
     {
-        ASSERT_FALSE(std::isnan(v));
+        ASSERT_TRUE(std::isfinite(v));
+        if (v >= 0.0f)
+        {
+            const int r = NewtonBasin(v);
+            ASSERT_GE(r, 0);
+            ASSERT_LE(r, 2);
+            seenRoot[r] = true;
+        }
     }
+    ASSERT_TRUE(seenRoot[0]);
+    ASSERT_TRUE(seenRoot[1]);
+    ASSERT_TRUE(seenRoot[2]);
 }
 
 TEST_CASE(FractalEngine, Compute_CancellationToken)
@@ -269,11 +354,16 @@ TEST_CASE(FractalEngine, Compute_CancellationToken)
     config.maxIterations = 2000;
 
     std::atomic<bool> cancelToken{ true };
-    std::vector<float> iters;
-    double elapsed = engine.Compute(config, iters, &cancelToken);
+    std::vector<float> iters(static_cast<size_t>(config.width) * config.height, -99.0f);
+    std::vector<SubpixelSamples> subs{ { 0, 1.0f, { 1.0f, 2.0f, 3.0f, 4.0f } } };
+    engine.Compute(config, iters, &cancelToken, &subs);
 
-    // With immediate cancel, computation finishes almost instantly
-    ASSERT_LT(elapsed, 20.0);
+    // Pre-canceled compute must skip pixel work (leaving sentinel untouched) and clear stale subpixels.
+    ASSERT_TRUE(subs.empty());
+    for (float v : iters)
+    {
+        ASSERT_EQ(-99.0f, v);
+    }
 }
 
 TEST_CASE(FractalEngine, Compute_DeepZoom_AllFractals_NoPixelation)
@@ -282,21 +372,34 @@ TEST_CASE(FractalEngine, Compute_DeepZoom_AllFractals_NoPixelation)
     const int w = 32;
     const int h = 24;
 
-    // 1. Mandelbrot at zoom = 1e25 at the Misiurewicz antenna tip (-2.0, 0.0)
-    // (In 64-bit double, zoom = 1e25 collapses the entire viewport to a single constant pixel value,
-    // whereas with 1024-bit Perturbation Theory, every pixel resolves the exact 4^n escape gradient!)
+    // 1-6. Escape-time fractals at zoom = 1e25 on deep boundary points must resolve finite, distinct pixels
+    // without collapsing to constant double-precision blocks.
+    struct DeepTarget { FractalType type; BigFloat cx; BigFloat cy; };
+    const DeepTarget escapeTargets[] = {
+        { FractalType::Mandelbrot,     BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25) },
+        { FractalType::BurningShip,    BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25) },
+        { FractalType::Tricorn,        BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25) },
+        { FractalType::Celtic,         BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25) },
+        { FractalType::Buffalo,        BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25) },
+        { FractalType::CubicMultibrot,
+          BigFloat("0.34062501931660664019439424403783088897721010254913"),
+          BigFloat("1.27122987841870623913561299102106497672841432822678") }
+    };
+    for (const auto& t : escapeTargets)
     {
         FractalConfig config;
-        config.fractalType = FractalType::Mandelbrot;
+        config.fractalType = t.type;
         config.width = w;
         config.height = h;
-        config.SetCenter(BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25));
+        config.SetCenter(t.cx, t.cy);
         config.zoom = 1e25;
         config.maxIterations = 1000;
         config.smooth = true;
 
         std::vector<float> iters;
         engine.Compute(config, iters);
+        ASSERT_EQ(static_cast<size_t>(w * h), iters.size());
+        for (float v : iters) ASSERT_TRUE(std::isfinite(v));
 
         int distinctNeighbors = 0;
         const int midRow = (h / 2) * w;
@@ -310,59 +413,33 @@ TEST_CASE(FractalEngine, Compute_DeepZoom_AllFractals_NoPixelation)
         ASSERT_GT(distinctNeighbors, w / 2);
     }
 
-    // 2. Burning Ship at zoom = 1e25 at the Misiurewicz antenna tip (-2.0, 0.0)
+    // 7. Phoenix at zoom = 1e25 on a high-detail boundary coordinate resolves finite distinct values.
     {
         FractalConfig config;
-        config.fractalType = FractalType::BurningShip;
+        config.fractalType = FractalType::Phoenix;
         config.width = w;
         config.height = h;
-        config.SetCenter(BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25));
+        config.SetCenter(
+            BigFloat("0.56978824662990605850534770644700450865368792966507"),
+            BigFloat(0.11594143));
         config.zoom = 1e25;
         config.maxIterations = 1000;
         config.smooth = true;
 
         std::vector<float> iters;
         engine.Compute(config, iters);
-
+        ASSERT_EQ(static_cast<size_t>(w * h), iters.size());
         int distinctNeighbors = 0;
         const int midRow = (h / 2) * w;
+        for (float v : iters) ASSERT_TRUE(std::isfinite(v));
         for (int px = 1; px < w; ++px)
         {
-            if (iters[midRow + px] != iters[midRow + px - 1])
-            {
-                distinctNeighbors++;
-            }
+            if (iters[midRow + px] != iters[midRow + px - 1]) ++distinctNeighbors;
         }
         ASSERT_GT(distinctNeighbors, w / 2);
     }
 
-    // 3. Tricorn at zoom = 1e25 at the Misiurewicz antenna tip (-2.0, 0.0)
-    {
-        FractalConfig config;
-        config.fractalType = FractalType::Tricorn;
-        config.width = w;
-        config.height = h;
-        config.SetCenter(BigFloat(-2.0) + BigFloat(1e-25), BigFloat(1e-25));
-        config.zoom = 1e25;
-        config.maxIterations = 1000;
-        config.smooth = true;
-
-        std::vector<float> iters;
-        engine.Compute(config, iters);
-
-        int distinctNeighbors = 0;
-        const int midRow = (h / 2) * w;
-        for (int px = 1; px < w; ++px)
-        {
-            if (iters[midRow + px] != iters[midRow + px - 1])
-            {
-                distinctNeighbors++;
-            }
-        }
-        ASSERT_GT(distinctNeighbors, w / 2);
-    }
-
-    // 4. Newton's Fractal at zoom = 1e25 right at the Origin Singularity (0, 0) and at (-0.75, 0.0)
+    // 8. Newton's Fractal at zoom = 1e25 right at the Origin Singularity (0, 0)
     {
         FractalConfig config;
         config.fractalType = FractalType::Newton;
@@ -380,6 +457,7 @@ TEST_CASE(FractalEngine, Compute_DeepZoom_AllFractals_NoPixelation)
         bool seenRoot[3] = { false, false, false };
         for (float v : iters)
         {
+            ASSERT_TRUE(std::isfinite(v));
             if (v >= 0.0f)
             {
                 int r = NewtonBasin(v);
@@ -587,6 +665,23 @@ TEST_CASE(FractalEngine, DeepZoom_ReferenceOrbitCachingAndExtension)
     {
         ASSERT_NEAR(frame3Extended[i], frame3Fresh[i], 1e-4f);
     }
+
+    // Directly verify DeepReferenceCache hits (same orbitVersion) on zoom-in and extends on higher maxIterations.
+    DeepReferenceCache directCache;
+    FractalConfig cacheCfg = cfg;
+    cacheCfg.zoom = 1e16;
+    cacheCfg.maxIterations = 400;
+    DeepReferenceState st1{}, st2{}, st3{};
+    ASSERT_TRUE(directCache.Ensure(cacheCfg, cacheCfg.hpCenterX, cacheCfg.hpCenterY, ExecutionMode::Automatic, st1));
+    ASSERT_EQ(400, st1.refLen);
+    cacheCfg.zoom = 1.25e16;
+    ASSERT_TRUE(directCache.Ensure(cacheCfg, cacheCfg.hpCenterX, cacheCfg.hpCenterY, ExecutionMode::Automatic, st2));
+    ASSERT_EQ(st1.orbitVersion, st2.orbitVersion);
+    ASSERT_EQ(400, st2.refLen);
+    cacheCfg.maxIterations = 600;
+    ASSERT_TRUE(directCache.Ensure(cacheCfg, cacheCfg.hpCenterX, cacheCfg.hpCenterY, ExecutionMode::Automatic, st3));
+    ASSERT_GE(st3.refLen, 600);
+    ASSERT_GT(st3.refLen, st2.refLen);
 }
 
 TEST_CASE(FractalEngine, IterationEdge_SmoothContinuityAndNoFlicker)
@@ -733,18 +828,25 @@ TEST_CASE(FractalEngine, NewtonCoarseMidpointNeverCrossesRootBasinFloor)
 
     // Every converged Newton pixel must keep a valid root basin (0, 1, or 2) with a non-negative
     // finite intra-basin iteration value after coarse-grid interpolation.
+    int convergedCount = 0;
+    bool seenRoot[3] = { false, false, false };
     for (float v : iters)
     {
+        ASSERT_TRUE(std::isfinite(v));
         if (v < 0.0f) continue;
+        ++convergedCount;
         int basin = -1;
         float intra = -1.0f;
         DecodeNewtonIteration(v, basin, intra);
         ASSERT_GE(basin, 0);
         ASSERT_LE(basin, 2);
+        seenRoot[basin] = true;
         ASSERT_TRUE(std::isfinite(intra));
         ASSERT_GE(intra, 0.0f);
         ASSERT_LE(intra, static_cast<float>(cfg.maxIterations) + 1.0f);
     }
+    ASSERT_GT(convergedCount, static_cast<int>(iters.size() * 90 / 100));
+    ASSERT_TRUE(seenRoot[0] && seenRoot[1] && seenRoot[2]);
 }
 
 TEST_CASE(FractalEngine, DeepReferenceCacheCancelCannotLeaveMismatchedOrbit)
@@ -960,32 +1062,40 @@ TEST_CASE(FractalEngine, Compute_Newton_DeepZoomNearOriginAndBoundary)
         ASSERT_TRUE(seenRoot[2]);
     }
 
-    // 2. Deep Newton away from origin near basin boundary (-0.5, 0.0) at zoom = 1e40.
+    // 2. Deep Newton away from origin at exact pre-image of singularity z1 = 0: z0 = -2^(-1/3) at zoom = 1e40.
+    //    Since z1 maps a tiny neighborhood of -2^(-1/3) linearly onto a neighborhood of 0, all 3 root basins appear.
     {
         FractalConfig cfg;
         cfg.fractalType = FractalType::Newton;
         cfg.width = 24;
         cfg.height = 18;
-        cfg.SetCenter(-0.5, 0.0);
+        cfg.SetCenter(BigFloat("-0.79370052598409973737585281963615413019574666394993"), BigFloat(0.0));
         cfg.zoom = 1e40;
-        cfg.maxIterations = 400;
+        cfg.maxIterations = 700; // |z2| ~ 1e80 requires ~455 contraction steps (2/3)^k to converge to the 3 roots
         cfg.smooth = true;
 
         std::vector<float> iters;
         engine.Compute(cfg, iters);
         int converged = 0;
+        bool seenRoot[3]{ false, false, false };
         for (float v : iters)
         {
             ASSERT_TRUE(std::isfinite(v));
             if (v >= 0.0f)
             {
-                const int r = NewtonBasin(v);
+                int r = -1;
+                float s = 0.0f;
+                DecodeNewtonIteration(v, r, s);
                 ASSERT_GE(r, 0);
                 ASSERT_LE(r, 2);
+                seenRoot[r] = true;
                 ++converged;
             }
         }
-        ASSERT_GT(converged, 0);
+        ASSERT_GT(converged, static_cast<int>(iters.size() / 2));
+        ASSERT_TRUE(seenRoot[0]);
+        ASSERT_TRUE(seenRoot[1]);
+        ASSERT_TRUE(seenRoot[2]);
     }
 }
 
@@ -999,13 +1109,18 @@ TEST_CASE(FractalEngine, Compute_DeepZoom_AllEscapeFractalsUltraDeepCpuAndScaled
 
     FractalEngine engine(ExecutionMode::Automatic);
 
-    // 2. Deep-zoom coverage for Celtic, Buffalo, CubicMultibrot, and Phoenix.
-    struct DeepScene { FractalType type; double cx; double cy; };
+    // 2. Deep-zoom coverage at zoom = 1e16 for Celtic, Buffalo, CubicMultibrot, and Phoenix on boundary points
+    //    (must produce finite, non-constant values with escaped pixels).
+    struct DeepScene { FractalType type; BigFloat cx; BigFloat cy; bool requireDistinct; };
     const DeepScene scenes[] = {
-        { FractalType::Celtic, -0.75, 0.1 },
-        { FractalType::Buffalo, -0.5, -0.5 },
-        { FractalType::CubicMultibrot, 0.0, 0.5 },
-        { FractalType::Phoenix, 0.0, 0.0 }
+        { FractalType::Celtic,         BigFloat(-2.0) + BigFloat(1e-16), BigFloat(1e-16), true },
+        { FractalType::Buffalo,        BigFloat(-2.0) + BigFloat(1e-16), BigFloat(1e-16), true },
+        { FractalType::CubicMultibrot,
+          BigFloat("0.34062501931660664019439424403783088897721010254913"),
+          BigFloat("1.27122987841870623913561299102106497672841432822678"), true },
+        { FractalType::Phoenix,
+          BigFloat("0.56978824662990605850534770644700450865368792966507"),
+          BigFloat(0.11594143), true }
     };
     for (const auto& s : scenes)
     {
@@ -1015,79 +1130,106 @@ TEST_CASE(FractalEngine, Compute_DeepZoom_AllEscapeFractalsUltraDeepCpuAndScaled
         cfg.height = 18;
         cfg.SetCenter(s.cx, s.cy);
         cfg.zoom = 1e16;
-        cfg.maxIterations = 250;
+        cfg.maxIterations = 900;
         cfg.smooth = true;
 
         std::vector<float> iters;
         engine.Compute(cfg, iters);
         ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        float minEsc = 1e30f;
+        float maxEsc = -1e30f;
+        int escCount = 0;
         for (float v : iters)
         {
             ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f)
+            {
+                ++escCount;
+                minEsc = std::min(minEsc, v);
+                maxEsc = std::max(maxEsc, v);
+            }
         }
+        ASSERT_GT(escCount, 10);
+        ASSERT_GT(maxEsc - minEsc, 0.05f);
     }
 
-    // 3. Ultra-deep CPU Mandelbrot (step < 1e-280 -> CpuComplexExp perturbation) at zoom = 1e298.
+    // 3. Ultra-deep CPU perturbation (step < 1e-280 -> CpuComplexExp) across all 7 escape-time fractals.
+    //    The 5 fractals sharing the exact rational Misiurewicz tip (-2, 0) must resolve distinct pixels at 1e295;
+    //    CubicMultibrot and Phoenix also execute the CpuComplexExp path cleanly with finite output.
+    const DeepScene ultraScenes[] = {
+        { FractalType::Mandelbrot,     BigFloat(-2.0) + BigFloat::FromMantExp(1.0, -980), BigFloat::FromMantExp(1.0, -980), true },
+        { FractalType::BurningShip,    BigFloat(-2.0) + BigFloat::FromMantExp(1.0, -980), BigFloat::FromMantExp(1.0, -980), true },
+        { FractalType::Tricorn,        BigFloat(-2.0) + BigFloat::FromMantExp(1.0, -980), BigFloat::FromMantExp(1.0, -980), true },
+        { FractalType::Celtic,         BigFloat(-2.0) + BigFloat::FromMantExp(1.0, -980), BigFloat::FromMantExp(1.0, -980), true },
+        { FractalType::Buffalo,        BigFloat(-2.0) + BigFloat::FromMantExp(1.0, -980), BigFloat::FromMantExp(1.0, -980), true },
+        { FractalType::CubicMultibrot,
+          BigFloat("0.34062501931660664019439424403783088897721010254913"),
+          BigFloat("1.27122987841870623913561299102106497672841432822678"), false },
+        { FractalType::Phoenix,
+          BigFloat("0.56978824662990605850534770644700450865368792966507"),
+          BigFloat(0.11594143), false }
+    };
+    for (const auto& us : ultraScenes)
     {
         FractalConfig cfg;
-        cfg.fractalType = FractalType::Mandelbrot;
-        cfg.width = 24;
-        cfg.height = 18;
-        cfg.SetCenter(BigFloat("-0.743643887037158704752191506114774"), BigFloat("0.131825904205311970493132056385139"));
-        cfg.zoom = 1e298;
+        cfg.fractalType = us.type;
+        cfg.width = 16;
+        cfg.height = 12;
+        cfg.SetCenter(us.cx, us.cy);
+        cfg.zoom = 1e295;
         cfg.maxIterations = 1200;
         cfg.smooth = true;
 
         std::vector<float> iters;
         engine.Compute(cfg, iters);
         ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        float first = iters.front();
+        bool hasDistinct = false;
         for (float v : iters)
         {
             ASSERT_TRUE(std::isfinite(v));
+            if (v != first) hasDistinct = true;
+        }
+        if (us.requireDistinct)
+        {
+            ASSERT_TRUE(hasDistinct);
         }
     }
 
     // 4. Ultra-deep CPU Julia (step < 1e-290 -> FromMantExp pixel offsets + extended-exponent path) at zoom = 1e295.
+    //    For c = (-2, 0), z = (2, 0) is an exact repelling fixed point with multiplier 4, so nearby escaping pixels
+    //    escape around ~490 iterations with rich variation across the 1e295 viewport.
     {
         FractalConfig cfg;
         cfg.fractalType = FractalType::Mandelbrot;
         cfg.juliaSet = true;
-        cfg.juliaX = BigFloat(-0.7436438870371587);
-        cfg.juliaY = BigFloat(0.1318259042053119);
-        cfg.SetCenter(BigFloat(0.0), BigFloat(0.0));
+        cfg.juliaX = BigFloat(-2.0);
+        cfg.juliaY = BigFloat(0.0);
+        cfg.SetCenter(BigFloat(2.0), BigFloat(0.0));
         cfg.width = 24;
         cfg.height = 18;
         cfg.zoom = 1e295;
-        cfg.maxIterations = 250;
+        cfg.maxIterations = 800;
         cfg.smooth = true;
 
         std::vector<float> iters;
         engine.Compute(cfg, iters);
         ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
+        int escCount = 0;
+        float minEsc = 1e30f;
+        float maxEsc = -1e30f;
         for (float v : iters)
         {
             ASSERT_TRUE(std::isfinite(v));
+            if (v >= 0.0f)
+            {
+                ++escCount;
+                minEsc = std::min(minEsc, v);
+                maxEsc = std::max(maxEsc, v);
+            }
         }
-    }
-
-    // 5. Ultra-deep CPU Phoenix (step < 1e-280 -> CpuComplexExp perturbation) at zoom = 1e295.
-    {
-        FractalConfig cfg;
-        cfg.fractalType = FractalType::Phoenix;
-        cfg.width = 24;
-        cfg.height = 18;
-        cfg.SetCenter(BigFloat(0.0), BigFloat(0.0));
-        cfg.zoom = 1e295;
-        cfg.maxIterations = 250;
-        cfg.smooth = true;
-
-        std::vector<float> iters;
-        engine.Compute(cfg, iters);
-        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), iters.size());
-        for (float v : iters)
-        {
-            ASSERT_TRUE(std::isfinite(v));
-        }
+        ASSERT_GT(escCount, 20);
+        ASSERT_GT(maxEsc - minEsc, 0.1f);
     }
 }
 
@@ -1400,23 +1542,40 @@ TEST_CASE(FractalEngine, DistanceEstimate_MonotonicMultiFractalDeepZoomAndResolu
             FractalConfig ultraCfg;
             ultraCfg.width = 24;
             ultraCfg.height = 18;
-            ultraCfg.SetCenter(
-                BigFloat("-1.999999999999999999999999999999999999999999999999999999999999"),
-                BigFloat("0.00000000000001"));
-            if (z < 1e20) ultraCfg.SetCenter(cx, cy);
+            if (z < 1e20)
+            {
+                ultraCfg.SetCenter(
+                    BigFloat(-2.0) + BigFloat(1e-14),
+                    BigFloat(1e-14));
+            }
+            else
+            {
+                ultraCfg.SetCenter(
+                    BigFloat(-2.0) + BigFloat::FromMantExp(1.0, -948),
+                    BigFloat::FromMantExp(1.0, -948));
+            }
             ultraCfg.zoom = z;
-            ultraCfg.maxIterations = (z < 1e20) ? 600 : 400;
+            ultraCfg.maxIterations = (z < 1e20) ? 600 : 1200;
             ultraCfg.coloringMode = ColoringMode::DistanceEstimate;
 
             std::vector<float> iters;
             engine.Compute(ultraCfg, iters);
             int escCount = 0;
+            float minEsc = 1e30f;
+            float maxEsc = -1e30f;
             for (float v : iters)
             {
                 ASSERT_TRUE(std::isfinite(v));
-                if (v >= 0.0f) ++escCount;
+                if (v >= 0.0f)
+                {
+                    ++escCount;
+                    minEsc = std::min(minEsc, v);
+                    maxEsc = std::max(maxEsc, v);
+                }
             }
             ASSERT_GT(escCount, 10);
+            ASSERT_GT(maxEsc, 0.01f);
+            ASSERT_GT(maxEsc - minEsc, 0.05f);
         }
     }
 }
@@ -1509,7 +1668,7 @@ TEST_CASE(FractalEngine, InteriorColoring_AtomDomainMinOrbitInteriorDistanceAndN
         ASSERT_LT(DecodeInteriorPotential(centerP2), DecodeInteriorPotential(rimP2));
     }
 
-    // 5. All 7 escape-time fractals + deep-zoom perturbation (1e14 & 1e285) produce valid colored interiors.
+    // 5. All 7 escape-time fractals + deep-zoom perturbation (1e14 & 1e285) produce valid, non-trivial colored interiors.
     for (InteriorColoringMode imode : { InteriorColoringMode::AtomDomain,
                                         InteriorColoringMode::MinOrbit,
                                         InteriorColoringMode::InteriorDistance })
@@ -1530,16 +1689,33 @@ TEST_CASE(FractalEngine, InteriorColoring_AtomDomainMinOrbitInteriorDistanceAndN
             std::vector<float> iters;
             engine.Compute(cfg, iters);
             int coloredInt = 0;
+            float minPot = 1e30f;
+            float maxPot = -1e30f;
             for (float v : iters)
             {
                 ASSERT_TRUE(std::isfinite(v));
                 ASSERT_FALSE(IsSolidInterior(v));
-                if (IsColoredInterior(v)) ++coloredInt;
+                if (IsColoredInterior(v))
+                {
+                    ++coloredInt;
+                    const float p = DecodeInteriorPotential(v);
+                    minPot = std::min(minPot, p);
+                    maxPot = std::max(maxPot, p);
+                }
             }
             ASSERT_GT(coloredInt, 10);
+            ASSERT_GT(maxPot - minPot, 0.05f);
         }
 
-        // Deep-zoom perturbation inside main cardioid (1e14 and ultra-deep 1e285 useDeepExpCpu).
+        // Deep-zoom perturbation inside main cardioid (1e14 and ultra-deep 1e285 useDeepExpCpu)
+        // must match EvalStandardPoint at (-0.125, 0.05), rejecting stubbed constants.
+        const float expectedCenter = detail::EvalStandardPoint(
+            FractalType::Mandelbrot, -0.125, 0.05, 120, true,
+            ColoringMode::EscapeTime, imode, logRef);
+        ASSERT_TRUE(IsColoredInterior(expectedCenter));
+        const float expectedPot = DecodeInteriorPotential(expectedCenter);
+        ASSERT_GT(expectedPot, 0.05f);
+
         for (double z : { 1e14, 1e285 })
         {
             FractalConfig deepInt;
@@ -1557,6 +1733,7 @@ TEST_CASE(FractalEngine, InteriorColoring_AtomDomainMinOrbitInteriorDistanceAndN
             {
                 ASSERT_TRUE(std::isfinite(v));
                 ASSERT_TRUE(IsColoredInterior(v));
+                ASSERT_NEAR(expectedPot, DecodeInteriorPotential(v), 0.05f);
             }
         }
     }
@@ -1599,5 +1776,86 @@ TEST_CASE(FractalEngine, InteriorColoring_AtomDomainMinOrbitInteriorDistanceAndN
         engine.Compute(n0, out0);
         engine.Compute(n1, out1);
         ASSERT_TRUE(out0 == out1);
+    }
+}
+
+TEST_CASE(FractalFormulas, DiffAbsAndDemDerivativeTrackerAccuracyAndRescaling)
+{
+    // 1. DiffAbs(A, a) == |A + a| - |A| without catastrophic cancellation for tiny |a| << |A|.
+    ASSERT_NEAR(1e-25, detail::DiffAbs(1.0, 1e-25), 1e-39);
+    ASSERT_NEAR(-1e-25, detail::DiffAbs(-1.0, 1e-25), 1e-39);
+    ASSERT_NEAR(-1e-25, detail::DiffAbs(1.0, -1e-25), 1e-39);
+    ASSERT_NEAR(1e-25, detail::DiffAbs(-1.0, -1e-25), 1e-39);
+    // Sign-crossing cases where A and A + a have opposite signs: |1 + (-2.5)| - |1| = 1.5 - 1 = 0.5.
+    ASSERT_NEAR(0.5, detail::DiffAbs(1.0, -2.5), 1e-15);
+    ASSERT_NEAR(0.5, detail::DiffAbs(-1.0, 2.5), 1e-15);
+
+    // 2. DemDerivativeTracker real-Jacobian formulas match finite-difference Jacobian for BurningShip, Tricorn, Celtic, Buffalo.
+    const double zr = -0.6, zi = 0.4;
+    const double eps = 1e-7;
+    auto stepMap = [](FractalType type, double x, double y, double& ox, double& oy)
+    {
+        const double x2 = x * x, y2 = y * y;
+        switch (type)
+        {
+        case FractalType::BurningShip: ox = x2 - y2; oy = -2.0 * std::abs(x * y); break;
+        case FractalType::Tricorn:     ox = x2 - y2; oy = -2.0 * x * y; break;
+        case FractalType::Celtic:      ox = std::abs(x2 - y2); oy = 2.0 * x * y; break;
+        case FractalType::Buffalo:     ox = std::abs(x2 - y2); oy = -2.0 * std::abs(x * y); break;
+        default: ox = x2 - y2; oy = 2.0 * x * y; break;
+        }
+    };
+    for (FractalType type : { FractalType::BurningShip, FractalType::Tricorn, FractalType::Celtic, FractalType::Buffalo })
+    {
+        ASSERT_TRUE(detail::UsesRealJacobianForDem(type));
+        detail::DemDerivativeTracker tracker;
+        tracker.Reset(type, true); // Julia mode initializes J = I so 1 step gives exact local Jacobian Df(z)
+        tracker.Step(type, zr, zi);
+
+        double fxP = 0, fyP = 0, fxM = 0, fyM = 0;
+        stepMap(type, zr + eps, zi, fxP, fyP);
+        stepMap(type, zr - eps, zi, fxM, fyM);
+        const double fdJxx = (fxP - fxM) / (2.0 * eps);
+        const double fdJyx = (fyP - fyM) / (2.0 * eps);
+
+        stepMap(type, zr, zi + eps, fxP, fyP);
+        stepMap(type, zr, zi - eps, fxM, fyM);
+        const double fdJxy = (fxP - fxM) / (2.0 * eps);
+        const double fdJyy = (fyP - fyM) / (2.0 * eps);
+
+        ASSERT_NEAR(fdJxx, tracker.jxx, 1e-6);
+        ASSERT_NEAR(fdJxy, tracker.jxy, 1e-6);
+        ASSERT_NEAR(fdJyx, tracker.jyx, 1e-6);
+        ASSERT_NEAR(fdJyy, tracker.jyy, 1e-6);
+    }
+
+    // 3. RescaleComplex & RescaleJacobian prevent overflow (>1e100 -> dzExp += 256) and underflow (<1e-100 -> dzExp -= 256).
+    {
+        detail::DemDerivativeTracker t;
+        t.Reset(FractalType::Mandelbrot, true);
+        t.dzr = 1e120;
+        t.RescaleComplex(false);
+        ASSERT_EQ(256, t.dzExp);
+        ASSERT_LT(t.dzr, 1e60);
+        ASSERT_GT(t.dzr, 1e30);
+
+        t.dzr = 1e-120;
+        t.RescaleComplex(false);
+        ASSERT_EQ(0, t.dzExp);
+        ASSERT_GT(t.dzr, 1e-60);
+    }
+    {
+        detail::DemDerivativeTracker tj;
+        tj.Reset(FractalType::BurningShip, true);
+        tj.jxx = 1e120;
+        tj.RescaleJacobian();
+        ASSERT_EQ(256, tj.dzExp);
+        ASSERT_LT(tj.jxx, 1e60);
+
+        tj.jxx = 1e-120;
+        tj.jyy = 0.0;
+        tj.RescaleJacobian();
+        ASSERT_EQ(0, tj.dzExp);
+        ASSERT_GT(tj.jxx, 1e-60);
     }
 }

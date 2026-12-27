@@ -164,14 +164,11 @@ namespace winrt::FractalStudio::implementation
             }
         }
 
-        if (AppThemeComboBox())
         {
-            const int desiredIndex = static_cast<int>(theme);
-            if (AppThemeComboBox().SelectedIndex() != desiredIndex)
-            {
-                ScopedEventSuppress suppress(m_suppressEventDepth);
-                AppThemeComboBox().SelectedIndex(desiredIndex);
-            }
+            ScopedEventSuppress suppress(m_suppressEventDepth);
+            if (ThemeSystemMenuItem()) ThemeSystemMenuItem().IsChecked(theme == Fractal::AppTheme::System);
+            if (ThemeLightMenuItem()) ThemeLightMenuItem().IsChecked(theme == Fractal::AppTheme::Light);
+            if (ThemeDarkMenuItem()) ThemeDarkMenuItem().IsChecked(theme == Fractal::AppTheme::Dark);
         }
 
         SyncWindowThemeVisuals();
@@ -198,7 +195,7 @@ namespace winrt::FractalStudio::implementation
             DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
         }
 
-        if (ThemeCycleIcon() && ThemeCycleButton())
+        if (ThemeCycleIcon() && ThemeMenuButton())
         {
             wchar_t const* glyph = L"\uE770";
             std::wstring tooltip = L"Appearance: ";
@@ -221,10 +218,10 @@ namespace winrt::FractalStudio::implementation
             {
                 glyph = L"\uE708";
             }
-            tooltip += L" \u2014 Click to switch";
+            tooltip += L" \u2014 Click to choose";
             ThemeCycleIcon().Glyph(glyph);
-            ToolTipService::SetToolTip(ThemeCycleButton(), box_value(tooltip));
-            Automation::AutomationProperties::SetName(ThemeCycleButton(), tooltip);
+            ToolTipService::SetToolTip(ThemeMenuButton(), box_value(tooltip));
+            Automation::AutomationProperties::SetName(ThemeMenuButton(), tooltip);
         }
 
         UpdatePlayStopVisual(
@@ -234,8 +231,10 @@ namespace winrt::FractalStudio::implementation
             JuliaTravelIcon(), JuliaTravelOverlayButton(), m_juliaController && m_juliaController->IsTraveling(),
             L"Start Random Julia Tour", L"Stop Random Julia Tour",
             L"Start random Julia tour", L"Stop random Julia tour");
+        SyncInspectorStatusIndicators();
         if (m_exportController) m_exportController->SyncActiveDialogTheme();
         if (m_libraryController) m_libraryController->SyncActiveDialogTheme();
+        if (m_audioController) m_audioController->SyncThemeVisuals();
     }
 
     double MainWindow::QueryRasterizationScale()
@@ -300,6 +299,95 @@ namespace winrt::FractalStudio::implementation
         ScopedEventSuppress suppress(m_suppressEventDepth);
         IterationsSlider().Value(clamped);
         IterationsValueText().Text(winrt::to_hstring(value));
+        if (QualityExpander())
+        {
+            QualityExpander().Header(box_value(
+                Fractal::FormatIterationsSummaryHeader(value, m_autoScaleIterations)));
+        }
+    }
+
+    void MainWindow::SelectInspectorTab(Fractal::InspectorTab tab, bool openSidebarIfClosed)
+    {
+        if (m_isClosed) return;
+        if (openSidebarIfClosed && !m_isSidebarVisible)
+        {
+            SetSidebarVisible(true);
+        }
+
+        m_activeInspectorTab = tab;
+
+        if (InspectorSelectorBar())
+        {
+            SelectorBarItem targetItem{ nullptr };
+            switch (tab)
+            {
+            case Fractal::InspectorTab::Color:  targetItem = ColorTabItem(); break;
+            case Fractal::InspectorTab::Motion: targetItem = MotionTabItem(); break;
+            case Fractal::InspectorTab::Audio:  targetItem = AudioTabItem(); break;
+            case Fractal::InspectorTab::Explore:
+            default:                            targetItem = ExploreTabItem(); break;
+            }
+            if (targetItem && InspectorSelectorBar().SelectedItem() != targetItem)
+            {
+                ScopedEventSuppress suppress(m_suppressEventDepth);
+                InspectorSelectorBar().SelectedItem(targetItem);
+            }
+        }
+
+        if (ExploreTabScrollViewer()) ExploreTabScrollViewer().Visibility(tab == Fractal::InspectorTab::Explore ? Visibility::Visible : Visibility::Collapsed);
+        if (ColorTabScrollViewer()) ColorTabScrollViewer().Visibility(tab == Fractal::InspectorTab::Color ? Visibility::Visible : Visibility::Collapsed);
+        if (MotionTabScrollViewer()) MotionTabScrollViewer().Visibility(tab == Fractal::InspectorTab::Motion ? Visibility::Visible : Visibility::Collapsed);
+        if (AudioTabScrollViewer()) AudioTabScrollViewer().Visibility(tab == Fractal::InspectorTab::Audio ? Visibility::Visible : Visibility::Collapsed);
+
+        if (tab == Fractal::InspectorTab::Audio && m_audioController)
+        {
+            m_audioController->RefreshSidebarMeter();
+        }
+    }
+
+    void MainWindow::SyncInspectorStatusIndicators()
+    {
+        if (m_isClosed) return;
+
+        Fractal::InspectorActiveState state{};
+        state.juliaVisible = m_juliaController && m_juliaController->IsVisible();
+        state.juliaTourRunning = m_juliaController && m_juliaController->IsTraveling();
+        state.colorCycling = m_paletteController && m_paletteController->IsAnimationRunning();
+        state.zoomAnimating = m_zoomController && m_zoomController->IsAnimating();
+        state.audioActive = m_audioController && m_audioController->IsActive();
+
+        auto tintTabIcon = [this](FontIcon const& icon, bool active, wchar_t const* brushKey)
+        {
+            if (!icon) return;
+            if (active)
+            {
+                if (auto brush = ResolveThemeBrush(brushKey))
+                {
+                    icon.Foreground(brush);
+                    return;
+                }
+            }
+            icon.ClearValue(IconElement::ForegroundProperty());
+        };
+
+        tintTabIcon(ExploreTabIcon(), state.ExploreActive(), state.juliaTourRunning ? L"PlayActionForegroundBrush" : L"HudZoomForegroundBrush");
+        tintTabIcon(ColorTabIcon(), state.ColorActive(), L"PlayActionForegroundBrush");
+        tintTabIcon(MotionTabIcon(), state.MotionActive(), L"PlayActionForegroundBrush");
+        tintTabIcon(AudioTabIcon(), state.AudioActive(), L"PlayActionForegroundBrush");
+
+        if (ActiveZoomPillText() && state.zoomAnimating && m_zoomController)
+        {
+            std::wstring label = m_zoomController->IsZoomInDirection() ? L"Zooming In " : L"Zooming Out ";
+            label += std::wstring(FormatFloat(m_zoomController->ZoomSpeed(), 1));
+            label += L"x";
+            ActiveZoomPillText().Text(label);
+        }
+
+        if (ActiveZoomPill()) ActiveZoomPill().Visibility(state.zoomAnimating ? Visibility::Visible : Visibility::Collapsed);
+        if (ActiveAudioPill()) ActiveAudioPill().Visibility(state.audioActive ? Visibility::Visible : Visibility::Collapsed);
+        if (ActiveColorCyclePill()) ActiveColorCyclePill().Visibility(state.colorCycling ? Visibility::Visible : Visibility::Collapsed);
+        if (ActiveJuliaTourPill()) ActiveJuliaTourPill().Visibility(state.juliaTourRunning ? Visibility::Visible : Visibility::Collapsed);
+        if (ActiveModesStrip()) ActiveModesStrip().Visibility(state.AnyLiveActivity() ? Visibility::Visible : Visibility::Collapsed);
     }
 
     void MainWindow::ApplyBookmark(const Fractal::BookmarkLocation& bookmark, bool selectComboIndex, int comboIndex)
@@ -339,6 +427,7 @@ namespace winrt::FractalStudio::implementation
         m_juliaController = std::make_unique<JuliaCompanionController>(*this);
         m_exportController = std::make_unique<ExportDialogController>(*this);
         m_libraryController = std::make_unique<UserLibraryController>(*this);
+        m_audioController = std::make_unique<AudioVisualizerController>(*this);
 
         {
             ScopedEventSuppress suppress(m_suppressEventDepth);
@@ -438,6 +527,7 @@ namespace winrt::FractalStudio::implementation
             self->m_colorValuesChangedRevoker.revoke();
             self->m_highContrastChangedRevoker.revoke();
             self->m_xamlRootChangedRevoker.revoke();
+            if (self->m_audioController) self->m_audioController->Shutdown();
             if (self->m_libraryController) self->m_libraryController->Shutdown();
             if (self->m_exportController) self->m_exportController->Shutdown();
             if (self->m_juliaController) self->m_juliaController->Shutdown();
@@ -453,6 +543,7 @@ namespace winrt::FractalStudio::implementation
         m_colorValuesChangedRevoker.revoke();
         m_highContrastChangedRevoker.revoke();
         m_xamlRootChangedRevoker.revoke();
+        if (m_audioController) m_audioController->Shutdown();
         if (m_libraryController) m_libraryController->Shutdown();
         if (m_exportController) m_exportController->Shutdown();
         if (m_juliaController) m_juliaController->Shutdown();
@@ -468,13 +559,6 @@ namespace winrt::FractalStudio::implementation
 
             // Load persisted user bookmarks and palettes before populating selectors
             m_libraryController->Initialize();
-
-            // Populate App Appearance Themes (System Default selected on launch)
-            for (const auto theme : Fractal::GetAllAppThemes())
-            {
-                AppThemeComboBox().Items().Append(box_value(Fractal::GetAppThemeName(theme)));
-            }
-            AppThemeComboBox().SelectedIndex(static_cast<int>(m_appTheme));
 
             // Populate Fractal Formulas
             for (const auto& type : Fractal::GetAllFractalTypes())
@@ -500,9 +584,13 @@ namespace winrt::FractalStudio::implementation
             InteriorColoringComboBox().SelectedIndex(0);
 
             m_paletteController->Initialize();
+            m_audioController->Initialize();
             m_zoomController->SyncTargetInputsFromCenter();
+            m_zoomController->SyncManualTargetVisibility();
+            SyncMaxIterationsUi(m_config.maxIterations);
         }
 
+        SelectInspectorTab(Fractal::InspectorTab::Explore, false);
         m_navHistory.Reset(CaptureNavigationSnapshot());
         UpdateNavigationHistoryButtons();
         ApplyAppTheme(m_appTheme);
@@ -1069,6 +1157,11 @@ namespace winrt::FractalStudio::implementation
         }
 
         if (IsSuppressingEvents()) return;
+        if (QualityExpander())
+        {
+            QualityExpander().Header(box_value(
+                Fractal::FormatIterationsSummaryHeader(iter, m_autoScaleIterations)));
+        }
         m_baseIterations = iter;
         m_config.maxIterations = iter;
         RenderFractal();
@@ -1085,6 +1178,11 @@ namespace winrt::FractalStudio::implementation
             m_config.maxIterations = recommended;
             SyncMaxIterationsUi(recommended);
             RenderFractal();
+        }
+        else if (QualityExpander())
+        {
+            QualityExpander().Header(box_value(
+                Fractal::FormatIterationsSummaryHeader(m_config.maxIterations, false)));
         }
         m_juliaController->RefreshSettings();
     }
@@ -1153,7 +1251,32 @@ namespace winrt::FractalStudio::implementation
     winrt::Windows::Foundation::IAsyncAction MainWindow::OnJuliaExportClick(IInspectable const&, RoutedEventArgs const&) { return m_exportController->ExportViewportAsync(true); }
     void MainWindow::OnJuliaCopyCoordsClick(IInspectable const&, RoutedEventArgs const&) { m_juliaController->OnCopyCoordsClick(); }
 
+    void MainWindow::OnThemeSystemClick(IInspectable const&, RoutedEventArgs const&) { ApplyAppTheme(Fractal::AppTheme::System); }
+    void MainWindow::OnThemeLightClick(IInspectable const&, RoutedEventArgs const&) { ApplyAppTheme(Fractal::AppTheme::Light); }
+    void MainWindow::OnThemeDarkClick(IInspectable const&, RoutedEventArgs const&) { ApplyAppTheme(Fractal::AppTheme::Dark); }
+
+    void MainWindow::OnInspectorTabSelectionChanged(SelectorBar const& sender, SelectorBarSelectionChangedEventArgs const&)
+    {
+        if (IsSuppressingEvents() || m_isClosed || !sender) return;
+        const auto selected = sender.SelectedItem();
+        if (!selected) return;
+        if (selected == ColorTabItem()) SelectInspectorTab(Fractal::InspectorTab::Color, false);
+        else if (selected == MotionTabItem()) SelectInspectorTab(Fractal::InspectorTab::Motion, false);
+        else if (selected == AudioTabItem()) SelectInspectorTab(Fractal::InspectorTab::Audio, false);
+        else SelectInspectorTab(Fractal::InspectorTab::Explore, false);
+    }
+
+    void MainWindow::OnActiveZoomPillClick(IInspectable const&, RoutedEventArgs const&) { SelectInspectorTab(Fractal::InspectorTab::Motion, true); }
+    void MainWindow::OnActiveZoomStopClick(IInspectable const&, RoutedEventArgs const&) { if (m_zoomController) m_zoomController->Stop(); }
+    void MainWindow::OnActiveAudioPillClick(IInspectable const&, RoutedEventArgs const&) { SelectInspectorTab(Fractal::InspectorTab::Audio, true); }
+    void MainWindow::OnActiveAudioStopClick(IInspectable const&, RoutedEventArgs const&) { if (m_audioController && m_audioController->IsActive()) m_audioController->Toggle(); }
+    void MainWindow::OnActiveColorCyclePillClick(IInspectable const&, RoutedEventArgs const&) { SelectInspectorTab(Fractal::InspectorTab::Color, true); }
+    void MainWindow::OnActiveColorCycleStopClick(IInspectable const&, RoutedEventArgs const&) { if (m_paletteController) m_paletteController->StopAnimationAndUncheck(); }
+    void MainWindow::OnActiveJuliaTourPillClick(IInspectable const&, RoutedEventArgs const&) { SelectInspectorTab(Fractal::InspectorTab::Explore, true); }
+    void MainWindow::OnActiveJuliaTourStopClick(IInspectable const&, RoutedEventArgs const&) { if (m_juliaController) m_juliaController->StopTravel(); }
+
     void MainWindow::OnOverlayZoomToggleClick(IInspectable const&, RoutedEventArgs const&) { m_zoomController->Toggle(); }
+    void MainWindow::OnOverlayAudioToggleClick(IInspectable const&, RoutedEventArgs const&) { m_audioController->Toggle(); }
     void MainWindow::OnUseCurrentCenterClick(IInspectable const&, RoutedEventArgs const&) { m_zoomController->SyncTargetInputsFromCenter(); }
     void MainWindow::OnRandomTargetToggleChanged(IInspectable const&, RoutedEventArgs const&) { m_zoomController->OnRandomTargetToggleChanged(); }
     void MainWindow::OnZoomDirectionInClick(IInspectable const&, RoutedEventArgs const&) { if (!IsSuppressingEvents()) m_zoomController->SetZoomDirection(true); }
@@ -1182,6 +1305,16 @@ namespace winrt::FractalStudio::implementation
     void MainWindow::OnLightAzimuthSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnLightAzimuthSliderChanged(e.NewValue()); }
     void MainWindow::OnLightElevationSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnLightElevationSliderChanged(e.NewValue()); }
     void MainWindow::OnLightStrengthSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_paletteController->OnLightStrengthSliderChanged(e.NewValue()); }
+
+    void MainWindow::OnAudioReactiveToggled(IInspectable const&, RoutedEventArgs const&) { m_audioController->OnToggleChanged(); }
+    void MainWindow::OnAudioSourceSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_audioController->OnSourceSelectionChanged(); }
+    void MainWindow::OnAudioRefreshSourcesClick(IInspectable const&, RoutedEventArgs const&) { m_audioController->OnRefreshSourcesClick(); }
+    void MainWindow::OnAudioPresetSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_audioController->OnPresetSelectionChanged(); }
+    void MainWindow::OnAudioSensitivitySliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_audioController->OnSensitivitySliderChanged(e.NewValue()); }
+    void MainWindow::OnAudioSmoothingSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& e) { m_audioController->OnSmoothingSliderChanged(e.NewValue()); }
+    void MainWindow::OnAudioTargetSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&) { m_audioController->OnTargetSliderChanged(); }
+    void MainWindow::OnViewportSpectrumToggled(IInspectable const&, RoutedEventArgs const&) { m_audioController->OnViewportSpectrumToggled(); }
+
     void MainWindow::OnStopSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { m_paletteController->OnStopSelectionChanged(); }
     void MainWindow::OnAddStopClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnAddStopClick(); }
     void MainWindow::OnRemoveStopClick(IInspectable const&, RoutedEventArgs const&) { m_paletteController->OnRemoveStopClick(); }

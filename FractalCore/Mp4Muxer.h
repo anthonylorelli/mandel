@@ -21,16 +21,35 @@ namespace Fractal::detail
         bool keyframe{};
     };
 
+    struct Mp4AudioSampleEntry
+    {
+        uint64_t offset{};
+        uint32_t bytes{};
+        uint32_t durationSamples{};
+    };
+
+    struct Mp4AudioConfig
+    {
+        uint32_t sampleRate{ 48000 };
+        uint16_t channels{ 2 };
+        uint32_t avgBitrate{ 192000 };
+        uint32_t maxBitrate{ 192000 };
+        std::vector<uint8_t> audioSpecificConfig;
+    };
+
     // ISO BMFF / MP4 container muxer with 64-bit mdat & co64 offsets,
-    // avcC / hvcC decoder configs, and explicit nclx full-range BT.709/sRGB color tags.
+    // avcC / hvcC decoder configs, optional AAC-LC (mp4a/esds) audio track,
+    // and explicit nclx full-range BT.709/sRGB color tags.
     class Mp4FileWriter
     {
     public:
         void Open(const std::wstring& path, MovieCodec codec);
         void WriteSample(const uint8_t* data, size_t size, int32_t ctsOffset, bool keyframe);
+        void WriteAudioSample(const uint8_t* data, size_t size, uint32_t durationSamples);
 
         size_t SampleCount() const noexcept { return m_entries.size(); }
         bool HasSamples() const noexcept { return !m_entries.empty(); }
+        size_t AudioSampleCount() const noexcept { return m_audioEntries.size(); }
 
         void Finalize(
             int width,
@@ -39,7 +58,8 @@ namespace Fractal::detail
             MovieCodec codec,
             const std::vector<uint8_t>& vps,
             const std::vector<uint8_t>& sps,
-            const std::vector<uint8_t>& pps);
+            const std::vector<uint8_t>& pps,
+            const Mp4AudioConfig* audioConfig = nullptr);
 
     private:
         uint64_t Pos();
@@ -58,5 +78,6 @@ namespace Fractal::detail
         std::fstream m_file;
         uint64_t m_mediaPos{};
         std::vector<Mp4SampleEntry> m_entries;
+        std::vector<Mp4AudioSampleEntry> m_audioEntries;
     };
 }

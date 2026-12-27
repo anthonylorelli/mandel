@@ -96,6 +96,7 @@ namespace winrt::FractalStudio::implementation
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_movieProgressTimer{ nullptr };
         bool m_movieSetup{ false };
         int m_movieFps{ 30 };
+        bool m_movieHasAudio{ false };
 
         std::unique_ptr<Fractal::ImageExporter> m_imageExporter;
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_imageProgressTimer{ nullptr };

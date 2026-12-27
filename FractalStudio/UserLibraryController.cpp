@@ -318,7 +318,7 @@ namespace winrt::FractalStudio::implementation
         // Snapshot current views before dialog suspension.
         const auto mainCamera = m_window.PresentationCamera();
         const bool juliaVisible = m_window.Julia().IsVisible();
-        const auto juliaCamera = juliaVisible ? m_window.Julia().CurrentConfig() : Fractal::FractalConfig{};
+        const auto juliaCamera = juliaVisible ? m_window.Julia().SnapshotBaseConfig(false) : Fractal::FractalConfig{};
         const auto paletteSnap = m_window.Palette().SnapshotSettings();
         const bool explicitIterations = !m_window.AutoScaleIterations();
 

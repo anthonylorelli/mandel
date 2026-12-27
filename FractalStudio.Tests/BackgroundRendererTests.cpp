@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "TestHarness.h"
 #include "BackgroundRenderer.h"
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -10,6 +11,32 @@ using namespace std::chrono_literals;
 
 namespace
 {
+    double FilteredPixelError(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b, int width, int height)
+    {
+        double squared = 0.0;
+        for (int y = 1; y < height - 1; ++y)
+        {
+            for (int x = 1; x < width - 1; ++x)
+            {
+                for (int shift : { 0, 8, 16 })
+                {
+                    double delta = 0.0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            const size_t i = static_cast<size_t>(y + dy) * static_cast<size_t>(width) +
+                                static_cast<size_t>(x + dx);
+                            delta += static_cast<int>((a[i] >> shift) & 255) - static_cast<int>((b[i] >> shift) & 255);
+                        }
+                    }
+                    squared += (delta * delta) / 81.0;
+                }
+            }
+        }
+        return std::sqrt(squared / ((width - 2.0) * (height - 2.0) * 3.0));
+    }
+
     struct Notifications
     {
         std::mutex mutex;
@@ -176,22 +203,83 @@ TEST_CASE(BackgroundRenderer, StopCancelsActiveWorkAndDropsPendingRequests)
 TEST_CASE(BackgroundRenderer, CancelWithoutReplacementKeepsDisplayedPixels)
 {
     Notifications notifications;
-    ControlledCompute compute;
+    std::mutex mu;
+    std::condition_variable cv;
+    int callCount = 0;
+    bool secondStarted = false;
+    bool secondFinished = false;
+    bool secondCanceled = false;
+
     BackgroundRenderer renderer([&] { notifications.Ready(); },
-        [&](const auto& config, auto& out, auto cancel) { return compute.Run(config, out, cancel); });
+        [&](const auto& config, auto& out, const std::atomic<bool>* cancel)
+        {
+            int thisCall = 0;
+            {
+                std::lock_guard lock(mu);
+                thisCall = ++callCount;
+                if (thisCall == 2)
+                {
+                    secondStarted = true;
+                    cv.notify_all();
+                }
+            }
+            if (thisCall == 2)
+            {
+                std::unique_lock lock(mu);
+                while (!cancel->load()) cv.wait_for(lock, 1ms);
+                secondCanceled = cancel->load();
+                out.assign(static_cast<size_t>(config.width) * config.height, 999.0f);
+                secondFinished = true;
+                cv.notify_all();
+                return 0.0;
+            }
+            out.assign(static_cast<size_t>(config.width) * config.height, static_cast<float>(config.zoom));
+            return config.zoom;
+        });
+
+    // 1. Render and display initial frame (zoom = 1.0)
     FractalConfig config;
-    renderer.Submit(config);
-    ASSERT_TRUE(compute.WaitStarted());
-    renderer.Cancel();
-    config.zoom = 2.0;
+    config.width = 4;
+    config.height = 4;
+    config.zoom = 1.0;
     renderer.Submit(config);
     ASSERT_TRUE(notifications.Wait(1));
-    std::vector<float> pixels;
-    auto result = renderer.TakeCompleted(pixels);
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(2.0, result->config.zoom);
+    std::vector<float> displayed;
+    auto first = renderer.TakeCompleted(displayed);
+    ASSERT_TRUE(first.has_value());
+    ASSERT_EQ(static_cast<size_t>(16), displayed.size());
+    ASSERT_EQ(1.0f, displayed.front());
+
+    // 2. Submit a second frame, wait until worker is actively running it, then Cancel() WITHOUT replacement.
+    config.zoom = 2.0;
+    renderer.Submit(config);
+    {
+        std::unique_lock lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, 5s, [&] { return secondStarted; }));
+    }
+    renderer.Cancel();
+    {
+        std::unique_lock lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, 5s, [&] { return secondFinished; }));
+        ASSERT_TRUE(secondCanceled);
+    }
+
+    // Worker must NOT publish the canceled frame and displayed pixels must remain intact.
+    std::this_thread::sleep_for(10ms);
+    ASSERT_EQ(static_cast<size_t>(1), notifications.count);
+    ASSERT_FALSE(renderer.TakeCompleted(displayed).has_value());
+    ASSERT_EQ(static_cast<size_t>(16), displayed.size());
+    ASSERT_EQ(1.0f, displayed.front());
+
+    // 3. Subsequent render after standalone Cancel() still succeeds normally.
+    config.zoom = 3.0;
+    renderer.Submit(config);
+    ASSERT_TRUE(notifications.Wait(2));
+    auto third = renderer.TakeCompleted(displayed);
+    ASSERT_TRUE(third.has_value());
+    ASSERT_EQ(3.0, third->config.zoom);
+    ASSERT_EQ(3.0f, displayed.front());
     renderer.Stop();
-    ASSERT_TRUE(compute.canceled);
 }
 
 TEST_CASE(BackgroundRenderer, ErrorsPreserveDisplayedPixelsAndWorkerCanRecover)
@@ -346,18 +434,32 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     ASSERT_TRUE(renderer.IsGpuAvailable());
     const size_t total1 = static_cast<size_t>(animCfg.width) * static_cast<size_t>(animCfg.height);
     ASSERT_EQ(total1, displayed.size());
-    for (float v : displayed)
-    {
-        ASSERT_TRUE(std::isfinite(v));
-    }
 
-    // 2. Deep perturbation frame (zoom > GpuPerturbationThreshold) renders cleanly and can be canceled/stopped
+    // GPU evaluates renderStride > 1 at full resolution, so compare against CPU renderStride = 1.
+    FractalConfig fullCpuCfg = animCfg;
+    fullCpuCfg.renderStride = 1;
+    FractalEngine cpuEngine(ExecutionMode::Automatic);
+    std::vector<float> cpuAnim;
+    cpuEngine.Compute(fullCpuCfg, cpuAnim);
+    ASSERT_EQ(total1, cpuAnim.size());
+    size_t matchedAnim = 0;
+    for (size_t i = 0; i < total1; ++i)
+    {
+        ASSERT_TRUE(std::isfinite(displayed[i]));
+        if ((displayed[i] < 0.0f && cpuAnim[i] < 0.0f) ||
+            (displayed[i] >= 0.0f && cpuAnim[i] >= 0.0f && std::abs(displayed[i] - cpuAnim[i]) < 0.1f))
+        {
+            ++matchedAnim;
+        }
+    }
+    ASSERT_GT(matchedAnim, total1 * 98 / 100);
+
+    // 2. Deep perturbation frame (zoom > GpuPerturbationThreshold) at Misiurewicz point c = i
+    //    renders rich escaping structure matching CPU deep perturbation, and can be canceled/stopped
     FractalConfig deepCfg;
     deepCfg.width = 40;
     deepCfg.height = 30;
-    deepCfg.SetCenter(
-        BigFloat("-0.743643887037158704752191506114774"),
-        BigFloat("0.131825904205311970493132056385139"));
+    deepCfg.SetCenter(BigFloat(0.0), BigFloat(1.0));
     deepCfg.zoom = 1e18;
     deepCfg.maxIterations = 1200;
     renderer.Submit(deepCfg);
@@ -365,7 +467,35 @@ TEST_CASE(BackgroundRenderer, GpuExecutionModeRendersAndCancelsCleanly)
     auto res2 = renderer.TakeCompleted(displayed, {}, &displayedSamples);
     ASSERT_TRUE(res2.has_value());
     ASSERT_FALSE(res2->error != nullptr);
-    ASSERT_EQ(static_cast<size_t>(deepCfg.width) * static_cast<size_t>(deepCfg.height), displayed.size());
+    const size_t total2 = static_cast<size_t>(deepCfg.width) * static_cast<size_t>(deepCfg.height);
+    ASSERT_EQ(total2, displayed.size());
+
+    std::vector<float> cpuDeep;
+    cpuEngine.Compute(deepCfg, cpuDeep);
+    ASSERT_EQ(total2, cpuDeep.size());
+    float minDeep = 1e30f;
+    float maxDeep = -1e30f;
+    size_t escapedDeep = 0;
+    size_t matchedDeep = 0;
+    for (size_t i = 0; i < total2; ++i)
+    {
+        const float v = displayed[i];
+        ASSERT_TRUE(std::isfinite(v));
+        if (v >= 0.0f)
+        {
+            ++escapedDeep;
+            minDeep = std::min(minDeep, v);
+            maxDeep = std::max(maxDeep, v);
+        }
+        if ((v < 0.0f && cpuDeep[i] < 0.0f) ||
+            (v >= 0.0f && cpuDeep[i] >= 0.0f && std::abs(v - cpuDeep[i]) < 0.1f))
+        {
+            ++matchedDeep;
+        }
+    }
+    ASSERT_GT(escapedDeep, total2 / 4);
+    ASSERT_GT(maxDeep - minDeep, 5.0f);
+    ASSERT_GT(matchedDeep, total2 * 98 / 100);
 
     // Rapid replacement + stop verifies clean cancellation and deep-cache invalidation
     deepCfg.zoom = 2e18;
@@ -417,8 +547,43 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
     ASSERT_EQ(gpuCount, displayedIters.size());
     ASSERT_EQ(gpuCount, displayedPixels.size());
 
-    // Verify rendered pixels are non-trivial opaque BGRA colors
-    uint32_t firstPixel = displayedPixels.front();
+    // Verify off-thread GPU pre-coloring matches synchronous TryRenderInteractiveGpuFrame bit-for-bit,
+    // and closely matches full-resolution supersampled CPU Inferno rendering.
+    FractalEngine syncGpu(ExecutionMode::Gpu, true);
+    syncGpu.SetMovieReferenceHint(0.0, &gpuCfg.hpCenterX, &gpuCfg.hpCenterY);
+    std::vector<uint32_t> syncGpuPixels;
+    std::vector<float> syncGpuIters;
+    double syncGpuMs = 0.0;
+    ASSERT_TRUE(syncGpu.TryRenderInteractiveGpuFrame(
+        gpuCfg,
+        colorReq->palette.theme,
+        colorReq->palette.frequency,
+        colorReq->palette.phaseOffset,
+        colorReq->palette.invert,
+        colorReq->palette.interiorColor,
+        &colorReq->palette.lighting,
+        colorReq->palette.histogramEqualize,
+        colorReq->fastLiveSubpixels,
+        syncGpuPixels,
+        &syncGpuIters,
+        nullptr,
+        syncGpuMs));
+    ASSERT_TRUE(syncGpuIters == displayedIters);
+    ASSERT_TRUE(syncGpuPixels == displayedPixels);
+
+    FractalConfig fullCpuCfg = gpuCfg;
+    fullCpuCfg.renderStride = 1;
+    FractalEngine cpuEngine(ExecutionMode::Automatic);
+    std::vector<float> cpuIters;
+    std::vector<SubpixelSamples> cpuSubs;
+    cpuEngine.Compute(fullCpuCfg, cpuIters, nullptr, &cpuSubs);
+    std::vector<uint32_t> expectedGpuPixels(gpuCount);
+    colorReq->palette.theme.Recolor(
+        cpuIters, expectedGpuPixels.data(), gpuCount,
+        colorReq->palette,
+        RecolorContext{ fullCpuCfg.fractalType, fullCpuCfg.width, &cpuSubs, true });
+
+    const uint32_t firstPixel = displayedPixels.front();
     bool hasDistinctColor = false;
     for (uint32_t px : displayedPixels)
     {
@@ -426,6 +591,7 @@ TEST_CASE(BackgroundRenderer, PreColoredLiveFramesDeliverPixelsOffThreadForGpuAn
         if (px != firstPixel) hasDistinctColor = true;
     }
     ASSERT_TRUE(hasDistinctColor);
+    ASSERT_LT(FilteredPixelError(expectedGpuPixels, displayedPixels, gpuCfg.width, gpuCfg.height), 6.0);
 
     // 2. CPU-fallback fractal (Newton at zoom >= 16) still pre-colors off the UI thread
     FractalConfig cpuFallbackCfg;

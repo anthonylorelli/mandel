@@ -426,7 +426,7 @@ namespace Fractal
         if (destination.empty())
             throw std::invalid_argument("Movie export destination path is empty.");
         plan.ValidateForEncoding();
-        m_planning.store(plan.autoRetarget);
+        m_planning.store(plan.autoRetarget || plan.HasAudioTrack());
         m_worker = std::thread([this, plan = std::move(plan), destination = std::move(destination)]() mutable
         { Run(std::move(plan), std::move(destination)); });
     }
@@ -475,12 +475,30 @@ namespace Fractal
     {
         try
         {
+            m_planning.store(plan.autoRetarget || plan.HasAudioTrack());
+            DecodedAudioTrack decodedAudio{};
+            if (!plan.PrepareAudioTimeline(m_cancel, plan.audioMuxEnabled ? &decodedAudio : nullptr))
+                throw Canceled{};
+
+            EncodedAacTrack encodedAudio{};
+            if (plan.HasAudioTrack() && plan.audioMuxEnabled && !decodedAudio.Empty())
+            {
+                encodedAudio = EncodeStereoPcmToAac(decodedAudio, 192000u, &m_cancel);
+                ThrowIfCanceled(m_cancel);
+            }
+            decodedAudio.interleavedPcm.clear();
+            decodedAudio.interleavedPcm.shrink_to_fit();
+
             if (!plan.PrepareAutoTargets(m_cancel)) throw Canceled{};
             m_planning.store(false);
 
             detail::ScopedStagingFile staging(destination, "Cannot create movie output");
             {
                 MovieWriter writer(staging.StagingPath(), plan.width, plan.height, plan.fps, plan.codec, &m_renderAbort);
+                if (!encodedAudio.Empty())
+                {
+                    writer.SetAudioTrack(encodedAudio);
+                }
                 FractalEngine engine(plan.useGpu ? ExecutionMode::Gpu : ExecutionMode::Automatic);
                 const double peakZoom = std::max(plan.start.zoom, plan.endZoom);
                 if (!plan.start.juliaSet)

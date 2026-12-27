@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MainWindow.g.h"
+#include "AudioVisualizerController.h"
 #include "BackgroundRenderer.h"
 #include "ExportDialogController.h"
 #include "FramePresentation.h"
@@ -65,6 +66,7 @@ namespace winrt::FractalStudio::implementation
         void OnNavigateBackClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnNavigateForwardClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnOverlayZoomToggleClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnOverlayAudioToggleClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnZoomInClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnZoomOutClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnResetViewClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -78,9 +80,19 @@ namespace winrt::FractalStudio::implementation
         void OnStartZoomClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnStopZoomClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
-        // Sidebar panel visibility & app appearance
-        void OnAppThemeSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
-        void OnThemeCycleClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        // Sidebar panel visibility, tabs & app appearance
+        void OnThemeSystemClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnThemeLightClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnThemeDarkClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnInspectorTabSelectionChanged(winrt::Microsoft::UI::Xaml::Controls::SelectorBar const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectorBarSelectionChangedEventArgs const& e);
+        void OnActiveZoomPillClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveZoomStopClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveAudioPillClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveAudioStopClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveColorCyclePillClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveColorCycleStopClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveJuliaTourPillClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnActiveJuliaTourStopClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnCloseSidebarClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnOpenSidebarClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnToggleSidebarClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -94,6 +106,11 @@ namespace winrt::FractalStudio::implementation
         void OnPasteConfigAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
         void OnImportFileAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
         void OnSaveBookmarkAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnAudioToggleAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnSelectExploreTabAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnSelectColorTabAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnSelectMotionTabAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
+        void OnSelectAudioTabAcceleratorInvoked(winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator const& sender, winrt::Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e);
 
         // Sidebar parameters
         void OnFractalTypeSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
@@ -125,6 +142,16 @@ namespace winrt::FractalStudio::implementation
         void OnLightElevationSliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
         void OnLightStrengthSliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
 
+        // Audio-Reactive Visualizer controls
+        void OnAudioReactiveToggled(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnAudioSourceSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        void OnAudioRefreshSourcesClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void OnAudioPresetSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        void OnAudioSensitivitySliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
+        void OnAudioSmoothingSliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
+        void OnAudioTargetSliderChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& e);
+        void OnViewportSpectrumToggled(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+
         // Custom Gradient Editor
         void OnStopSelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
         void OnAddStopClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -151,9 +178,15 @@ namespace winrt::FractalStudio::implementation
         int CurrentPixelWidth() const noexcept { return m_currentPixelWidth; }
         int CurrentPixelHeight() const noexcept { return m_currentPixelHeight; }
         bool IsSidebarVisible() const noexcept { return m_isSidebarVisible; }
+        bool IsAudioTabVisible() const noexcept { return m_isSidebarVisible && m_activeInspectorTab == Fractal::InspectorTab::Audio; }
+        Fractal::InspectorTab ActiveInspectorTab() const noexcept { return m_activeInspectorTab; }
+        void SelectInspectorTab(Fractal::InspectorTab tab, bool openSidebarIfClosed = false);
+        void SyncInspectorStatusIndicators();
         bool AutoScaleIterations() const noexcept { return m_autoScaleIterations; }
         int BaseIterations() const noexcept { return m_baseIterations; }
         bool IsHighContrast() const;
+        bool IsEffectiveDarkTheme() const;
+        winrt::Microsoft::UI::Xaml::Media::Brush ResolveThemeBrush(wchar_t const* resourceKey) const;
         bool IsModalDialogOpen() const noexcept;
         HWND RequireWindowHandle();
 
@@ -174,6 +207,7 @@ namespace winrt::FractalStudio::implementation
         JuliaCompanionController& Julia() noexcept { return *m_juliaController; }
         ExportDialogController& Export() noexcept { return *m_exportController; }
         UserLibraryController& Library() noexcept { return *m_libraryController; }
+        AudioVisualizerController& Audio() noexcept { return *m_audioController; }
 
         Fractal::FractalConfig PresentationCamera() const;
         void ApplyPresentationTransform();
@@ -213,9 +247,7 @@ namespace winrt::FractalStudio::implementation
             std::function<void(MainWindow&)> onCompleted);
 
     private:
-        winrt::Microsoft::UI::Xaml::Media::Brush ResolveThemeBrush(wchar_t const* resourceKey) const;
         bool QuerySystemDarkTheme() const;
-        bool IsEffectiveDarkTheme() const;
         void ApplyAppTheme(Fractal::AppTheme theme);
         void SyncWindowThemeVisuals();
         double QueryRasterizationScale();
@@ -245,6 +277,7 @@ namespace winrt::FractalStudio::implementation
         std::unique_ptr<JuliaCompanionController> m_juliaController;
         std::unique_ptr<ExportDialogController> m_exportController;
         std::unique_ptr<UserLibraryController> m_libraryController;
+        std::unique_ptr<AudioVisualizerController> m_audioController;
 
         // Main viewport render & presentation state
         std::unique_ptr<Fractal::BackgroundRenderer> m_renderer;
@@ -281,6 +314,7 @@ namespace winrt::FractalStudio::implementation
         // Window chrome, theme, DPI & lifecycle state
         bool m_isSidebarVisible{ true };
         bool m_sidebarVisibleBeforeFullScreen{ true };
+        Fractal::InspectorTab m_activeInspectorTab{ Fractal::InspectorTab::Explore };
         HWND m_hwnd{ nullptr };
         Fractal::AppTheme m_appTheme{ Fractal::AppTheme::System };
         winrt::Windows::UI::ViewManagement::UISettings m_uiSettings{ nullptr };

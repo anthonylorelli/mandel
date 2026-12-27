@@ -145,6 +145,7 @@
     <ClCompile Include="ImageExportTests.cpp" />
     <ClCompile Include="MovieCliTests.cpp" />
     <ClCompile Include="ConsoleAsciiTests.cpp" />
+    <ClCompile Include="AudioReactivityTests.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

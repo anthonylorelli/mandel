@@ -4,6 +4,7 @@
 #include "BandRenderer.h"
 #include "MovieCli.h"
 #include "PngMetadata.h"
+#include "ExportPathUtils.h"
 #include "ViewState.h"
 #include "ViewStateJson.h"
 
@@ -115,7 +116,7 @@ namespace
     int MaxChannelDiff(uint32_t a, uint32_t b)
     {
         int diff = 0;
-        for (int shift = 0; shift < 24; shift += 8)
+        for (int shift = 0; shift < 32; shift += 8)
         {
             const int ca = static_cast<int>((a >> shift) & 0xFFu);
             const int cb = static_cast<int>((b >> shift) & 0xFFu);
@@ -451,6 +452,16 @@ TEST_CASE(ImageExport, ProgressivePreviewBuilderPreservesAspectAndAveragesAccura
     ASSERT_EQ(0xFFFFFFFFu, endSnap.pixels[2]);
     ASSERT_EQ(0xFF507090u, endSnap.pixels[3]);
 
+    // Split a single preview row across two distinct 1-row bands to verify cross-band RGB accumulation.
+    ProgressiveImagePreviewBuilder splitRowPreview;
+    splitRowPreview.Reset(4, 4, 2, 2);
+    splitRowPreview.AddBand(0, 1, topBand);     // row 0 only (half of preview row 0)
+    splitRowPreview.AddBand(1, 1, topBand + 4); // row 1 completes preview row 0
+    const auto splitSnap = splitRowPreview.Snapshot();
+    ASSERT_EQ(2, splitSnap.completedRows);
+    ASSERT_EQ(0xFF405060u, splitSnap.pixels[0]);
+    ASSERT_EQ(0xFF000000u, splitSnap.pixels[1]);
+
     // 64-bit RGB accumulation must not overflow uint32_t even on a 1x1 thumbnail of >18M bright pixels
     // (15360 * 1200 * 0xFE = 4,681,728,000 > UINT32_MAX).
     ProgressiveImagePreviewBuilder singleBin;
@@ -521,11 +532,21 @@ TEST_CASE(ImageExport, StreamingPngExporterWritesExactLosslessPngAndCancelPreser
     ASSERT_EQ(96, dirH);
     ASSERT_TRUE(dirDecoded == expected);
 
-    // Verify cancellation preserves an existing file and leaves no staging files behind.
-    TempFile existingPng(L".png");
+    // Verify mid-render cancellation preserves an existing file and leaves zero .fractal-*.tmp staging files behind.
+    static std::atomic<uint64_t> cancelDirSeq{};
+    const auto cancelDir = std::filesystem::temp_directory_path() /
+        (L"fractal-cancel-dir-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++cancelDirSeq));
+    std::filesystem::create_directories(cancelDir);
+    struct DirCleanup
+    {
+        std::filesystem::path dir;
+        ~DirCleanup() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
+    } cleanup{ cancelDir };
+
+    const auto existingPath = cancelDir / L"existing.png";
     const std::string sentinel = "existing-png-sentinel";
     {
-        std::ofstream f(existingPng.path, std::ios::binary);
+        std::ofstream f(existingPath, std::ios::binary);
         f.write(sentinel.data(), static_cast<std::streamsize>(sentinel.size()));
     }
     ImagePlan slowPlan = plan;
@@ -533,14 +554,35 @@ TEST_CASE(ImageExport, StreamingPngExporterWritesExactLosslessPngAndCancelPreser
     slowPlan.height = 1080;
     slowPlan.view.maxIterations = 4000;
     {
-        ImageExporter exporter(slowPlan, existingPng.path.wstring());
+        ImageExporter exporter(slowPlan, existingPath.wstring());
+        // Wait briefly for the worker to start staging/rendering before canceling so staging cleanup is exercised.
+        const auto waitStart = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+        while (std::chrono::steady_clock::now() < waitStart)
+        {
+            const auto p = exporter.Progress();
+            if (p.completedRows > 0 || p.finished) break;
+            bool sawTmp = false;
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::directory_iterator(cancelDir, ec))
+            {
+                if (entry.path().extension() == L".tmp") { sawTmp = true; break; }
+            }
+            if (sawTmp) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         exporter.Cancel();
         ASSERT_TRUE(WaitForExporter(exporter, 30));
         const auto prog = exporter.Progress();
         ASSERT_TRUE(prog.canceled);
         ASSERT_TRUE(prog.error.empty());
     }
-    ASSERT_TRUE(ReadBytes(existingPng.path) == sentinel);
+    ASSERT_TRUE(ReadBytes(existingPath) == sentinel);
+    int remainingTmpFiles = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(cancelDir))
+    {
+        if (entry.path().extension() == L".tmp") ++remainingTmpFiles;
+    }
+    ASSERT_EQ(0, remainingTmpFiles);
 }
 
 TEST_CASE(ImageExport, CliParsesExportImagePresetsConfigAndRejectsConflicts)
@@ -629,8 +671,16 @@ TEST_CASE(ImageExport, CliParsesExportImagePresetsConfigAndRejectsConflicts)
     ASSERT_TRUE(ip.palette.histogramEqualize);
     ASSERT_TRUE(ip.palette.lighting.enabled);
     ASSERT_NEAR(90.0f, ip.palette.lighting.azimuthDeg, 1e-4f);
+    ASSERT_NEAR(35.0f, ip.palette.lighting.elevationDeg, 1e-4f);
+    ASSERT_NEAR(1.4f, ip.palette.lighting.strength, 1e-4f);
+    ASSERT_NEAR(1.5f, ip.palette.frequency, 1e-5f);
+    ASSERT_NEAR(0.2f, ip.palette.phaseOffset, 1e-5f);
+    ASSERT_TRUE(ip.palette.invert);
     ASSERT_EQ(0xFF010203u, ip.palette.interiorColor);
     ASSERT_TRUE(ip.palette.theme.CurrentPreset() == PresetTheme::Custom);
+    ASSERT_EQ(static_cast<size_t>(2), ip.palette.theme.Stops().size());
+    ASSERT_EQ(5, ip.palette.theme.Stops()[0].r);
+    ASSERT_EQ(250, ip.palette.theme.Stops()[1].r);
 
     // Reject conflicting & out-of-range arguments.
     const std::vector<std::vector<std::wstring>> invalidCases = {
@@ -1008,15 +1058,39 @@ TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissin
         ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
     }
 
-    // 4. Truncated / oversized chunk length is rejected safely without OOM.
+    // 4. Truncated / oversized chunk lengths (0x7FFFFFFF and > 0x7FFFFFFF PNG spec limit 0x80000000)
+    //    are rejected safely without OOM.
+    for (const char* lenBytes : { "\x7F\xFF\xFF\xFF", "\x80\x00\x00\x00" })
     {
         std::string badChunk;
-        badChunk.append("\x7F\xFF\xFF\xFF", 4);
+        badChunk.append(lenBytes, 4);
         badChunk.append("iTXt", 4);
         badChunk.append("short");
         const std::string pngBytes = pngSig + ihdr + badChunk;
         std::istringstream in(pngBytes, std::ios::binary);
         ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
+    }
+
+    // 4b. Compressed iTXt (compression flag = 1), corrupt tEXt CRC, and metadata placed after IEND are ignored.
+    {
+        std::string compPayload(kPngViewStateMetadataKeyword);
+        compPayload.push_back('\0');
+        compPayload.push_back('\x01'); // compressed flag = 1 (unsupported)
+        compPayload.push_back('\0');
+        compPayload.push_back('\0');
+        compPayload.push_back('\0');
+        compPayload += sampleJson;
+        std::istringstream inComp(pngSig + ihdr + makeChunk("iTXt", compPayload) + iend, std::ios::binary);
+        ASSERT_FALSE(ReadPngMetadataFromStream(inComp).has_value());
+
+        std::string badTextChunk = makeChunk("tEXt", std::string(kPngViewStateMetadataKeyword) + '\0' + sampleJson);
+        badTextChunk.back() ^= 0xAA;
+        std::istringstream inBadText(pngSig + ihdr + badTextChunk + iend, std::ios::binary);
+        ASSERT_FALSE(ReadPngMetadataFromStream(inBadText).has_value());
+
+        std::string validText = makeChunk("tEXt", std::string(kPngViewStateMetadataKeyword) + '\0' + sampleJson);
+        std::istringstream inAfterIend(pngSig + ihdr + iend + validText, std::ios::binary);
+        ASSERT_FALSE(ReadPngMetadataFromStream(inAfterIend).has_value());
     }
 
     // 5. Non-PNG bytes return false for HasPngSignature and nullopt for ReadPngMetadataFromStream.
@@ -1027,7 +1101,8 @@ TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissin
         ASSERT_FALSE(ReadPngMetadataFromStream(in).has_value());
     }
 
-    // 6. LoadViewStateJsonFromFile detects PNG vs JSON by file signature regardless of extension.
+    // 6. LoadViewStateJsonFromFile detects PNG vs JSON by file signature regardless of extension,
+    //    and rejects missing or empty files cleanly.
     {
         const std::vector<uint32_t> px(4, 0xFF445566u);
         TempFile extensionlessPng(L"");
@@ -1046,6 +1121,13 @@ TEST_CASE(ImageExport, PngMetadata_ReadsBothITXtAndTExtAndRejectsCorruptOrMissin
         const std::string loadedJson = LoadViewStateJsonFromFile(jsonFile.path, &wasJsonPng);
         ASSERT_FALSE(wasJsonPng);
         ASSERT_TRUE(loadedJson == sampleJson);
+
+        TempFile emptyFile(L".json");
+        {
+            std::ofstream out(emptyFile.path, std::ios::binary);
+        }
+        ASSERT_THROWS(LoadViewStateJsonFromFile(emptyFile.path), std::invalid_argument);
+        ASSERT_THROWS(LoadViewStateJsonFromFile(emptyFile.path.wstring() + L".missing"), std::runtime_error);
     }
 }
 
@@ -1085,10 +1167,14 @@ TEST_CASE(ImageExport, BandedDemAndInteriorColoringMatchFullFrameAndRoundTripPng
     const auto fullPixels = RenderStillImage(plan, cancel, {}, plan.height);
     const auto bandedPixels = RenderStillImage(plan, cancel, {}, 19);
     ASSERT_EQ(fullPixels.size(), bandedPixels.size());
+    std::set<uint32_t> distinctColors;
     for (size_t i = 0; i < fullPixels.size(); ++i)
     {
+        ASSERT_EQ(0xFF000000u, fullPixels[i] & 0xFF000000u);
+        distinctColors.insert(fullPixels[i]);
         ASSERT_LE(MaxChannelDiff(fullPixels[i], bandedPixels[i]), 1);
     }
+    ASSERT_GT(distinctColors.size(), static_cast<size_t>(100));
 
     // 2. Embedded PNG iTXt metadata round-trips DistanceEstimate and InteriorDistance identically.
     TempFile outPng(L".png");
@@ -1107,5 +1193,56 @@ TEST_CASE(ImageExport, BandedDemAndInteriorColoringMatchFullFrameAndRoundTripPng
     ApplyViewStateJson(extracted, restored, loadedIters);
     ASSERT_TRUE(restored.config.coloringMode == ColoringMode::DistanceEstimate);
     ASSERT_TRUE(restored.config.interiorColoringMode == InteriorColoringMode::InteriorDistance);
+}
+
+TEST_CASE(ExportPathUtils, ExtendedPathsScopedStagingAndExceptionWide)
+{
+    // 1. ToExtendedWin32Path: short path stays unprefixed, >=248 local gets \\?\, >=248 UNC gets \\?\UNC\,
+    //    and already-prefixed paths pass through unchanged.
+    const std::wstring alreadyPrefixed = L"\\\\?\\C:\\temp\\file.png";
+    ASSERT_TRUE(detail::ToExtendedWin32Path(alreadyPrefixed) == alreadyPrefixed);
+    const std::wstring shortPath = L"C:\\short.png";
+    ASSERT_TRUE(detail::ToExtendedWin32Path(shortPath) == shortPath);
+    const std::wstring longLocal = L"C:\\" + std::wstring(260, L'a') + L"\\out.png";
+    ASSERT_TRUE(detail::ToExtendedWin32Path(longLocal).rfind(L"\\\\?\\C:\\", 0) == 0);
+    const std::wstring longUnc = L"\\\\server\\share\\" + std::wstring(250, L'b') + L"\\out.png";
+    ASSERT_TRUE(detail::ToExtendedWin32Path(longUnc).rfind(L"\\\\?\\UNC\\server\\share\\", 0) == 0);
+
+    // 2. ExceptionMessageToWide handles UTF-8 messages and empty-message fallbacks cleanly.
+    const std::runtime_error utf8Err("Failed: caf\xC3\xA9");
+    ASSERT_TRUE(detail::ExceptionMessageToWide(utf8Err, L"fallback") == L"Failed: caf\u00E9");
+    const std::runtime_error emptyErr("");
+    ASSERT_TRUE(detail::ExceptionMessageToWide(emptyErr, L"fallback") == L"fallback");
+
+    // 3. ScopedStagingFile cleans up on RAII unwind without Commit, atomically replaces destination on Commit,
+    //    and treats a second Commit as a safe no-op.
+    TempFile destFile(L".dat");
+    {
+        std::ofstream orig(destFile.path, std::ios::binary);
+        orig << "original";
+    }
+    std::wstring uncommittedStagePath;
+    {
+        detail::ScopedStagingFile stage(destFile.path.wstring(), "stage");
+        uncommittedStagePath = stage.StagingPath();
+        ASSERT_TRUE(std::filesystem::exists(std::filesystem::path(uncommittedStagePath)));
+        std::ofstream out(std::filesystem::path(uncommittedStagePath), std::ios::binary);
+        out << "aborted";
+    }
+    ASSERT_FALSE(std::filesystem::exists(std::filesystem::path(uncommittedStagePath)));
+    ASSERT_TRUE(ReadBytes(destFile.path) == "original");
+
+    {
+        detail::ScopedStagingFile stage(destFile.path.wstring(), "stage");
+        const std::wstring stagePath = stage.StagingPath();
+        {
+            std::ofstream out(std::filesystem::path(stagePath), std::ios::binary);
+            out << "committed";
+        }
+        stage.Commit("commit");
+        stage.Commit("commit-twice-noop");
+        ASSERT_FALSE(std::filesystem::exists(std::filesystem::path(stagePath)));
+    }
+    ASSERT_TRUE(ReadBytes(destFile.path) == "committed");
 }
 

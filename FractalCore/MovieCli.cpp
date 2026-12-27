@@ -259,6 +259,15 @@ namespace Fractal
             L"  --motion-smoothing           Enable analytical motion-blur shutter (default)\n"
             L"  --no-motion-smoothing        Disable motion-blur shutter\n"
             L"  --cycle-speed <cycles/s>     Animate palette phase during movie (-5.0..5.0, default: 0.0)\n"
+            L"  --audio <file>               Attach audio soundtrack (.mp3/.wav/.m4a/.aac/.flac/.wma) to movie\n"
+            L"  --audio-offset <seconds>     Start offset into audio soundtrack (>= 0, default: 0.0)\n"
+            L"  --audio-preset <name>        Audio reactivity preset: beat-pulse (default), ambient,\n"
+            L"                               relief-sculpt, julia-dance\n"
+            L"  --audio-sensitivity <float>  Audio reactivity sensitivity (0.1..3.0, default: 1.0)\n"
+            L"  --audio-smoothing <float>    Audio reactivity temporal smoothing (0.0..0.92)\n"
+            L"  --audio-no-react             Mux audio soundtrack without modulating visuals\n"
+            L"  --audio-no-mux               Modulate visuals from audio without muxing audio stream\n"
+            L"  --match-audio-duration       Set movie length automatically to remaining audio duration\n"
             L"\n"
             L"View & Source Options (shared by --ascii, --export-image, and --export-movie):\n"
             L"  --config <file.json|.png>    Load view & theme from JSON or an exported PNG\n"
@@ -320,6 +329,7 @@ namespace Fractal
             L"  FractalStudio --export-image poster_16k.png --config view.json --resolution 16k --lighting\n"
             L"  FractalStudio --export-movie zoom.mp4 --bookmark \"Seahorse Valley\" --start-zoom 1 --end-zoom 85000 --duration 15\n"
             L"  FractalStudio --export-movie auto.mp4 --auto-target --resolution 4k --fps 60 --duration 30 --theme inferno\n"
+            L"  FractalStudio --export-movie music.mp4 --audio track.mp3 --audio-preset beat-pulse --match-audio-duration\n"
             L"  FractalStudio --export-movie custom.mp4 --config view.json --direction in --zoom-speed 1.5 --duration 20\n";
     }
 
@@ -349,7 +359,14 @@ namespace Fractal
         line.imbue(std::locale::classic());
         if (progress.planning)
         {
-            line << L"Planning auto-targets... | Frames: " << completed << L"/" << total
+            const wchar_t* phaseLabel = (plan.HasAudioTrack() && !plan.autoRetarget)
+                ? L"Analyzing audio soundtrack... | Frames: "
+                : L"Planning targets & audio... | Frames: ";
+            if (!plan.HasAudioTrack())
+            {
+                phaseLabel = L"Planning auto-targets... | Frames: ";
+            }
+            line << phaseLabel << completed << L"/" << total
                  << L" | Zoom: " << FormatZoomShort(zoom)
                  << L" | Elapsed: " << FormatElapsedTime(progress.elapsedSeconds);
         }

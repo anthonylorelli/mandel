@@ -121,3 +121,55 @@ TEST_CASE(Simd, CanceledFramesClearSubpixelSamples)
     engine.Compute(config, values, &cancel, &samples);
     ASSERT_TRUE(samples.empty());
 }
+
+TEST_CASE(Simd, ColoringAndInteriorModesAndNonMandelbrotDeepZoomMatchScalar)
+{
+    // Verify Automatic matches Scalar across all ColoringModes and InteriorColoringModes (including subpixels).
+    for (ColoringMode cm : GetAllColoringModes())
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 49; cfg.height = 37;
+        cfg.SetCenter(-0.7436438870371587, 0.1318259042053119);
+        cfg.zoom = 250.0;
+        cfg.maxIterations = 300;
+        cfg.coloringMode = cm;
+        AssertSameFrame(cfg, true);
+    }
+
+    for (InteriorColoringMode im : GetAllInteriorColoringModes())
+    {
+        FractalConfig cfg;
+        cfg.fractalType = FractalType::Mandelbrot;
+        cfg.width = 49; cfg.height = 37;
+        cfg.SetCenter(-0.5, 0.2);
+        cfg.zoom = 2.0;
+        cfg.maxIterations = 250;
+        cfg.interiorColoringMode = im;
+        AssertSameFrame(cfg, true);
+    }
+
+    // Non-Mandelbrot deep zoom parity (BurningShip and Tricorn at 1e20, plus BurningShip Julia).
+    for (FractalType ft : { FractalType::BurningShip, FractalType::Tricorn })
+    {
+        FractalConfig cfg;
+        cfg.fractalType = ft;
+        cfg.width = 49; cfg.height = 37;
+        cfg.SetCenter(BigFloat(-2.0) + BigFloat(1e-20), BigFloat(1e-20));
+        cfg.zoom = 1e20;
+        cfg.maxIterations = 500;
+        AssertSameFrame(cfg, true);
+    }
+
+    FractalConfig bsJulia;
+    bsJulia.fractalType = FractalType::BurningShip;
+    bsJulia.juliaSet = true;
+    bsJulia.juliaX = BigFloat(-1.75);
+    bsJulia.juliaY = BigFloat(0.03);
+    bsJulia.width = 49; bsJulia.height = 37;
+    bsJulia.SetCenter(0.0, 0.0);
+    bsJulia.zoom = 1e14;
+    bsJulia.maxIterations = 300;
+    AssertSameFrame(bsJulia, true);
+}
+

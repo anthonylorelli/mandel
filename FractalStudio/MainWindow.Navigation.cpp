@@ -52,7 +52,7 @@ namespace winrt::FractalStudio::implementation
         snap.zoom = m_config.zoom;
         if (m_juliaController && m_juliaController->IsVisible())
         {
-            const auto& jCfg = m_juliaController->CurrentConfig();
+            const auto jCfg = m_juliaController->SnapshotBaseConfig(false);
             snap.juliaVisible = true;
             snap.juliaX = jCfg.juliaX;
             snap.juliaY = jCfg.juliaY;
@@ -431,6 +431,10 @@ namespace winrt::FractalStudio::implementation
             SidebarBorder().Visibility(Visibility::Visible);
             OpenSidebarButton().Visibility(Visibility::Collapsed);
             ToggleSidebarIcon().Glyph(L"\uE8A0");
+            if (m_activeInspectorTab == Fractal::InspectorTab::Audio && m_audioController)
+            {
+                m_audioController->RefreshSidebarMeter();
+            }
         }
         else
         {
@@ -439,22 +443,6 @@ namespace winrt::FractalStudio::implementation
             OpenSidebarButton().Visibility(Visibility::Visible);
             ToggleSidebarIcon().Glyph(L"\uE89F");
         }
-    }
-
-    void MainWindow::OnAppThemeSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
-    {
-        if (IsSuppressingEvents() || !AppThemeComboBox()) return;
-        const int index = AppThemeComboBox().SelectedIndex();
-        const auto themes = Fractal::GetAllAppThemes();
-        if (index >= 0 && index < static_cast<int>(themes.size()))
-        {
-            ApplyAppTheme(themes[static_cast<size_t>(index)]);
-        }
-    }
-
-    void MainWindow::OnThemeCycleClick(IInspectable const&, RoutedEventArgs const&)
-    {
-        ApplyAppTheme(Fractal::CycleAppTheme(m_appTheme));
     }
 
     void MainWindow::OnCloseSidebarClick(IInspectable const&, RoutedEventArgs const&)
@@ -581,6 +569,51 @@ namespace winrt::FractalStudio::implementation
     {
         if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
         if (m_libraryController) m_libraryController->SaveCurrentBookmarkAsync();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnAudioToggleAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        if (m_audioController) m_audioController->Toggle();
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSelectExploreTabAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        SelectInspectorTab(Fractal::InspectorTab::Explore, true);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSelectColorTabAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        SelectInspectorTab(Fractal::InspectorTab::Color, true);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSelectMotionTabAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        SelectInspectorTab(Fractal::InspectorTab::Motion, true);
+        e.Handled(true);
+    }
+
+    void MainWindow::OnSelectAudioTabAcceleratorInvoked(
+        Input::KeyboardAccelerator const&,
+        Input::KeyboardAcceleratorInvokedEventArgs const& e)
+    {
+        if (IsModalDialogOpen() || m_exportController->IsBlockingExportActive()) return;
+        SelectInspectorTab(Fractal::InspectorTab::Audio, true);
         e.Handled(true);
     }
 }

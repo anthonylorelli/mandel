@@ -674,4 +674,92 @@ TEST_CASE(FramePresentation, HiDpiScalingAndDipTransformPreserveCursorLock)
         ASSERT_NEAR(beforeCx, afterCx, 1e-12);
         ASSERT_NEAR(beforeCy, afterCy, 1e-12);
     }
+
+    // DipDeltaToPhysical, DipCanvasToPhysicalCanvas, and PhysicalToDip handle non-finite inputs and invalid scale safely.
+    const double nanVal = std::numeric_limits<double>::quiet_NaN();
+    const double infVal = std::numeric_limits<double>::infinity();
+    ASSERT_NEAR(15.0, DipDeltaToPhysical(10.0, 1.5), 1e-12);
+    ASSERT_NEAR(10.0, DipDeltaToPhysical(10.0, -2.0), 1e-12);
+    ASSERT_EQ(0.0, DipDeltaToPhysical(nanVal, 1.5));
+    ASSERT_EQ(0.0, DipDeltaToPhysical(infVal, 1.5));
+    ASSERT_EQ(0.0, DipCanvasToPhysicalCanvas(nanVal, 1.5));
+    ASSERT_EQ(0.0, PhysicalToDip(nanVal, 1.5));
+    ASSERT_NEAR(20.0, PhysicalToDip(20.0, 0.0), 1e-12);
+}
+
+TEST_CASE(FramePresentation, InterpolateCameraNaNAndSpatialBrakingAndPacerEdgeCases)
+{
+    FractalConfig from;
+    from.width = 800;
+    from.height = 600;
+    from.zoom = 10.0;
+    from.SetCenter(-0.75, 0.125);
+
+    FractalConfig to = from;
+    to.zoom = 20.0;
+    to.SetCenter(-0.70, 0.175);
+
+    const double nanVal = std::numeric_limits<double>::quiet_NaN();
+    const double infVal = std::numeric_limits<double>::infinity();
+
+    // NaN / -inf / <=0 progress must return `from` without propagating NaN; +inf / >=1 returns `to`.
+    const auto interpNaN = InterpolateCamera(from, to, nanVal);
+    ASSERT_TRUE(std::isfinite(interpNaN.zoom));
+    ASSERT_NEAR(from.zoom, interpNaN.zoom, 1e-12);
+    ASSERT_NEAR(from.CenterX(), interpNaN.CenterX(), 1e-12);
+    ASSERT_NEAR(from.CenterY(), interpNaN.CenterY(), 1e-12);
+
+    const auto interpNegInf = InterpolateCamera(from, to, -infVal);
+    ASSERT_NEAR(from.zoom, interpNegInf.zoom, 1e-12);
+    ASSERT_NEAR(from.CenterX(), interpNegInf.CenterX(), 1e-12);
+
+    const auto interpPosInf = InterpolateCamera(from, to, infVal);
+    ASSERT_NEAR(to.zoom, interpPosInf.zoom, 1e-12);
+    ASSERT_NEAR(to.CenterX(), interpPosInf.CenterX(), 1e-12);
+
+    // DirectionalFrameBrake cushions spatial panning near left/right/top/bottom guard-band edges without blocking recovery.
+    const auto frame = AnimationRenderConfig(from);
+    const double spanX = 3.0 / from.zoom;
+    const double step = spanX / from.width;
+    const double halfPadPx = (frame.width - from.width) * 0.5;
+
+    auto nearRightEdge = from;
+    nearRightEdge.SetCenter(from.CenterX() + (halfPadPx - 8.0) * step, from.CenterY());
+    ASSERT_TRUE(FrameCoversViewport(frame, nearRightEdge));
+
+    auto panFurtherRight = nearRightEdge;
+    panFurtherRight.SetCenter(nearRightEdge.CenterX() + 4.0 * step, nearRightEdge.CenterY());
+    const double edgeBrake = DirectionalFrameBrake(frame, nearRightEdge, panFurtherRight);
+    ASSERT_LT(edgeBrake, 0.8);
+    ASSERT_GT(edgeBrake, 0.05);
+
+    auto panBackLeft = nearRightEdge;
+    panBackLeft.SetCenter(nearRightEdge.CenterX() - 4.0 * step, nearRightEdge.CenterY());
+    ASSERT_NEAR(1.0, DirectionalFrameBrake(frame, nearRightEdge, panBackLeft), 1e-12);
+
+    // PredictAnimationRenderConfig halves lead factor when an aggressive pan target exceeds immediate margin,
+    // and still covers the current camera.
+    const BigFloat farTargetX = from.hpCenterX + BigFloat(spanX * 5.0);
+    const BigFloat farTargetY = from.hpCenterY - BigFloat(spanX * 4.0);
+    const auto predExtreme = PredictAnimationRenderConfig(from, farTargetX, farTargetY, true, 4.0, 1.0, 0.25);
+    ASSERT_TRUE(FrameCoversViewport(predExtreme, from));
+
+    // ZoomMotionPacer sanitizes NaN/negative inputs and clamps PredictiveLeadSeconds.
+    ZoomMotionPacer pacer;
+    pacer.Reset(nanVal, -5.0);
+    ASSERT_NEAR(16.0, pacer.smoothedRenderMs, 1e-12);
+    ASSERT_FALSE(pacer.hasRenderEstimate);
+    ASSERT_FALSE(pacer.hasSpeed);
+
+    pacer.RecordFrameTurnaround(nanVal);
+    pacer.RecordFrameTurnaround(-10.0);
+    ASSERT_FALSE(pacer.hasRenderEstimate);
+
+    pacer.RecordFrameTurnaround(10000.0); // Clamped to 5000 ms
+    ASSERT_NEAR(5000.0, pacer.smoothedRenderMs, 1e-12);
+    ASSERT_NEAR(0.20, pacer.PredictiveLeadSeconds(), 1e-12);
+
+    const double safeSpeed = pacer.AdvanceSpeed(nanVal, nanVal, nanVal, nanVal);
+    ASSERT_TRUE(std::isfinite(safeSpeed));
+    ASSERT_EQ(0.0, safeSpeed);
 }

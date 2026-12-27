@@ -228,7 +228,7 @@ TEST_CASE(Gpu, PerturbationAndBlaShadersMatchCpuFromMidToUltraDeepZoom)
         for (float v : iters) ASSERT_EQ(-1.0f, v);
     }
 
-    // Pre-canceled token leaves subpixels empty
+    // Pre-canceled token clears any pre-existing subpixels
     {
         FractalConfig cfg;
         cfg.width = 128;
@@ -236,9 +236,10 @@ TEST_CASE(Gpu, PerturbationAndBlaShadersMatchCpuFromMidToUltraDeepZoom)
         cfg.SetCenter(-0.75, 0.1);
         cfg.zoom = 100.0;
         cfg.maxIterations = 500;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
         std::atomic<bool> cancel{ true };
         std::vector<float> iters;
-        std::vector<SubpixelSamples> subs;
+        std::vector<SubpixelSamples> subs{ { 0, 1.0f, { 1.0f, 2.0f, 3.0f, 4.0f } } };
         gpu.Compute(cfg, iters, &cancel, &subs);
         ASSERT_TRUE(subs.empty());
     }
@@ -628,14 +629,24 @@ TEST_CASE(Gpu, InteractiveStrideAndMultiPassTryComputeMatchCpu)
         CompareCpuAndGpuRender(cpu, gpu, deepBla, 4.5);
         verifyAnimMatchesFullCpu(deepBla, 4.5);
 
-        // Primary-only path (subpixelSamples == nullptr)
-        std::vector<float> gpuPrimaryOnly;
+        // Primary-only path (subpixelSamples == nullptr) must match CPU closely as well
+        std::vector<float> cpuPrimary, gpuPrimaryOnly;
+        cpu.Compute(deepBla, cpuPrimary, nullptr, nullptr);
+        ASSERT_TRUE(gpu.CanUseGpu(deepBla));
         gpu.Compute(deepBla, gpuPrimaryOnly, nullptr, nullptr);
-        ASSERT_EQ(static_cast<size_t>(deepBla.width) * static_cast<size_t>(deepBla.height), gpuPrimaryOnly.size());
-        for (float v : gpuPrimaryOnly)
+        ASSERT_EQ(cpuPrimary.size(), gpuPrimaryOnly.size());
+        size_t matchedPrimary = 0;
+        for (size_t i = 0; i < cpuPrimary.size(); ++i)
         {
-            ASSERT_TRUE(std::isfinite(v));
+            ASSERT_TRUE(std::isfinite(gpuPrimaryOnly[i]));
+            if ((cpuPrimary[i] < 0.0f && gpuPrimaryOnly[i] < 0.0f) ||
+                (cpuPrimary[i] >= 0.0f && gpuPrimaryOnly[i] >= 0.0f &&
+                 std::abs(cpuPrimary[i] - gpuPrimaryOnly[i]) <= 2.0f))
+            {
+                ++matchedPrimary;
+            }
         }
+        ASSERT_GT(matchedPrimary, cpuPrimary.size() * 95 / 100);
     }
 
     // 3. Interactive single-sync multi-pass TryCompute (maxIterations > 2048) on PerturbDeepExp (1e50)
@@ -1304,11 +1315,14 @@ TEST_CASE(Gpu, BenchmarkKeyframeOptimizationsDeepZoom)
         renderMode(true, true, &optKf);
 
         CompositeInnerKeyframe(baseKf, outerKf, innerPixels, innerKf, innerRect, cancel);
+        CompositeInnerKeyframe(spOnlyKf, outerKf, innerPixels, innerKf, innerRect, cancel);
         CompositeInnerKeyframe(optKf, outerKf, innerPixels, innerKf, innerRect, cancel);
-        std::vector<uint32_t> base1x, opt1x;
+        std::vector<uint32_t> base1x, spOnly1x, opt1x;
         const auto cam0 = p.CameraAt(static_cast<double>(pyramid.keyframes[0].firstFrame));
         ResampleKeyframeFrame(baseKf, outerKf, nullptr, nullptr, 0.0f, cam0, nullptr, base1x, cancel);
+        ResampleKeyframeFrame(spOnlyKf, outerKf, nullptr, nullptr, 0.0f, cam0, nullptr, spOnly1x, cancel);
         ResampleKeyframeFrame(optKf, outerKf, nullptr, nullptr, 0.0f, cam0, nullptr, opt1x, cancel);
+        ASSERT_LT(FilteredPixelError(base1x, spOnly1x, p.width, p.height), 2.5);
         const double err1x = FilteredPixelError(base1x, opt1x, p.width, p.height);
         ASSERT_LT(err1x, 2.5);
         if (!fullBench)
@@ -2066,6 +2080,14 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
         ASSERT_EQ(total, gpuIters.size());
         ASSERT_GT(elapsedMs, 0.0);
 
+        size_t iterSignMatches = 0;
+        for (size_t i = 0; i < total; ++i)
+        {
+            ASSERT_TRUE(std::isfinite(gpuIters[i]));
+            if ((cpuIters[i] < 0.0f) == (gpuIters[i] < 0.0f)) ++iterSignMatches;
+        }
+        ASSERT_GT(iterSignMatches, total * 95 / 100);
+
         const double err = FilteredPixelError(cpuPixels, gpuPixels, cfg.width, cfg.height);
         ASSERT_LT(err, maxErr);
     };
@@ -2126,7 +2148,7 @@ TEST_CASE(Gpu, InteractiveFusedGpuFrameMatchesCpuAcrossModesLightingAndHistogram
 TEST_CASE(Gpu, AbortedMovieFrameDoesNotBlockInteractiveGpuRendering)
 {
     FractalEngine gpu(ExecutionMode::Gpu, true);
-    if (!gpu.IsGpuAvailable()) return;
+    ASSERT_TRUE(gpu.IsGpuAvailable());
 
     FractalConfig cfg;
     cfg.width = 64;
@@ -2369,6 +2391,7 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
         cfg.zoom = zoom;
         cfg.maxIterations = maxIter;
         cfg.smooth = true;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
 
         std::vector<float> cpuIters, gpuIters;
         cpu.Compute(cfg, cpuIters);
@@ -2377,7 +2400,8 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
 
         int interiorMatches = 0;
         int escapedMatches = 0;
-        int totalEscaped = 0;
+        int totalCpuEscaped = 0;
+        int classificationMismatches = 0;
         for (size_t i = 0; i < cpuIters.size(); ++i)
         {
             ASSERT_TRUE(std::isfinite(gpuIters[i]));
@@ -2387,17 +2411,24 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
             }
             else if (cpuIters[i] >= 0.0f && gpuIters[i] >= 0.0f)
             {
-                ++totalEscaped;
+                ++totalCpuEscaped;
                 if (std::abs(cpuIters[i] - gpuIters[i]) <= 2.0f)
                 {
                     ++escapedMatches;
                 }
             }
+            else
+            {
+                if (cpuIters[i] >= 0.0f) ++totalCpuEscaped;
+                ++classificationMismatches;
+            }
         }
-        ASSERT_GT(interiorMatches + totalEscaped, 0);
-        if (totalEscaped > 0)
+        const int totalPixels = static_cast<int>(cpuIters.size());
+        ASSERT_LT(classificationMismatches, totalPixels * 5 / 100);
+        ASSERT_GT(interiorMatches + escapedMatches, totalPixels * 90 / 100);
+        if (totalCpuEscaped > 0)
         {
-            ASSERT_GT(static_cast<double>(escapedMatches) / static_cast<double>(totalEscaped), 0.90);
+            ASSERT_GT(static_cast<double>(escapedMatches) / static_cast<double>(totalCpuEscaped), 0.90);
         }
     };
 
@@ -2416,7 +2447,7 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
         4500);
 
     // 3. Extreme-zoom & escaping exterior PerturbDeepExp (zoom = 1e40 and zoom = 1e295 near MaxZoom):
-    //    escaped exterior pixels must remain finite and non-negative (never misclassified as interior).
+    //    escaped exterior pixels must match CPU reference (never misclassified as interior or zeroed).
     for (double extremeZoom : { 1e40, 1e295 })
     {
         FractalConfig cfg;
@@ -2426,14 +2457,17 @@ TEST_CASE(Gpu, MultiPassCyclePersistenceAndDeepExpThresholdRouting)
         cfg.zoom = extremeZoom;
         cfg.maxIterations = 200;
         cfg.smooth = true;
+        ASSERT_TRUE(gpu.CanUseGpu(cfg));
 
-        std::vector<float> gpuIters;
+        std::vector<float> cpuIters, gpuIters;
+        cpu.Compute(cfg, cpuIters);
         gpu.Compute(cfg, gpuIters);
-        ASSERT_EQ(static_cast<size_t>(cfg.width * cfg.height), gpuIters.size());
-        for (float v : gpuIters)
+        ASSERT_EQ(cpuIters.size(), gpuIters.size());
+        for (size_t i = 0; i < gpuIters.size(); ++i)
         {
-            ASSERT_TRUE(std::isfinite(v));
-            ASSERT_GE(v, 0.0f);
+            ASSERT_TRUE(std::isfinite(gpuIters[i]));
+            ASSERT_GT(gpuIters[i], 0.5f);
+            ASSERT_NEAR(cpuIters[i], gpuIters[i], 0.25f);
         }
     }
 }

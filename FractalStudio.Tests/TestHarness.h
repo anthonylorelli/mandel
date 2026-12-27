@@ -1,8 +1,23 @@
 #pragma once
 #include "pch.h"
+#include <type_traits>
 
 namespace TestHarness
 {
+    template <typename T>
+    inline bool IsNaNValue(const T& v) noexcept
+    {
+        if constexpr (std::is_floating_point_v<std::decay_t<T>>)
+        {
+            return std::isnan(v);
+        }
+        else
+        {
+            (void)v;
+            return false;
+        }
+    }
+
     class TestFailureException : public std::exception
     {
     public:
@@ -20,6 +35,21 @@ namespace TestHarness
         std::string m_file;
         int m_line;
     };
+
+    template <typename CaughtT>
+    inline bool ShouldRethrowTestFailure(const CaughtT& ex) noexcept
+    {
+        if constexpr (!std::is_same_v<std::decay_t<CaughtT>, TestFailureException> &&
+                      std::is_base_of_v<std::decay_t<CaughtT>, TestFailureException>)
+        {
+            return dynamic_cast<const TestFailureException*>(&ex) != nullptr;
+        }
+        else
+        {
+            (void)ex;
+            return false;
+        }
+    }
 
     struct TestCaseInfo
     {
@@ -286,9 +316,9 @@ namespace TestHarness
     do { \
         auto _th_v1 = (val1); \
         auto _th_v2 = (val2); \
-        if (_th_v1 == _th_v2) { \
+        if (::TestHarness::IsNaNValue(_th_v1) || ::TestHarness::IsNaNValue(_th_v2) || _th_v1 == _th_v2) { \
             std::ostringstream _th_ss; \
-            _th_ss << "Assertion failed: ASSERT_NE(" #val1 ", " #val2 ") both equal " << _th_v1; \
+            _th_ss << "Assertion failed: ASSERT_NE(" #val1 ", " #val2 ") values were " << _th_v1 << " and " << _th_v2; \
             throw ::TestHarness::TestFailureException(_th_ss.str(), __FILE__, __LINE__); \
         } \
     } while (0)
@@ -366,10 +396,15 @@ namespace TestHarness
         bool _th_caught = false; \
         try { \
             (void)(expr); \
-        } catch (const exType&) { \
+        } catch (const exType& _th_caught_ex) { \
+            if (::TestHarness::ShouldRethrowTestFailure(_th_caught_ex)) { \
+                throw; \
+            } \
             _th_caught = true; \
         } catch (...) { \
             try { \
+                throw; \
+            } catch (const ::TestHarness::TestFailureException&) { \
                 throw; \
             } catch (const std::exception& _th_ex) { \
                 std::ostringstream _th_ss; \

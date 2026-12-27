@@ -264,6 +264,21 @@ namespace Fractal
             std::string asciiCustomCharset;
             std::optional<AsciiColorMode> asciiColorMode;
             std::optional<bool> asciiHud;
+            std::optional<std::wstring> audioPath;
+            std::optional<double> audioOffset;
+            std::optional<AudioReactivityPreset> audioPreset;
+            std::optional<float> audioSensitivity;
+            std::optional<float> audioSmoothing;
+            bool audioNoReact{ false };
+            bool audioNoMux{ false };
+            bool matchAudioDuration{ false };
+
+            bool HasAudioFlag() const noexcept
+            {
+                return audioPath.has_value() || audioOffset.has_value() || audioPreset.has_value() ||
+                       audioSensitivity.has_value() || audioSmoothing.has_value() ||
+                       audioNoReact || audioNoMux || matchAudioDuration;
+            }
 
             bool HasAsciiOnlyFlag() const noexcept
             {
@@ -278,7 +293,7 @@ namespace Fractal
                        motionSmoothing.has_value() || cycleSpeed.has_value() ||
                        targetX.has_value() || targetY.has_value() ||
                        zoomInDirection.has_value() || zoomSpeed.has_value() || endZoom.has_value() ||
-                       autoTarget.has_value() || seed.has_value();
+                       autoTarget.has_value() || seed.has_value() || HasAudioFlag();
             }
 
             int ResolveWidth(int fallback) const noexcept
@@ -932,6 +947,59 @@ namespace Fractal
                     reader.RequireNoValue();
                     flags.asciiHud = false;
                 }
+                else if (flag == L"--audio")
+                {
+                    flags.audioPath = std::wstring(reader.ReadRequiredString("--audio"));
+                }
+                else if (flag == L"--audio-offset")
+                {
+                    flags.audioOffset = reader.ReadBoundDouble(
+                        "--audio-offset", 0.0, 86400.0,
+                        L"Invalid --audio-offset (expected >= 0 seconds): ");
+                }
+                else if (flag == L"--audio-preset")
+                {
+                    const auto val = reader.ReadRequiredString("--audio-preset");
+                    AudioReactivityPreset preset = AudioReactivityPreset::BeatPulse;
+                    if (!TryParseAudioPreset(val, preset) || preset == AudioReactivityPreset::Custom)
+                    {
+                        throw CliParseError{
+                            L"Invalid --audio-preset (expected beat-pulse, ambient, relief-sculpt, or julia-dance): " + std::wstring(val)
+                        };
+                    }
+                    flags.audioPreset = preset;
+                }
+                else if (flag == L"--audio-sensitivity")
+                {
+                    flags.audioSensitivity = reader.ReadBoundFloat(
+                        "--audio-sensitivity",
+                        AudioReactivitySettings::MinSensitivity,
+                        AudioReactivitySettings::MaxSensitivity,
+                        L"Invalid --audio-sensitivity (expected 0.1..3.0): ");
+                }
+                else if (flag == L"--audio-smoothing")
+                {
+                    flags.audioSmoothing = reader.ReadBoundFloat(
+                        "--audio-smoothing",
+                        AudioReactivitySettings::MinSmoothing,
+                        AudioReactivitySettings::MaxSmoothing,
+                        L"Invalid --audio-smoothing (expected 0.0..0.92): ");
+                }
+                else if (flag == L"--audio-no-react")
+                {
+                    reader.RequireNoValue();
+                    flags.audioNoReact = true;
+                }
+                else if (flag == L"--audio-no-mux")
+                {
+                    reader.RequireNoValue();
+                    flags.audioNoMux = true;
+                }
+                else if (flag == L"--match-audio-duration")
+                {
+                    reader.RequireNoValue();
+                    flags.matchAudioDuration = true;
+                }
                 else if (flag == L"-q" || flag == L"--quiet")
                 {
                     reader.RequireNoValue();
@@ -992,6 +1060,18 @@ namespace Fractal
                 {
                     throw CliParseError{ L"Cannot combine --auto-target with explicit --target-x or --target-y." };
                 }
+                if (flags.HasAudioFlag() && !flags.audioPath.has_value())
+                {
+                    throw CliParseError{ L"Audio reactivity/soundtrack options require --audio <file>." };
+                }
+                if (flags.audioNoReact && flags.audioNoMux)
+                {
+                    throw CliParseError{ L"Cannot combine --audio-no-react with --audio-no-mux." };
+                }
+                if (flags.matchAudioDuration && flags.duration.has_value())
+                {
+                    throw CliParseError{ L"Cannot combine --match-audio-duration with --duration." };
+                }
                 return;
             }
 
@@ -1000,6 +1080,10 @@ namespace Fractal
                 if (flags.HasAsciiOnlyFlag())
                 {
                     throw CliParseError{ L"Console ASCII options cannot be combined with --export-image." };
+                }
+                if (flags.HasAudioFlag())
+                {
+                    throw CliParseError{ L"Audio soundtrack options (--audio, --audio-preset, ...) are only supported with --export-movie." };
                 }
                 if (flags.HasMovieOrMotionFlag())
                 {
@@ -1025,6 +1109,10 @@ namespace Fractal
             }
 
             // Console ASCII mode
+            if (flags.HasAudioFlag())
+            {
+                throw CliParseError{ L"Audio soundtrack options (--audio, --audio-preset, ...) are only supported with --export-movie." };
+            }
             if (!flags.outputPath.empty() || flags.resWidth.has_value() || flags.resHeight.has_value() ||
                 flags.codec.has_value() || flags.motionSmoothing.has_value() || flags.cycleSpeed.has_value())
             {
@@ -1429,6 +1517,32 @@ namespace Fractal
             if (flags.codec) plan.codec = *flags.codec;
             if (flags.motionSmoothing) plan.motionSmoothing = *flags.motionSmoothing;
             if (flags.cycleSpeed) plan.cycleSpeed = *flags.cycleSpeed;
+
+            if (flags.audioPath)
+            {
+                plan.audioPath = *flags.audioPath;
+                plan.audioStartOffsetSeconds = flags.audioOffset.value_or(0.0);
+                plan.audioReactEnabled = !flags.audioNoReact;
+                plan.audioMuxEnabled = !flags.audioNoMux;
+                plan.audioReactivity = AudioReactivitySettings::FromPreset(
+                    flags.audioPreset.value_or(AudioReactivityPreset::BeatPulse));
+                if (flags.audioSensitivity) plan.audioReactivity.sensitivity = *flags.audioSensitivity;
+                if (flags.audioSmoothing) plan.audioReactivity.smoothing = *flags.audioSmoothing;
+                plan.audioReactivity.Sanitize();
+
+                if (flags.matchAudioDuration)
+                {
+                    const double totalDur = ProbeAudioTrackDuration(plan.audioPath);
+                    const double remaining = totalDur - plan.audioStartOffsetSeconds;
+                    if (!std::isfinite(remaining) || remaining < 0.5)
+                    {
+                        throw CliParseError{
+                            L"Could not determine remaining audio duration for --match-audio-duration: " + plan.audioPath
+                        };
+                    }
+                    plan.seconds = std::clamp(static_cast<int>(std::ceil(remaining)), 1, 3600);
+                }
+            }
 
             if (flags.endZoom)
             {

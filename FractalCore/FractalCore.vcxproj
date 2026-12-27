@@ -165,6 +165,9 @@
     <ClInclude Include="NavigationHistory.h" />
     <ClInclude Include="MovieCli.h" />
     <ClInclude Include="MovieZoomPyramid.h" />
+    <ClInclude Include="AudioReactivity.h" />
+    <ClInclude Include="AudioCapture.h" />
+    <ClInclude Include="AudioTrack.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="VideoBitstream.cpp" />
@@ -187,6 +190,9 @@
     <ClCompile Include="MovieCli.cpp" />
     <ClCompile Include="MovieZoomPyramid.cpp" />
     <ClCompile Include="MovieZoomResampler.cpp" />
+    <ClCompile Include="AudioReactivity.cpp" />
+    <ClCompile Include="AudioCapture.cpp" />
+    <ClCompile Include="AudioTrack.cpp" />
     <ClCompile Include="BackgroundRenderer.cpp" />
     <ClCompile Include="FractalCatalog.cpp" />
     <ClCompile Include="ViewportNavigation.cpp" />

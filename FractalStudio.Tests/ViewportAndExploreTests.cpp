@@ -29,17 +29,19 @@ TEST_CASE(FractalEngine, ScreenToComplex_ZoomScaling)
     const int height = 1000;
     double cx1 = 0, cy1 = 0, cx2 = 0, cy2 = 0;
 
-    // Zoom 1.0 spanX = 3.0 / 1.0 = 3.0
+    // Zoom 1.0 spanX = 3.0 / 1.0 = 3.0; 999 pixel steps = 3.0 * 999 / 1000
     FractalEngine::ScreenToComplex(0.0, 0.0, width, height, 0.0, 0.0, 1.0, cx1, cy1);
     FractalEngine::ScreenToComplex(999.0, 0.0, width, height, 0.0, 0.0, 1.0, cx2, cy2);
-    double span1 = cx2 - cx1;
+    const double span1 = cx2 - cx1;
+    ASSERT_NEAR(3.0 * 999.0 / 1000.0, span1, 1e-9);
 
-    // Zoom 2.0 spanX = 3.0 / 2.0 = 1.5
+    // Zoom 2.0 spanX = 3.0 / 2.0 = 1.5; 999 pixel steps = 1.5 * 999 / 1000
     FractalEngine::ScreenToComplex(0.0, 0.0, width, height, 0.0, 0.0, 2.0, cx1, cy1);
     FractalEngine::ScreenToComplex(999.0, 0.0, width, height, 0.0, 0.0, 2.0, cx2, cy2);
-    double span2 = cx2 - cx1;
+    const double span2 = cx2 - cx1;
+    ASSERT_NEAR(1.5 * 999.0 / 1000.0, span2, 1e-9);
 
-    ASSERT_NEAR(span1 * 0.5, span2, 1e-4);
+    ASSERT_NEAR(span1 * 0.5, span2, 1e-9);
 }
 
 TEST_CASE(FractalEngine, ScreenToComplex_AspectRatio)
@@ -51,8 +53,10 @@ TEST_CASE(FractalEngine, ScreenToComplex_AspectRatio)
     FractalEngine::ScreenToComplex(0.0, 0.0, width, height, 0.0, 0.0, 1.0, cx0, cy0);
     FractalEngine::ScreenToComplex(width - 1, height - 1, width, height, 0.0, 0.0, 1.0, cx1, cy1);
 
-    double spanX = cx1 - cx0;
-    double spanY = cy0 - cy1; // cy decreases downward
+    const double spanX = cx1 - cx0;
+    const double spanY = cy0 - cy1; // cy decreases downward
+    ASSERT_NEAR(3.0 * 799.0 / 800.0, spanX, 1e-9);
+    ASSERT_NEAR(1.5 * 399.0 / 400.0, spanY, 1e-9);
     ASSERT_NEAR(spanX * 0.5, spanY, 1e-2);
 }
 
@@ -75,8 +79,8 @@ TEST_CASE(FractalEngine, ComplexToScreen_RoundTrip)
             double outPx = 0.0, outPy = 0.0;
             FractalEngine::ComplexToScreen(cx, cy, width, height, centerX, centerY, zoom, outPx, outPy);
 
-            ASSERT_NEAR(static_cast<double>(px), outPx, 0.5);
-            ASSERT_NEAR(static_cast<double>(py), outPy, 0.5);
+            ASSERT_NEAR(static_cast<double>(px), outPx, 1e-6);
+            ASSERT_NEAR(static_cast<double>(py), outPy, 1e-6);
         }
     }
 }
@@ -187,10 +191,17 @@ TEST_CASE(FractalEngine, FractalTypeHelpers)
     const auto& types = GetAllFractalTypes();
     ASSERT_EQ(static_cast<size_t>(8), types.size());
 
+    std::vector<std::wstring> seenNames;
     for (auto type : types)
     {
-        std::wstring name = GetFractalTypeName(type);
+        const std::wstring name = GetFractalTypeName(type);
         ASSERT_FALSE(name.empty());
+        ASSERT_TRUE(name != L"Unknown");
+        for (const auto& prev : seenNames)
+        {
+            ASSERT_TRUE(name != prev);
+        }
+        seenNames.push_back(name);
     }
 }
 
@@ -205,22 +216,37 @@ TEST_CASE(FractalEngine, ZoomAndPanViewport_DeepPrecision)
     const BigFloat initialX = config.hpCenterX;
     const BigFloat initialY = config.hpCenterY;
 
-    // Zoom in off-center at (600, 150) at 1e40 magnification
+    // Zoom in off-center at (600, 150) at 1e40 magnification:
+    // step = (3.0 / 1e40) / 800 = 3.75e-43; pivot offset = (+200.5, +149.5) in complex plane -> shift = 0.5 * rel.
     FractalEngine::ZoomViewport(config, 2.0, 600.0, 150.0);
     ASSERT_NEAR(2e40, config.zoom, 1e26);
 
-    // In standard double, initialX and config.hpCenterX have the exact same double representation,
-    // but in 1024-bit BigFloat they differ by ~3.75e-41!
+    const double step1 = (3.0 / 1e40) / 800.0;
+    const double expectedShiftX = (600.0 - 399.5) * step1 * 0.5;
+    const double expectedShiftY = (299.5 - 150.0) * step1 * 0.5;
     const double shiftX = (config.hpCenterX - initialX).ToDouble();
     const double shiftY = (config.hpCenterY - initialY).ToDouble();
-    ASSERT_GT(std::abs(shiftX), 1e-42);
-    ASSERT_GT(std::abs(shiftY), 1e-42);
+    ASSERT_NEAR(expectedShiftX, shiftX, std::abs(expectedShiftX) * 1e-9);
+    ASSERT_NEAR(expectedShiftY, shiftY, std::abs(expectedShiftY) * 1e-9);
 
-    // Pan viewport by 100 pixels at 2e40 zoom
+    // Pan viewport by (+100, -50) pixels at 2e40 zoom: shiftX = -100 * step2, shiftY = -50 * step2.
     const BigFloat beforePanX = config.hpCenterX;
-    FractalEngine::PanViewport(config, beforePanX, config.hpCenterY, 100.0, -50.0);
+    const BigFloat beforePanY = config.hpCenterY;
+    FractalEngine::PanViewport(config, beforePanX, beforePanY, 100.0, -50.0);
+    const double step2 = (3.0 / 2e40) / 800.0;
     const double panDeltaX = (config.hpCenterX - beforePanX).ToDouble();
-    ASSERT_GT(std::abs(panDeltaX), 1e-42);
+    const double panDeltaY = (config.hpCenterY - beforePanY).ToDouble();
+    ASSERT_NEAR(-100.0 * step2, panDeltaX, std::abs(100.0 * step2) * 1e-9);
+    ASSERT_NEAR(-50.0 * step2, panDeltaY, std::abs(50.0 * step2) * 1e-9);
+
+    // ZoomViewport clamps to [MinZoom, MaxZoom] and ignores non-positive factors.
+    FractalConfig boundsCfg = config;
+    boundsCfg.zoom = FractalEngine::MinZoom * 1.1;
+    FractalEngine::ZoomViewport(boundsCfg, 0.01, 400.0, 300.0);
+    ASSERT_NEAR(FractalEngine::MinZoom, boundsCfg.zoom, 1e-12);
+    const double savedZoom = boundsCfg.zoom;
+    FractalEngine::ZoomViewport(boundsCfg, -2.0, 400.0, 300.0);
+    ASSERT_EQ(savedZoom, boundsCfg.zoom);
 }
 
 TEST_CASE(FractalEngine, RecommendMaxIterations_ScalesWithZoom)
@@ -228,10 +254,20 @@ TEST_CASE(FractalEngine, RecommendMaxIterations_ScalesWithZoom)
     const int iter1 = FractalEngine::RecommendMaxIterations(1.0, FractalType::Mandelbrot, 300);
     const int iter1e6 = FractalEngine::RecommendMaxIterations(1e6, FractalType::Mandelbrot, 300);
     const int iter1e20 = FractalEngine::RecommendMaxIterations(1e20, FractalType::Mandelbrot, 300);
+    const int iterExtreme = FractalEngine::RecommendMaxIterations(FractalEngine::MaxZoom, FractalType::Mandelbrot, 300);
 
     ASSERT_GE(iter1, 300);
     ASSERT_GT(iter1e6, iter1);
     ASSERT_GT(iter1e20, iter1e6);
+    ASSERT_LE(iterExtreme, 50000);
+    ASSERT_GT(iterExtreme, iter1e20);
+
+    // Newton fractal converges cubically, so recommended iterations stay much lower than Mandelbrot while scaling.
+    const int newton1 = FractalEngine::RecommendMaxIterations(1.0, FractalType::Newton, 50);
+    const int newtonDeep = FractalEngine::RecommendMaxIterations(1e20, FractalType::Newton, 50);
+    ASSERT_GE(newton1, 50);
+    ASSERT_GE(newtonDeep, newton1);
+    ASSERT_LT(newtonDeep, iter1e20);
 }
 
 TEST_CASE(FractalEngine, PanViewport_PixelShiftConsistency_AllZoomLevels)
@@ -362,7 +398,7 @@ TEST_CASE(FractalEngine, AutoExplore_RandomInterestingTargetAndRetargetOnSolid)
             cfg, iters, BigFloat(-0.7436438870371587), BigFloat(0.1318259042053119)));
     }
 
-    // 2. PickInterestingTarget selects valid boundary targets across all 4 fractal types and varies with seed
+    // 2. PickInterestingTarget selects valid boundary targets across all fractal types, is deterministic, and varies with seed
     for (FractalType type : GetAllFractalTypes())
     {
         FractalConfig cfg;
@@ -381,6 +417,23 @@ TEST_CASE(FractalEngine, AutoExplore_RandomInterestingTargetAndRetargetOnSolid)
         BigFloat tx1, ty1;
         ASSERT_TRUE(FractalEngine::PickInterestingTarget(cfg, iters, tx1, ty1, 101));
         ASSERT_FALSE(FractalEngine::ShouldRetargetZoom(cfg, iters, tx1, ty1));
+
+        // Same seed must pick the exact same target; exploring multiple seeds must discover distinct targets.
+        BigFloat txSame, tySame;
+        ASSERT_TRUE(FractalEngine::PickInterestingTarget(cfg, iters, txSame, tySame, 101));
+        ASSERT_TRUE(txSame == tx1 && tySame == ty1);
+        bool sawDifferentSeedTarget = false;
+        for (uint64_t altSeed : { 202ull, 303ull, 404ull, 505ull })
+        {
+            BigFloat txAlt, tyAlt;
+            ASSERT_TRUE(FractalEngine::PickInterestingTarget(cfg, iters, txAlt, tyAlt, altSeed));
+            if (txAlt != tx1 || tyAlt != ty1)
+            {
+                sawDifferentSeedTarget = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(sawDifferentSeedTarget);
 
         // Simulate smooth zoom + pan toward (tx1, ty1) and verify it never produces a 100% solid screen
         FractalConfig animCfg = cfg;
@@ -410,29 +463,41 @@ TEST_CASE(FractalEngine, AutoExplore_RandomInterestingTargetAndRetargetOnSolid)
             ASSERT_GT(maxExt - minExt, 2.0f);
         }
     }
+
+    // 3. All-interior buffer falls back cleanly to a bookmark target without failing.
+    {
+        FractalConfig solidCfg;
+        solidCfg.fractalType = FractalType::Mandelbrot;
+        solidCfg.width = 32;
+        solidCfg.height = 24;
+        std::vector<float> allInterior(32 * 24, -1.0f);
+        BigFloat fbX, fbY;
+        ASSERT_TRUE(FractalEngine::PickInterestingTarget(solidCfg, allInterior, fbX, fbY, 42));
+        ASSERT_TRUE(std::isfinite(fbX.ToDouble()) && std::isfinite(fbY.ToDouble()));
+    }
 }
 
 TEST_CASE(FractalEngine, ScreenToComplexAndComplexToScreen_ZeroDimensionsAreSafe)
 {
     double cx = 0.0, cy = 0.0;
     FractalEngine::ScreenToComplex(10.0, 20.0, 0, 100, -0.75, 0.25, 2.0, cx, cy);
-    ASSERT_TRUE(std::isfinite(cx));
-    ASSERT_TRUE(std::isfinite(cy));
     ASSERT_NEAR(-0.75, cx, 1e-12);
     ASSERT_NEAR(0.25, cy, 1e-12);
 
+    cx = 99.0; cy = 99.0;
     FractalEngine::ScreenToComplex(10.0, 20.0, 100, 0, -0.75, 0.25, 2.0, cx, cy);
-    ASSERT_TRUE(std::isfinite(cx));
-    ASSERT_TRUE(std::isfinite(cy));
+    ASSERT_NEAR(-0.75, cx, 1e-12);
+    ASSERT_NEAR(0.25, cy, 1e-12);
 
     double px = -1.0, py = -1.0;
     FractalEngine::ComplexToScreen(-0.5, 0.1, 0, 100, -0.75, 0.25, 2.0, px, py);
-    ASSERT_TRUE(std::isfinite(px));
-    ASSERT_TRUE(std::isfinite(py));
+    ASSERT_EQ(0.0, px);
+    ASSERT_EQ(0.0, py);
 
+    px = -1.0; py = -1.0;
     FractalEngine::ComplexToScreen(-0.5, 0.1, 100, 0, -0.75, 0.25, 2.0, px, py);
-    ASSERT_TRUE(std::isfinite(px));
-    ASSERT_TRUE(std::isfinite(py));
+    ASSERT_EQ(0.0, px);
+    ASSERT_EQ(0.0, py);
 }
 
 TEST_CASE(ViewportTransform, PixelCenterAndCanvasPointRoundTripsAndRenderZoomFloor)
@@ -757,4 +822,49 @@ TEST_CASE(NavigationHistory, DeepZoomBigFloatEquivalenceAndJuliaState)
     auto beforeJulia = hist.GoBack();
     ASSERT_TRUE(beforeJulia.has_value());
     ASSERT_FALSE(beforeJulia->juliaVisible);
+}
+
+TEST_CASE(NavigationHistory, EdgeCasesClearAndEquivalenceBounds)
+{
+    NavigationHistory hist;
+    ASSERT_TRUE(hist.Current() == nullptr);
+    ASSERT_EQ(static_cast<size_t>(0), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(0), hist.CurrentIndex());
+
+    // Recording directly into an empty history initializes entry 0 cleanly.
+    NavigationSnapshot s0{};
+    s0.zoom = 1.0;
+    ASSERT_TRUE(hist.Record(s0, NavigationCommitKind::CoalescedZoom, 1000));
+    ASSERT_EQ(static_cast<size_t>(1), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(0), hist.CurrentIndex());
+    ASSERT_TRUE(hist.Current() != nullptr);
+
+    NavigationSnapshot s1 = s0;
+    s1.zoom = 2.0;
+    ASSERT_TRUE(hist.Record(s1, NavigationCommitKind::CoalescedZoom, 1100));
+    ASSERT_EQ(static_cast<size_t>(2), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(1), hist.CurrentIndex());
+
+    // Negative timestamp delta (clock jump backwards) must NOT coalesce into the previous entry.
+    NavigationSnapshot s2 = s1;
+    s2.zoom = 3.0;
+    ASSERT_TRUE(hist.Record(s2, NavigationCommitKind::CoalescedZoom, 900));
+    ASSERT_EQ(static_cast<size_t>(3), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(2), hist.CurrentIndex());
+
+    // Clear resets entries, cursor, and navigation state.
+    hist.Clear();
+    ASSERT_EQ(static_cast<size_t>(0), hist.Size());
+    ASSERT_EQ(static_cast<size_t>(0), hist.CurrentIndex());
+    ASSERT_TRUE(hist.Current() == nullptr);
+    ASSERT_FALSE(hist.CanGoBack());
+    ASSERT_FALSE(hist.CanGoForward());
+
+    // Non-finite zoom and invalid scale fail equivalence helpers cleanly.
+    const double nanVal = std::numeric_limits<double>::quiet_NaN();
+    ASSERT_FALSE(NavigationSnapshot::NearlyEqualZoom(nanVal, 1.0));
+    ASSERT_FALSE(NavigationSnapshot::NearlyEqualZoom(1.0, std::numeric_limits<double>::infinity()));
+    ASSERT_FALSE(NavigationSnapshot::NearlyEqualCoord(BigFloat(0.0), BigFloat(1e-12), 0.0));
+    ASSERT_FALSE(NavigationSnapshot::NearlyEqualCoord(BigFloat(0.0), BigFloat(1e-12), nanVal));
+    ASSERT_TRUE(NavigationSnapshot::NearlyEqualCoord(BigFloat(0.5), BigFloat(0.5), nanVal)); // Exact equality fast path
 }

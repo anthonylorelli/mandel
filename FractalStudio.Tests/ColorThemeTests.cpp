@@ -19,10 +19,17 @@ TEST_CASE(ColorTheme, Presets_CountAndNames)
     const auto& presets = GetAllPresets();
     ASSERT_GE(static_cast<int>(presets.size()), 8);
 
+    std::vector<std::wstring> seenNames;
     for (auto preset : presets)
     {
-        std::wstring name = GetPresetName(preset);
+        const std::wstring name = GetPresetName(preset);
         ASSERT_FALSE(name.empty());
+        ASSERT_TRUE(name != L"Unknown");
+        for (const auto& prev : seenNames)
+        {
+            ASSERT_TRUE(name != prev);
+        }
+        seenNames.push_back(name);
     }
 }
 
@@ -55,34 +62,77 @@ TEST_CASE(ColorTheme, Lut_Generation)
 
     ASSERT_EQ(ColorTheme::LUT_SIZE, lut.size());
 
-    // All colors must have fully opaque alpha (0xFF in the upper 8 bits)
+    // All colors must have fully opaque alpha (0xFF in the upper 8 bits) and span distinct hues.
+    uint32_t firstColor = lut.front();
+    bool hasVariation = false;
     for (uint32_t color : lut)
     {
         uint32_t alpha = (color >> 24) & 0xFF;
         ASSERT_EQ(0xFFu, alpha);
+        if (color != firstColor) hasVariation = true;
     }
+    ASSERT_TRUE(hasVariation);
+
+    // Exact BGRA layout, endpoint fidelity, linear sRGB midpoint, and AverageRgb verification.
+    ColorTheme custom;
+    custom.SetStops({ { 0.0f, 255, 0, 128 }, { 1.0f, 0, 255, 64 } });
+    ASSERT_EQ(0xFFFF0080u, custom.Lut().front());
+    ASSERT_EQ(0xFF00FF40u, custom.Lut().back());
+    const uint32_t mid = custom.Lut()[ColorTheme::LUT_SIZE / 2];
+    ASSERT_LE(std::abs(static_cast<int>((mid >> 16) & 0xFFu) - 128), 1);
+    ASSERT_LE(std::abs(static_cast<int>((mid >> 8) & 0xFFu) - 128), 1);
+    ASSERT_LE(std::abs(static_cast<int>(mid & 0xFFu) - 96), 1);
+
+    const uint32_t avg = custom.AverageRgb();
+    ASSERT_EQ(0u, (avg >> 24) & 0xFFu);
+    ASSERT_LE(std::abs(static_cast<int>((avg >> 16) & 0xFFu) - 128), 2);
+    ASSERT_LE(std::abs(static_cast<int>((avg >> 8) & 0xFFu) - 128), 2);
+    ASSERT_LE(std::abs(static_cast<int>(avg & 0xFFu) - 96), 2);
 }
 
 TEST_CASE(ColorTheme, CustomStops_AddRemoveUpdate)
 {
     ColorTheme theme(PresetTheme::Monochrome);
-    size_t initialStops = theme.Stops().size();
+    const size_t initialStops = theme.Stops().size();
+    const uint32_t initialMidLut = theme.Lut()[ColorTheme::LUT_SIZE / 2];
 
-    // Add stop
+    // Add stop and verify LUT updates immediately.
     theme.AddStop(0.5f, 255, 0, 128);
     ASSERT_EQ(initialStops + 1, theme.Stops().size());
     ASSERT_EQ(static_cast<int>(PresetTheme::Custom), static_cast<int>(theme.CurrentPreset()));
+    const uint32_t afterAddMidLut = theme.Lut()[ColorTheme::LUT_SIZE / 2];
+    ASSERT_NE(initialMidLut, afterAddMidLut);
 
-    // Update stop
-    size_t lastIdx = theme.Stops().size() - 1;
-    theme.UpdateStop(lastIdx, 0.5f, 100, 200, 50);
-    ASSERT_EQ(100, theme.Stops()[lastIdx].r);
-    ASSERT_EQ(200, theme.Stops()[lastIdx].g);
-    ASSERT_EQ(50, theme.Stops()[lastIdx].b);
+    // Update stop with a new position and RGB color and verify LUT reflects the update.
+    size_t addedIdx = 0;
+    for (size_t i = 0; i < theme.Stops().size(); ++i)
+    {
+        if (theme.Stops()[i].r == 255 && theme.Stops()[i].g == 0 && theme.Stops()[i].b == 128)
+        {
+            addedIdx = i;
+            break;
+        }
+    }
+    theme.UpdateStop(addedIdx, 0.75f, 100, 200, 50);
+    bool foundUpdated = false;
+    size_t updatedIdx = 0;
+    for (size_t i = 0; i < theme.Stops().size(); ++i)
+    {
+        if (theme.Stops()[i].r == 100 && theme.Stops()[i].g == 200 && theme.Stops()[i].b == 50)
+        {
+            ASSERT_NEAR(0.75f, theme.Stops()[i].position, 1e-5f);
+            foundUpdated = true;
+            updatedIdx = i;
+            break;
+        }
+    }
+    ASSERT_TRUE(foundUpdated);
+    ASSERT_NE(afterAddMidLut, theme.Lut()[ColorTheme::LUT_SIZE / 2]);
 
-    // Remove stop
-    theme.RemoveStop(lastIdx);
+    // Remove stop and verify LUT restores.
+    theme.RemoveStop(updatedIdx);
     ASSERT_EQ(initialStops, theme.Stops().size());
+    ASSERT_EQ(initialMidLut, theme.Lut()[ColorTheme::LUT_SIZE / 2]);
 
     // Should not allow removing below 2 stops
     while (theme.Stops().size() > 2)
@@ -121,18 +171,37 @@ TEST_CASE(ColorTheme, Recolor_CyclicLUT)
     // Baseline coloring
     pal.theme.Recolor(iterBuffer, pixelsA.data(), pixelsA.size(), pal);
 
-    // Phase shifted coloring should produce different colors
+    // Phase shifted coloring should produce different colors across all samples
     PaletteSettings shifted = pal;
     shifted.phaseOffset = 0.5f;
     pal.theme.Recolor(iterBuffer, pixelsB.data(), pixelsB.size(), shifted);
+    for (size_t i = 0; i < iterBuffer.size(); ++i)
+    {
+        ASSERT_NE(pixelsA[i], pixelsB[i]);
+    }
 
-    ASSERT_NE(pixelsA[0], pixelsB[0]);
+    // Phase periodicity: +1.0 and -1.0 phase offset wrap back identically to 0.0
+    std::vector<uint32_t> pixelsWrapPos(3, 0), pixelsWrapNeg(3, 0);
+    PaletteSettings wrapPos = pal; wrapPos.phaseOffset = 1.0f;
+    PaletteSettings wrapNeg = pal; wrapNeg.phaseOffset = -1.0f;
+    pal.theme.Recolor(iterBuffer, pixelsWrapPos.data(), pixelsWrapPos.size(), wrapPos);
+    pal.theme.Recolor(iterBuffer, pixelsWrapNeg.data(), pixelsWrapNeg.size(), wrapNeg);
+    ASSERT_TRUE(pixelsA == pixelsWrapPos);
+    ASSERT_TRUE(pixelsA == pixelsWrapNeg);
+
+    // Frequency scaling changes palette mapping across samples
+    std::vector<uint32_t> pixelsFreq(3, 0);
+    PaletteSettings doubleFreq = pal;
+    doubleFreq.frequency = 2.0f;
+    pal.theme.Recolor(iterBuffer, pixelsFreq.data(), pixelsFreq.size(), doubleFreq);
+    ASSERT_FALSE(pixelsA == pixelsFreq);
 
     // Inverted coloring should also differ
     std::vector<uint32_t> pixelsInv(3, 0);
     PaletteSettings inverted = pal;
     inverted.invert = true;
     pal.theme.Recolor(iterBuffer, pixelsInv.data(), pixelsInv.size(), inverted);
+    ASSERT_FALSE(pixelsA == pixelsInv);
     ASSERT_NE(pixelsA[0], pixelsInv[0]);
 }
 
@@ -165,15 +234,17 @@ TEST_CASE(ColorTheme, GeneratePreview_SizeAndContent)
 
     theme.GeneratePreview(preview.data(), width);
 
-    // Preview should be fully populated with non-zero opaque pixels
+    // Preview should be fully populated with opaque pixels matching the theme's LUT endpoints and progression.
     for (uint32_t p : preview)
     {
         uint32_t alpha = (p >> 24) & 0xFF;
         ASSERT_EQ(0xFFu, alpha);
     }
 
-    // Start of preview should differ from end of preview
+    ASSERT_EQ(theme.Lut().front(), preview.front());
+    ASSERT_EQ(theme.Lut().back(), preview.back());
     ASSERT_NE(preview.front(), preview.back());
+    ASSERT_NE(preview.front(), preview[width / 2]);
 }
 
 TEST_CASE(ColorTheme, GeneratePreview_SinglePixelAndEmpty)
@@ -191,14 +262,24 @@ TEST_CASE(ColorTheme, Recolor_HorizontalNeighborsStayWithinRows)
 {
     PaletteSettings pal{};
     pal.theme.SetPreset(PresetTheme::Monochrome);
-    // Each row has a flat plateau at both ends. Only the unrelated next row's first
-    // pixel differs at the scanline seam, so it must not blur the preceding pixel.
+    // Each row has a flat plateau at both ends (or alternates across rows for width == 1).
+    // Only the unrelated next row's first pixel differs at the scanline seam, so it must not blur the preceding pixel.
     for (int width : { 1, 8, 11 })
     {
         std::vector<float> iterations(64 * width, 10.0f);
-        for (size_t i = 0; i < iterations.size(); ++i)
+        if (width == 1)
         {
-            if (i % static_cast<size_t>(width) < static_cast<size_t>(width / 2)) iterations[i] = 10000.0f;
+            for (size_t r = 32; r < iterations.size(); ++r)
+            {
+                iterations[r] = 10000.0f;
+            }
+        }
+        else
+        {
+            for (size_t i = 0; i < iterations.size(); ++i)
+            {
+                if (i % static_cast<size_t>(width) < static_cast<size_t>(width / 2)) iterations[i] = 10000.0f;
+            }
         }
         std::vector<uint32_t> pixels(iterations.size());
         pal.theme.Recolor(iterations, pixels.data(), pixels.size(), pal,
@@ -206,9 +287,19 @@ TEST_CASE(ColorTheme, Recolor_HorizontalNeighborsStayWithinRows)
         std::vector<float> flat{ 10.0f };
         uint32_t expected = 0;
         pal.theme.Recolor(flat, &expected, 1, pal);
-        for (size_t i = width - 1; i < pixels.size(); i += width)
+        if (width == 1)
         {
-            ASSERT_EQ(expected, pixels[i]);
+            // Rows 0..30 have identical vertical neighbors (10.0f) and no horizontal neighbors, so they match flat 10.0f;
+            // row 31 intentionally filters against its vertical neighbor (row 32 = 10000.0f).
+            for (size_t r = 0; r < 31; ++r) ASSERT_EQ(expected, pixels[r]);
+            ASSERT_NE(expected, pixels[31]);
+        }
+        else
+        {
+            for (size_t i = width - 1; i < pixels.size(); i += static_cast<size_t>(width))
+            {
+                ASSERT_EQ(expected, pixels[i]);
+            }
         }
     }
 }
@@ -336,15 +427,25 @@ TEST_CASE(ColorTheme, DirectionalLighting_OptionalReliefAsymmetryInteriorAndNewt
     }
 
     const uint32_t interiorColor = 0xFF010203u;
-    std::vector<uint32_t> flatNull(W * H), flatOff(W * H), litNW(W * H), litSE(W * H);
+    std::vector<uint32_t> flatOff(W * H), flatDisabledStrength(W * H), flatZeroStrength(W * H), litNW(W * H), litSE(W * H);
 
     PaletteSettings palFlat{};
     palFlat.theme = grayTheme;
     palFlat.interiorColor = interiorColor;
-    grayTheme.Recolor(hill, flatNull.data(), hill.size(), palFlat, RecolorContext{ FractalType::Mandelbrot, W });
-    palFlat.lighting.enabled = false;
     grayTheme.Recolor(hill, flatOff.data(), hill.size(), palFlat, RecolorContext{ FractalType::Mandelbrot, W });
-    ASSERT_TRUE(flatNull == flatOff);
+
+    PaletteSettings palDisabledWithStrength = palFlat;
+    palDisabledWithStrength.lighting.enabled = false;
+    palDisabledWithStrength.lighting.strength = 2.0f;
+    grayTheme.Recolor(hill, flatDisabledStrength.data(), hill.size(), palDisabledWithStrength, RecolorContext{ FractalType::Mandelbrot, W });
+    ASSERT_TRUE(flatOff == flatDisabledStrength);
+
+    PaletteSettings palEnabledZeroStrength = palFlat;
+    palEnabledZeroStrength.lighting.enabled = true;
+    palEnabledZeroStrength.lighting.strength = 0.0f;
+    ASSERT_FALSE(palEnabledZeroStrength.lighting.IsActive());
+    grayTheme.Recolor(hill, flatZeroStrength.data(), hill.size(), palEnabledZeroStrength, RecolorContext{ FractalType::Mandelbrot, W });
+    ASSERT_TRUE(flatOff == flatZeroStrength);
 
     DirectionalLightingParams nw{};
     nw.enabled = true;
@@ -519,8 +620,19 @@ TEST_CASE(ColorTheme, HistogramEqualization_ExpandsNarrowDynamicRangePreservesIn
     // 2. Uniform or all-interior buffers produce valid == false and safely fall back to standard coloring.
     std::vector<float> uniform(64, 42.0f);
     ASSERT_FALSE(ColorTheme::BuildHistogramCdf(uniform, uniform.size()).valid);
+    std::vector<uint32_t> uniformStd(64), uniformHist(64);
+    mono.Recolor(uniform, uniformStd.data(), uniform.size(), monoStd, RecolorContext{ FractalType::Mandelbrot, 8, nullptr, false });
+    mono.Recolor(uniform, uniformHist.data(), uniform.size(), monoHist, RecolorContext{ FractalType::Mandelbrot, 8, nullptr, false });
+    ASSERT_TRUE(uniformStd == uniformHist);
+
     std::vector<float> allInterior(64, -1.0f);
     ASSERT_FALSE(ColorTheme::BuildHistogramCdf(allInterior, allInterior.size()).valid);
+    std::vector<uint32_t> allIntHist(64);
+    mono.Recolor(allInterior, allIntHist.data(), allInterior.size(), monoHist, RecolorContext{ FractalType::Mandelbrot, 8, nullptr, false });
+    for (uint32_t px : allIntHist)
+    {
+        ASSERT_EQ(interiorColor, px);
+    }
 
     // Non-finite lookup inputs must return 0.0f without undefined behavior.
     ASSERT_EQ(0.0f, cdf.Lookup(std::numeric_limits<float>::quiet_NaN()));
@@ -793,15 +905,48 @@ TEST_CASE(ColorTheme, CosinePresetsAndHarmoniousRandomizerProduceValidCyclicPale
         ASSERT_EQ(static_cast<size_t>(17), stops.size());
         ASSERT_NEAR(0.0f, stops.front().position, 1e-5f);
         ASSERT_NEAR(1.0f, stops.back().position, 1e-5f);
-        // Seamlessly cyclic: start and end colors match within rounding.
+        // Seamlessly cyclic: start and end colors match within rounding, while intermediate stops vary.
         ASSERT_LE(std::abs(static_cast<int>(stops.front().r) - static_cast<int>(stops.back().r)), 2);
         ASSERT_LE(std::abs(static_cast<int>(stops.front().g) - static_cast<int>(stops.back().g)), 2);
         ASSERT_LE(std::abs(static_cast<int>(stops.front().b) - static_cast<int>(stops.back().b)), 2);
+        bool hasIntermediateVariation = false;
+        for (size_t i = 1; i + 1 < stops.size(); ++i)
+        {
+            if (std::abs(static_cast<int>(stops[i].r) - static_cast<int>(stops.front().r)) > 15 ||
+                std::abs(static_cast<int>(stops[i].g) - static_cast<int>(stops.front().g)) > 15 ||
+                std::abs(static_cast<int>(stops[i].b) - static_cast<int>(stops.front().b)) > 15)
+            {
+                hasIntermediateVariation = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(hasIntermediateVariation);
 
         ColorTheme t;
         t.SetStops(stops);
         ASSERT_EQ(ColorTheme::LUT_SIZE, t.Lut().size());
     }
+
+    // Analytic cosine formula check: a=(0.5,0.5,0.5), b=(0.5,0.5,0.5), c=(1,1,1), d=(0,0.25,0.5)
+    // At t=0: cos(0)=1 -> R=255; cos(pi/2)=0 -> G=128; cos(pi)=-1 -> B=0.
+    // At t=0.5: cos(pi)=-1 -> R=0; cos(3pi/2)=0 -> G=128; cos(2pi)=1 -> B=255.
+    CosinePaletteParams analytic{};
+    analytic.offset = { 0.5f, 0.5f, 0.5f };
+    analytic.amplitude = { 0.5f, 0.5f, 0.5f };
+    analytic.frequency = { 1.0f, 1.0f, 1.0f };
+    analytic.phase = { 0.0f, 0.25f, 0.5f };
+    const auto analyticStops = SampleCosinePalette(analytic, 5);
+    ASSERT_EQ(static_cast<size_t>(5), analyticStops.size());
+    ASSERT_EQ(255, analyticStops[0].r);
+    ASSERT_LE(std::abs(static_cast<int>(analyticStops[0].g) - 128), 1);
+    ASSERT_EQ(0, analyticStops[0].b);
+    ASSERT_EQ(0, analyticStops[2].r);
+    ASSERT_LE(std::abs(static_cast<int>(analyticStops[2].g) - 128), 1);
+    ASSERT_EQ(255, analyticStops[2].b);
+
+    // sampleCount < 2 clamps cleanly to at least 2 stops.
+    const auto clampedStops = SampleCosinePalette(analytic, 1);
+    ASSERT_GE(static_cast<int>(clampedStops.size()), 2);
 
     // Harmonious randomizer is deterministic per seed, varies across seeds, and produces valid cyclic stops.
     const auto g1 = GenerateHarmoniousPalette(42);
@@ -852,8 +997,9 @@ TEST_CASE(ColorTheme, CosinePresetsAndHarmoniousRandomizerProduceValidCyclicPale
 
 TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalformed)
 {
-    // 1. Fractint .map format (RGB triplets with optional trailing comment text).
+    // 1. Fractint .map format (UTF-8 BOM, comments, RGB triplets, and >1024-entry subsampling).
     const std::string mapText =
+        "\xEF\xBB\xBF"
         "  0   0  32  ; deep navy\n"
         " 30 144 255\n"
         "255 215   0\n"
@@ -869,8 +1015,22 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
     ASSERT_EQ(255, mapPal.stops[3].g);
     ASSERT_EQ(255, mapPal.stops[3].b);
 
+    // Large .map exceeding kMaxGradientStops is subsampled while preserving exact endpoints.
+    std::string bigMap;
+    bigMap.reserve(24000);
+    for (int i = 0; i < 1500; ++i)
+    {
+        const int r = (i == 0) ? 12 : (i == 1499 ? 241 : (i % 256));
+        bigMap += std::to_string(r) + " 100 200\n";
+    }
+    const auto bigMapPals = ParseFractintMap(bigMap, L"BigMap");
+    ASSERT_EQ(static_cast<size_t>(1), bigMapPals.size());
+    ASSERT_LE(bigMapPals[0].stops.size(), kMaxGradientStops);
+    ASSERT_EQ(12, bigMapPals[0].stops.front().r);
+    ASSERT_EQ(241, bigMapPals[0].stops.back().r);
+
     // 2. Ultra Fractal .ugr format: multi-gradient collection, comment containing 'gradient:',
-    //    0x00BBGGRR BGR decoding, negative/wrap index handling, and skipping trailing opacity: section.
+    //    0x00BBGGRR BGR decoding, negative & >=400 wrap index handling, and skipping trailing opacity: section.
     const std::string ugrText =
         "FirstGrad {\n"
         "; gradient: comment that must be ignored\n"
@@ -885,7 +1045,7 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
         "SecondGrad {\n"
         "gradient:\n"
         "  title=\"Mono\" smooth=no\n"
-        "  index=0 color=0\n"
+        "  index=400 color=0\n"           // >= 400 switches to linear [0..maxRaw] scaling (1.0) without cyclic closure
         "  index=399 color=16777215\n"
         "}\n";
     const auto ugrPals = ParseUltraFractalUgr(ugrText, L"Fallback");
@@ -904,9 +1064,13 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
     ASSERT_NEAR(1.0f, ugrPals[0].stops[3].position, 1e-5f);
     ASSERT_EQ(ugrPals[0].stops[0].b, ugrPals[0].stops[3].b);
     ASSERT_TRUE(ugrPals[1].name == L"Mono");
-    ASSERT_EQ(static_cast<size_t>(3), ugrPals[1].stops.size());
+    ASSERT_EQ(static_cast<size_t>(2), ugrPals[1].stops.size());
+    ASSERT_NEAR(399.0f / 400.0f, ugrPals[1].stops[0].position, 1e-4f);
+    ASSERT_EQ(255, ugrPals[1].stops[0].r);
+    ASSERT_NEAR(1.0f, ugrPals[1].stops[1].position, 1e-5f);
+    ASSERT_EQ(0, ugrPals[1].stops[1].r);
 
-    // 3. Kalles Fraktaler .kfr / .kfp format.
+    // 3. Kalles Fraktaler .kfr / .kfp format (both Colors: and Palette: aliases).
     const std::string kfrText =
         "Re: -0.75\n"
         "Im: 0.1\n"
@@ -922,7 +1086,22 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
     ASSERT_EQ(240, kfrPal.stops[2].g);
     ASSERT_EQ(230, kfrPal.stops[2].b);
 
-    // 4. File loader round-trip & malformed rejection.
+    const std::string kfpAliasText = "Palette: 1,2,3, 4,5,6\n";
+    const auto kfpAliasPals = ParseKallesFraktalerPalette(kfpAliasText, L"Alias");
+    ASSERT_EQ(static_cast<size_t>(1), kfpAliasPals.size());
+    ASSERT_EQ(static_cast<size_t>(2), kfpAliasPals[0].stops.size());
+    ASSERT_EQ(1, kfpAliasPals[0].stops[0].r);
+    ASSERT_EQ(6, kfpAliasPals[0].stops[1].b);
+
+    // 4. ParseExternalPalettes extension dispatch and extensionless content auto-detection.
+    ASSERT_EQ(static_cast<size_t>(1), ParseExternalPalettes(mapText, L"custom.map").size());
+    ASSERT_EQ(static_cast<size_t>(2), ParseExternalPalettes(ugrText, L"custom.ugr").size());
+    ASSERT_EQ(static_cast<size_t>(1), ParseExternalPalettes(kfrText, L"custom.kfr").size());
+    ASSERT_EQ(static_cast<size_t>(1), ParseExternalPalettes(mapText, L"").size());
+    ASSERT_EQ(static_cast<size_t>(2), ParseExternalPalettes(ugrText, L"").size());
+    ASSERT_EQ(static_cast<size_t>(1), ParseExternalPalettes(kfrText, L"").size());
+
+    // 5. File loader round-trip & malformed / missing file rejection.
     static std::atomic<uint64_t> seq{};
     const auto tmpPath = std::filesystem::temp_directory_path() /
         (L"fractal-pal-test-" + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) +
@@ -936,10 +1115,48 @@ TEST_CASE(ColorTheme, ExternalPaletteImport_ParsesMapUgrAndKfrAndRejectsMalforme
     std::filesystem::remove(tmpPath, ignored);
     ASSERT_EQ(static_cast<size_t>(2), fromFile.size());
 
+    ASSERT_THROWS(LoadExternalPalettesFromFile(tmpPath), std::runtime_error);
     ASSERT_THROWS(ParseFractintMap("not a palette at all\n", L"Bad"), std::invalid_argument);
-    ASSERT_THROWS(ParseUltraFractalUgr("gradient: { no colors }", L"Bad"), std::invalid_argument);
+    ASSERT_THROWS(ParseUltraFractalUgr("BadGrad {\ngradient:\n  title=\"Empty\" smooth=yes\n}\n", L"Bad"), std::invalid_argument);
     ASSERT_THROWS(ParseKallesFraktalerPalette("Re: 0.0\nIm: 0.0\n", L"Bad"), std::invalid_argument);
     ASSERT_THROWS(ParseExternalPalettes("   ", L"empty.map"), std::invalid_argument);
+}
+
+TEST_CASE(ColorTheme, PaletteSettings_ValidationGuards)
+{
+    PaletteSettings ps{};
+    ASSERT_TRUE(ps.HasValidFrequencyAndPhase());
+    ASSERT_TRUE(ps.HasValidLighting());
+
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    ps.frequency = 0.0f;
+    ASSERT_FALSE(ps.HasValidFrequencyAndPhase());
+    ps.frequency = -1.0f;
+    ASSERT_FALSE(ps.HasValidFrequencyAndPhase());
+    ps.frequency = qnan;
+    ASSERT_FALSE(ps.HasValidFrequencyAndPhase());
+    ps.frequency = 1.0f;
+    ps.phaseOffset = inf;
+    ASSERT_FALSE(ps.HasValidFrequencyAndPhase());
+    ps.phaseOffset = -0.25f;
+    ASSERT_TRUE(ps.HasValidFrequencyAndPhase());
+
+    ps.lighting.elevationDeg = DirectionalLightingParams::MinElevationDeg - 0.1f;
+    ASSERT_FALSE(ps.HasValidLighting());
+    ps.lighting.elevationDeg = DirectionalLightingParams::MaxElevationDeg + 0.1f;
+    ASSERT_FALSE(ps.HasValidLighting());
+    ps.lighting.elevationDeg = 45.0f;
+    ps.lighting.strength = DirectionalLightingParams::MaxStrength + 0.1f;
+    ASSERT_FALSE(ps.HasValidLighting());
+    ps.lighting.strength = -0.1f;
+    ASSERT_FALSE(ps.HasValidLighting());
+    ps.lighting.strength = 1.0f;
+    ps.lighting.azimuthDeg = qnan;
+    ASSERT_FALSE(ps.HasValidLighting());
+    ps.lighting.azimuthDeg = 135.0f;
+    ASSERT_TRUE(ps.HasValidLighting());
 }
 
 TEST_CASE(ColorTheme, ColoredInteriorEncodingSubpixelsHistogramInvarianceAndDomainIsolatedLighting)

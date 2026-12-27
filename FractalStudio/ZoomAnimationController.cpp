@@ -57,6 +57,16 @@ namespace winrt::FractalStudio::implementation
         UpdateTargetTextBoxes();
     }
 
+    void ZoomAnimationController::SyncManualTargetVisibility()
+    {
+        if (auto panel = m_window.ManualTargetPanel())
+        {
+            const bool showManual = Fractal::ShouldShowManualZoomTarget(
+                m_autoPickInterestingTarget, m_zoomInDirection);
+            panel.Visibility(showManual ? Visibility::Visible : Visibility::Collapsed);
+        }
+    }
+
     void ZoomAnimationController::UpdateTargetTextBoxes()
     {
         if (!m_window.TargetXTextBox() || !m_window.TargetYTextBox()) return;
@@ -110,6 +120,8 @@ namespace winrt::FractalStudio::implementation
         ScopedEventSuppress suppress(m_window.SuppressEventDepth());
         m_window.ZoomDirectionInToggle().IsChecked(zoomIn);
         m_window.ZoomDirectionOutToggle().IsChecked(!zoomIn);
+        SyncManualTargetVisibility();
+        if (m_isZoomAnimating) m_window.SyncInspectorStatusIndicators();
     }
 
     void ZoomAnimationController::Start()
@@ -179,6 +191,7 @@ namespace winrt::FractalStudio::implementation
         m_window.UpdatePlayStopVisual(
             m_window.OverlayPlayZoomIcon(), m_window.OverlayPlayZoomButton(), true,
             L"Start Animated Zoom", L"Stop Animated Zoom");
+        m_window.SyncInspectorStatusIndicators();
 
         auto weak = m_window.GetWeak();
         m_renderingRevoker = Media::CompositionTarget::Rendering(
@@ -221,6 +234,7 @@ namespace winrt::FractalStudio::implementation
         m_window.UpdatePlayStopVisual(
             m_window.OverlayPlayZoomIcon(), m_window.OverlayPlayZoomButton(), false,
             L"Start Animated Zoom", L"Stop Animated Zoom");
+        m_window.SyncInspectorStatusIndicators();
 
         if (m_window.AutoScaleIterations())
         {
@@ -259,6 +273,7 @@ namespace winrt::FractalStudio::implementation
         if (m_window.IsSuppressingEvents() || !m_window.RandomTargetToggle()) return;
         m_autoPickInterestingTarget = m_window.RandomTargetToggle().IsOn();
         m_hasActiveRandomTarget = false;
+        SyncManualTargetVisibility();
 
         if (m_autoPickInterestingTarget && m_isZoomAnimating && m_zoomInDirection)
         {
@@ -273,6 +288,10 @@ namespace winrt::FractalStudio::implementation
         if (m_window.ZoomSpeedValueText())
         {
             m_window.ZoomSpeedValueText().Text(FormatFloat(m_zoomSpeed, 1) + L"x");
+        }
+        if (m_isZoomAnimating)
+        {
+            m_window.SyncInspectorStatusIndicators();
         }
     }
 
@@ -347,7 +366,9 @@ namespace winrt::FractalStudio::implementation
         auto* renderer = m_window.MainRenderer();
         const double brake = jump ? 1.0 : Fractal::DirectionalFrameBrake(m_window.DisplayedConfig(), cfg, probeCamera);
         const double inFlightMs = renderer ? renderer->ActiveRenderElapsedMs() : 0.0;
-        const double speed = m_zoomPacer.AdvanceSpeed(m_zoomSpeed, dt, inFlightMs, brake);
+        const double audioSpeedMult = m_window.Audio().CurrentZoomSpeedMultiplier();
+        const double modulatedZoomSpeed = std::clamp(m_zoomSpeed * audioSpeedMult, 0.1, Fractal::MaxMovieZoomSpeed * 1.5);
+        const double speed = m_zoomPacer.AdvanceSpeed(modulatedZoomSpeed, dt, inFlightMs, brake);
         const double exponent = (m_zoomInDirection ? 1.0 : -1.0) * speed * dt;
         const double factor = std::exp2(exponent);
 

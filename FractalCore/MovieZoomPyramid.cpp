@@ -269,7 +269,8 @@ namespace Fractal
 
         if (totalFrames < 8 || plan.width < 8 || plan.height < 8 ||
             plan.cycleSpeed != 0.0f || plan.palette.histogramEqualize ||
-            plan.start.coloringMode == ColoringMode::DistanceEstimate)
+            plan.start.coloringMode == ColoringMode::DistanceEstimate ||
+            plan.HasAudioColorOrJuliaModulation())
         {
             return result;
         }
